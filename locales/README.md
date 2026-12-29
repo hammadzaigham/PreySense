@@ -1,60 +1,34 @@
-# PreySense localization
+# PreySense Localization
 
-Single source of truth: **RESX** files in this folder, served by `LocalizationService` with live language switching.
+Single source of truth: **RESX** files in `locales/`, compiled into static Rust lookup tables by `crates/preysense-i18n/build.rs` (zero runtime XML parsing).
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `Strings.resx` | Default English (neutral / `en-US`) |
+| `Strings.resx` | Default English (`en-US`, neutral fallback) |
 | `Strings.zh-CN.resx` | Simplified Chinese |
-| `Strings.zh-TW.resx` | Traditional Chinese (Taiwan), 繁體中文（台灣） |
+| `Strings.zh-TW.resx` | Traditional Chinese (Taiwan) |
 | `Strings.hi-IN.resx` | Hindi |
 | `Strings.es-ES.resx` | Spanish |
 | `Strings.fr-FR.resx` | French |
 | `Strings.tr-TR.resx` | Turkish |
-| `Strings.Designer.cs` | **Auto-generated** strongly typed accessors + `ResourceManager` |
 
-## Usage
+## Adding or Updating a String
 
-**XAML** (live refresh when the language changes):
+1. Add the semantic key and English value to `Strings.resx`.
+2. Add the exact same key to all 6 other `.resx` files with proper translations (keep technical abbreviations such as `CPU`, `GPU`, `RPM`, `Optimus`, `PL1`, `PL2` intact).
+3. Reference it in Rust via `preysense_i18n::StringKey` (`get`, `get_str`, `format_key`).
+4. Verify key parity and XML entity decoding:
 
-```xml
-xmlns:loc="clr-namespace:PreySense.Frontend.Services"
-...
-<TextBlock Text="{loc:Translate Fans}" />
-<Window Title="{loc:Translate AppTitle_Settings}" />
+```powershell
+cargo test -p preysense-i18n --locked
 ```
 
-**C#**:
+`crates/preysense-i18n/build.rs` fails the build if any locale is missing a key or contains malformed XML.
 
-```csharp
-LocalizationService.Get("Fans");
-LocalizationService.Format("Reading_0", LocalizationService.Get("Eco"));
-LocalizationService.WindowTitle("Lighting"); // "PreySense • …"
-```
+## Do Not
 
-Dropdown item sources that go through `TranslateConverter` should store **resource keys** (for example `Efficient_Enabled`), not English sentences.
-
-## Adding or updating a string
-
-1. Add the key and English value to `Strings.resx`.
-2. Add the same key to every culture file with a proper translation (leave English only when intentionally untranslated, e.g. `Optimus`).
-3. Build the Frontend project (or run `dotnet run --project tools/localization/GenerateDesigner -- PreySense.Frontend/Localization`) so `Strings.Designer.cs` regenerates.
-4. Reference the key from XAML or C# as above.
-5. Prefer parameterized strings (`Hello_0` → `Hello {0}`) instead of concatenating translated fragments.
-6. Run `dotnet test PreySense.Tests --filter FullyQualifiedName~LocalizationTests`.
-
-Use [ResX Resource Manager](https://marketplace.visualstudio.com/items?itemName=TomEnglert.ResXManager) or any standard RESX editor for bulk translation work.
-
-## Language switching
-
-`LocalizationService.SetLanguage` updates `CurrentUICulture` (not `CurrentCulture`, so telemetry number formatting stays stable), raises binding refresh on `LocalizationService.Instance`, refreshes combo item templates, and notifies subscribers via `LanguageChanged`. The preference is stored in `General.Language`.
-
-Check translated labels in the selected and expanded states of dropdowns and in the narrowest supported layout for dialogs and settings rows. See [the localization layout inventory](../../docs/localization-truncation-inventory.md).
-
-## Do not
-
-- Hardcode user-facing English in XAML or ViewModels (detection test enforces this with an explicit allowlist).
-- Reintroduce English-as-key dictionaries or visual-tree translation rewriters.
-- Translate hardware commands, ACPI/WMI identifiers, log tags, file/protocol constants, or overlay abbreviations.
+- Hardcode user-facing English strings in views.
+- Translate hardware commands, ACPI/WMI identifiers, log tags, diagnostics reports, or file/protocol constants.
+- Mix locale-sensitive decimal formatting into telemetry values (number formatting stays stable across locales).

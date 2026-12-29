@@ -27,7 +27,7 @@ PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\De
 .\tools\ui\Capture-Screenshots.ps1 -Scenario Fans
 .\tools\ui\Capture-Screenshots.ps1 -Scenario Dashboard -Theme Graphite
 .\tools\ui\Capture-Screenshots.ps1 -Scenario Firmware,Software,AdvancedStageEditor -OutputDir .artifacts\dev\captures
-.\tools\ui\Capture-Screenshots.ps1 -Scenario All -ExecutablePath .\PreySense.Frontend\bin\Release\net10.0-windows\PreySense.exe
+.\tools\ui\Capture-Screenshots.ps1 -Scenario All -ExecutablePath .\target\release\PreySense.exe
 ```
 
 ### Supported `-Scenario` values

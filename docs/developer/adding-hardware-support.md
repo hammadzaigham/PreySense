@@ -20,16 +20,15 @@ Required evidence for native fan-table support:
 
 ## 2. Register Shared Constants & Profiles
 
-1. **Shared Definitions (`PreySense.Core/Resources/HardwareDefinitions.json`):**
+1. **Shared Definitions (`resources/HardwareDefinitions.json`):**
    - Add any new EC family, platform ID, PCI host bridge ID, or register offsets.
-   - Copy to `tools/hardware-research/probe-definitions.json` and regenerate `PreySense.Core/Hardware/GeneratedHardwareDefinitions.g.cs` via `tools/Generate-HardwareDefinitions.ps1`.
-2. **Fan Reference & Profile (`PreySense.Core/Mode/`):**
-   - Reuse `QuantaFanSlotMapping`, `NativeFanTableBinaryCodec`, and `QuantaEcSnapshotReader` from `QuantaFanLayoutSupport.cs`.
-   - Define the `NativeFanTableLayout` (keeping unverified write or restoration capabilities explicitly gated via `NativeWriteCapability` / `NativeRestorationCapability`) and `FanHardwareCapabilities`.
-   - Register the model in `FanHardwareProfileRegistry` (`FanHardwareProfileRegistry.AllProfiles` or `GatedProfiles` for ROM-only Compal/ENE models).
-   - If a new transport/write sequence is required, implement `IFanHardwareAdapter` and wire it through `FanControlCoordinator` without scattering model checks across ViewModels or UI.
-3. **Adapter Power Limits (`PreySense.Core/Hardware/AdapterPowerLimitService.cs`):**
-   - Add verified writable ACTP/ProjectHook profiles to `SupportedProfiles` or `IdentityGatedProfiles`, or add read-only diagnostic descriptors to `ReadOnlyDiagnosticProfiles`.
+   - Copy to `tools/hardware-research/probe-definitions.json`; `crates/preysense-defs/build.rs` regenerates Rust constants automatically at compile time.
+2. **Fan Reference & Profile (`crates/preysense-core/src/fans/`):**
+   - Reuse shared slot mappings, packed table codecs, and coherent snapshot verification helpers.
+   - Define the table layout (keeping unverified write or restoration capabilities explicitly gated) and `FanHardwareCapabilities` (using `for_factory_table` when `has_terminal_custom_ceiling` applies).
+   - Register the model centrally in the fan profile registry and wire distinct protocols behind thin adapters coordinated by `FanControlCoordinator`—never scatter model checks across UI views.
+3. **Adapter Power Limits (`crates/preysense-core/src/cpu/adapter_power_limit.rs`):**
+   - Add verified writable ACTP/ProjectHook profiles to the supported/identity-gated lists, or add read-only diagnostic descriptors where writes aren't qualified.
 4. **Compatibility Inventory (`docs/hardware/`):**
    - Update `compatibility-inventory.json`, `compatibility-matrix.md`, and `equivalence-evidence.md` with the cross-family qualification result and any remaining blockers.
 
@@ -37,6 +36,6 @@ Required evidence for native fan-table support:
 
 ## 3. Add Regression & Parity Coverage
 
-- Add identity matching, table decode/encode round-trip, gate preservation, and restoration tests in `PreySense.Tests/` (see `FanHardwareProfileRegistryTests`, `DiscoveryFanReferenceTests`, `ClubmanFanReferenceTests`).
-- Update `test_shared_definitions_parity.py` / `SharedHardwareDefinitionsParityTests` if definitions changed.
-- Run the full Release and Python test suites before submitting a PR.
+- Add identity matching, table decode/encode round-trip, gate preservation, and restoration tests in `crates/preysense-core/` (unit tests and `tests/runtime_integration.rs`) and `crates/preysense-app/` where UI/editor gating applies.
+- Update `tools/hardware-research/test_*.py` parity tests if shared definitions changed.
+- Run `cargo clippy --workspace --locked --all-targets -- -D warnings`, `cargo test --workspace --locked`, and `python -m unittest discover -s tools/hardware-research -p "test_*.py"` before submitting a PR.

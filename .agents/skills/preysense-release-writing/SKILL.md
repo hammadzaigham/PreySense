@@ -5,7 +5,7 @@ description: Draft or review PreySense release notes against a release tag, the 
 
 ## Establish the release range
 
-Read `AGENTS.md`, `Directory.Build.props`, and `.github/workflows/release.yml`. Verify the latest published stable release in the project's GitHub Releases metadata. A local tag can exist without a published release. Resolve the published tag and candidate to commits and record whether the candidate includes uncommitted files. Compare those exact revisions. For a working-tree draft, inspect the diff against the published tag and include relevant untracked files after inspecting them.
+Read `AGENTS.md`, `crates/preysense-defs/src/lib.rs`, and `.github/workflows/release.yml`. Verify the latest published stable release in the project's GitHub Releases metadata. A local tag can exist without a published release. Resolve the published tag and candidate to commits and record whether the candidate includes uncommitted files. Compare those exact revisions. For a working-tree draft, inspect the diff against the published tag and include relevant untracked files after inspecting them.
 
 Use `tools/Get-ReleaseChanges.ps1` to group paths, then inspect the net changes and compare key behavior with the published source and release notes. A commit subject or recently edited file is a starting point for investigation. The shipped baseline and candidate determine whether an item belongs in the notes.
 

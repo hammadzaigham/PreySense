@@ -1,52 +1,60 @@
 # PreySense Architecture Overview
 
-PreySense uses a strict layered architecture (`PreySense.slnx`) that separates hardware access, lighting rendering, GPU power management, native overlay drawing, and the WPF user interface.
+PreySense is a native Rust + Win32 + Direct2D/DirectWrite workspace at the repository root (`Cargo.toml`, 12 crates under `crates/`). It produces a single portable `PreySense.exe` with zero .NET/WPF runtime dependency. C# `v3.4.8.5` lives in Git history (`f6ddc88be338c9af3998cd7cb30c0b65926d4cbd`).
 
 ---
 
-## 1. Solution Projects
+## 1. Workspace Crates
 
-| Project | Target | Responsibilities |
-| --- | --- | --- |
-| **`PreySense.Core`** | `net10.0-windows` | Hardware backends (`WmiController`, `PreySenseDriverBackend`, `EcDiagnosticsReader`, `AdapterPowerLimitService`, CPU/thermal controllers), capability contracts, fan orchestration & adapters (`PreySense.Mode`), configuration (`ConfigurationService`, SchemaVersion 4), games & session coordination, shared telemetry, and diagnostics (`HardwareDiagnosticsService`). |
-| **`PreySense.Lighting`** | `net10.0-windows` | Transport-agnostic RGB lighting engine (`UnifiedLightingEngine`, `ILightingTransportSink`), effects, WASAPI loopback audio spectrum, lazy key-press hook, physical layouts, and animation/profile stores. Zero dependencies on `PreySense.Core` or `PreySense.Frontend`. |
-| **`PreySense.GpuPower`** | `net10.0-windows` | NVIDIA NVAPI/NVPCF Bank 5 GPU power-limit discovery, sleep-safe qualification, and runtime enforcement. |
-| **`PreySense.Overlay`** | `net10.0-windows` | Native WinForms/GDI+ always-on-top performance overlay and ETW/DXGI FPS monitor. |
-| **`PreySense.Frontend`** | `net10.0-windows` (WPF) | Views, `MainViewModel`, shared controls (`DESIGN.md`), tray/hotkey integration, `ProductionHardwareService` (`IHardwareService`), and RESX localization. |
-| **`PreySense.Tests`** | `net10.0-windows` | MSTest unit, regression, UI (`[TestCategory("UI")]`), and opt-in physical hardware (`[TestCategory("Hardware")]`) suites. |
+| Crate | Role |
+| --- | --- |
+| **`preysense-defs`** | Build-time hardware constants generated from `resources/HardwareDefinitions.json`, `APP_VERSION`/`APP_FILE_VERSION`, schema versions (`5` / legacy `4`), embedded `PreySenseDriver.sys`, and USB keyboard layouts. |
+| **`preysense-contracts`** | Domain types, 3-state capability contracts, command/event protocol, telemetry snapshots, and backend traits. |
+| **`preysense-platform`** | Win32/COM/WMI/HID/power/SHA-256 wrappers and shared synchronization gates (`HardwareOperationGate`). |
+| **`preysense-config`** | Atomic sparse `preysense.json` (`SchemaVersion = 5`), strict v4 import/rollback export, DPAPI credentials, theme storage, and bounded `preysense.log`. |
+| **`preysense-i18n`** | Compile-time localization tables generated from `locales/Strings*.resx` across all 7 locales (zero runtime XML parsing). |
+| **`preysense-driver`** | Signed driver IOCTL ABI, SCM ownership, MSR/PROCHOT, MCHBAR, ERAM/ERM4/EUBC, PECI, and Intel EPO override service. |
+| **`preysense-gpu`** | NVIDIA NVML/NVAPI/NVPCF/RawRM, passive D3 power gating, and Advanced Optimus (DDS) mux control. |
+| **`preysense-core`** | `HardwareRuntime`, serialized `HardwareCoordinator`, unified fan orchestration (`fans/`), CPU/battery/display services, game tracking, demand-driven telemetry, diagnostics, and updater. |
+| **`preysense-lighting`** | Transport-agnostic 128-cell RGB engine, effects, WASAPI loopback spectrum, DXGI screen mirror, lazy key hook, and OEM HID/WMI/pipe transports. |
+| **`preysense-overlay`** | Click-through native Direct2D performance overlay, ETW/DXGI Present FPS monitor, Classic grid, and 12 Studio layouts × 8 palettes. |
+| **`preysense-ui`** | Retained Win32 + Direct2D/DirectWrite toolkit (`ThemeTokens`, `MotionEngine`, shared controls, tooltips, `WindowHost`). |
+| **`preysense-app`** | Only binary (`PreySense.exe`): composition root (`src/app_host.rs`), tray/hotkeys, lazy `WindowHostManager` for 23 windows (`src/views/`, `src/views_hw/`), and CLI flags (`--simulate`, `--selftest`, `--tune`, `--dump-state`). |
+
+Dependency flow: `defs → contracts → platform → {driver, gpu, ui}` and `platform → config → {lighting, overlay}`, converging in `core → app`; `i18n` is standalone and consumed by `app`.
 
 ---
 
 ## 2. Core Architectural Patterns
 
-### 2.1 Capability-Driven 3-State Model (`RuntimeCapabilityState`)
+### 2.1 Capability-Driven 3-State Model
 
-Hardware features separate static support, runtime accessibility, and write qualification using `RuntimeCapabilityDescriptor` (`PreySense.Core/Services/RuntimeCapabilityState.cs`):
+Hardware features separate static support, runtime accessibility, and write qualification via `RuntimeCapabilityState` (`preysense-contracts`):
 
-- **`Unavailable`:** Hardware or firmware interface is absent or permanently unsupported (`CanRetryProbe == false`).
-- **`TemporarilyInaccessible`:** Hardware is supported, but cannot be accessed right now (e.g., dGPU asleep in D3, driver not ready, AC/inlet precondition unmet, or detection in progress; `CanRetryProbe == true`).
-- **`Available`:** Hardware is supported and accessible; writes additionally require `IsWriteQualified == true` (`CanWrite`).
+- **`Unavailable`:** Hardware or firmware interface is absent or permanently unsupported.
+- **`TemporarilyInaccessible`:** Supported hardware is currently unreachable (e.g., dGPU asleep in D3, driver not ready, AC/inlet precondition unmet).
+- **`Available`:** Supported and accessible; writes additionally require verified ownership/readback qualification.
 
-### 2.2 Unified Fan Architecture (`PreySense.Core/Mode/`)
+### 2.2 Unified Fan Architecture (`crates/preysense-core/src/fans/`)
 
-- **Declarative Profiles (`FanHardwareProfileRegistry`):** Maps verified `(Model, BoardProduct, BiosVersion, EcVersion)` identities to `NativeFanTableLayout`, `FanHardwareCapabilities`, `QuantaFanSlotMapping`, and factory table references, alongside `GatedProfiles` for Compal/ENE ROM-only models (`PHN16-72`, `PT314-51s`).
-- **Shared Binary & Snapshot Helpers (`QuantaFanLayoutSupport.cs`):** Centralizes Quanta ITE IT5570 register constants, WMI-to-`FANM` slot mappings (`Standard` vs `BalancedFirst`), packed 10/11-byte table codec (`NativeFanTableBinaryCodec`), and coherent double-read + before/after selector verification (`QuantaEcSnapshotReader`).
-- **Shared Coordinator & Thin Adapters (`FanControlCoordinator` + `IFanHardwareAdapter`):** `FanControlCoordinator` owns serialized locking, table ownership tracking, resume ownership proof, and shutdown restoration; adapters (`Neo16SMacanFanAdapter`, `CompassFanAdapter`, `ZpcFanAdapter`, `DiscoveryFanAdapter`) own only family-specific register writes and verification.
-- **Direct EC Boost (`DirectEcFanBoostController`):** Routes low-latency ERAM boost writes (`0x0549`/`0x054A` + optional `0x0AF0..0x0AF2` cached staging) with ownership verification (`0x0564` mask `0x30`) and automatic WMI fallback.
+- **Declarative profiles & adapters:** Verified `(Model, BoardProduct, BiosVersion, EcVersion)` identities select the exact table layout, slot mapping, and capability ceilings (`FanHardwareCapabilities::for_factory_table`).
+- **Shared coordinator (`FanControlCoordinator`):** Serializes writes, tracks table ownership, verifies coherent readback, and restores factory state on exit/resume. Distinct protocols (native tables vs. direct EFN vs. Software curves) stay isolated behind thin adapters.
+- **Safety invariants:** Zero speculative EC writes, coupled CPU/GPU shared thermal stages, 0 RPM requests permitted, and protected terminal fields on PHN16S-71 EC 1.08 Stage 11.
 
 ### 2.3 Shared Core / Probe Definitions
 
-`PreySense.Core/Resources/HardwareDefinitions.json` is the canonical source of truth for PCI IDs, MCHBAR masks, ERAM/XRAM offsets, WMI constants, and SMBIOS/HID lighting IDs:
+`resources/HardwareDefinitions.json` is the canonical source of truth for PCI IDs, MCHBAR masks, ERAM/XRAM offsets, WMI constants, and SMBIOS/HID IDs:
 
-- `tools/Generate-HardwareDefinitions.ps1` generates `PreySense.Core/Hardware/GeneratedHardwareDefinitions.g.cs`.
-- `tools/hardware-research/probe-definitions.json` mirrors `HardwareDefinitions.json` for standalone Python/PowerShell Probe scripts without introducing a runtime dependency from Probe onto PreySense.
-- Parity is enforced by both `SharedHardwareDefinitionsParityTests` (C#) and `test_shared_definitions_parity.py` (Python).
+- `crates/preysense-defs/build.rs` generates Rust constants at compile time.
+- `tools/hardware-research/probe-definitions.json` mirrors it for standalone Python/PowerShell Probe scripts.
+- `python -m unittest discover -s tools/hardware-research -p "test_*.py"` enforces parity.
 
 ### 2.4 Demand-Driven Telemetry & Passive dGPU Gating
 
-`TelemetryCoordinator` aggregates active consumer flags (`TelemetryDemand`: `MainWindow`, `Overlay`, `FanController`, `FanWindow`, `MetricsWindow`, `BatteryWindow`) and samples only the sensors requested by active consumers via `TelemetryCollector.Read(...)`. GPU queries check Windows `CM_POWER_DATA` / `DEVPKEY_Device_PowerData` passively before invoking NVAPI/NVML so asleep dGPUs are never woken unnecessarily.
+`TelemetryDemand` aggregates active consumers (`MAIN_WINDOW`, `OVERLAY`, `FAN_CONTROLLER`, `FAN_WINDOW`, `METRICS_WINDOW`, `BATTERY_WINDOW`) so sensors sample only when needed. Runtime GPU checks stay passive (checking D0 power state before invoking NVAPI/NVML); startup performs a single gated capability probe on non-disabled NVIDIA adapters and keeps background polling sleep-friendly.
 
-### 2.5 Configuration & Logging
+### 2.5 Configuration, Logging & UI Threading
 
-- **Configuration (`ConfigurationService`):** Single atomic JSON store (`preysense.json`) beside `PreySense.exe`, anchored on `SchemaVersion = 4` (`v3.3.3` baseline) with DPAPI-sealed credentials (`SteamGridDbApiKeyProtected`) and coalesced background persistence.
-- **Logging (`AppLogger`):** Single bounded `preysense.log` (20 MB cap, trimmed to ~10 MB on background writer) beside the executable (`%LOCALAPPDATA%\PreySense` fallback if read-only). Continuous telemetry ticks and raw user secrets are never logged.
+- **Config:** Single atomic `preysense.json` beside `PreySense.exe` (`SchemaVersion = 5`, strict v4 import/export, DPAPI credentials, coalesced background writes).
+- **Logging:** Single bounded `preysense.log` (20 MB cap, trimmed to ~10 MB; `%LOCALAPPDATA%\PreySense` fallback). No polling spam, secrets, serials, or personal paths.
+- **UI responsiveness:** All blocking hardware, driver, WMI, OS (`schtasks.exe`), file, and network work executes off the UI thread (`runtime.transaction(...)` / background workers). Controls use optimistic updates with revision guards and rollback on failure so stale completions never overwrite newer input.

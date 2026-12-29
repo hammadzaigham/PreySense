@@ -1,6 +1,8 @@
 # PreySense Design System
 
-The interface is a compact, native Windows hardware and gaming utility. Prioritize current hardware state, active performance mode, readable controls and predictable actions. Use quiet neutral surfaces; accent color conveys selection, focus or a meaningful action. Prefer shared WPF resources to per-window styling. Keep this document about enduring UI contracts, not development history or test reports.
+The interface is a compact, native Windows hardware and gaming utility. Prioritize current hardware state, active performance mode, readable controls and predictable actions. Use quiet neutral surfaces; accent color conveys selection, focus or a meaningful action. Prefer shared UI tokens and controls (`crates/preysense-ui/`) to per-window styling. Keep this document about enduring UI contracts, not development history or test reports.
+
+> **Implementation note:** The contracts below apply to the native Rust Direct2D/DirectWrite app (`crates/preysense-ui/`, `crates/preysense-app/src/views/`, `crates/preysense-app/src/views_hw/`), where `ThemeTokens`, Lucide vector helpers, `MotionEngine`, and `Tooltip` anchoring helpers implement the roles originally named after legacy WPF resources (`*.xaml`).
 
 ## 1. Foundations
 

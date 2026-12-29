@@ -4,9 +4,9 @@ PreySense saves all settings in `preysense.json` beside `PreySense.exe` (not in 
 
 ## Format and compatibility
 
-Settings files use `"SchemaVersion": 4` (first released in **v3.3.3**). Older versions (`1`, `2`, `3`), future versions, and files missing a version are rejected **without changing the file**. If you're upgrading from a version older than v3.3.3, update through **v3.3.3** first. When no file exists yet, PreySense starts with version 4 defaults in memory and waits until something changes before creating it.
+Native Rust PreySense (**v4.0.0+**) uses sparse `"SchemaVersion": 5` (defined in `crates/preysense-config/preysense.v5.schema.json`), with strict import and rollback export support for legacy `"SchemaVersion": 4` (first released in **v3.3.3**). Older versions (`1`, `2`, `3`), future versions, and files missing a version are rejected **without changing the file**. If you're upgrading from a version older than v3.3.3, update through **v3.3.3** first. When no file exists yet, PreySense starts with defaults in memory and waits until something changes before creating it.
 
-SchemaVersion **4** format details:
+SchemaVersion **4** reference details (preserved for import/export compatibility):
 
 - `Fans` stores global `CustomMethod` (`0` = Software, `1` = NativeEc / Firmware), `InterpolationMode` (`1` = Linear for Software), `HysteresisCelsius` (UI `0–5`, default `3`; saved values up to `126` preserved), and `SoftwareResponseMode` (`0` = Fast, `1` = Balanced, `2` = Smooth; default Balanced). The response mode sets the Software temperature smoothing, and its falling-temperature EMA paces fan ramp-down. The legacy `DecreaseDelaySeconds` is reset to `0` on load and has no effect; PreySense v4.0.0 drops it.
 - Fixed sliders store explicitly saved `WmiCpuBoostPercent` and `WmiGpuBoostPercent` per profile. These one-time requests use direct EC when qualified or Acer WMI on unknown systems. Without both values, slider-only systems use Auto. Stored curves remain available on verified EC hardware.

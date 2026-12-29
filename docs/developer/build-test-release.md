@@ -3,63 +3,60 @@
 ## Prerequisites
 
 - Windows 10 or 11 (x64)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- Python 3.12+ (for Probe collector and definition-parity tests)
+- Rust `1.100.0` (`x86_64-pc-windows-msvc`, `clippy`) + MSVC x64 Build Tools
+- Windows PowerShell (use `scripts/Invoke-Cargo.ps1` to auto-load `vcvars64.bat`)
+- Python 3.12+ (for PreySense Probe and collector tests)
 
 ---
 
-## Building & Publishing Locally
+## Building Locally
 
 ```powershell
-# Build entire solution in Release
-dotnet build PreySense.slnx -c Release
+# Recommended wrapper on Windows PowerShell (loads MSVC x64 env if link.exe is missing)
+powershell -ExecutionPolicy Bypass -File .\scripts\Invoke-Cargo.ps1 -ArgsLine "build --release --locked --bin PreySense"
 
-# Build standalone portable PreySense.exe under dist/
-powershell -NoProfile -ExecutionPolicy Bypass -File .github\publish.ps1
-
-# Or prepare release assets without creating a tag or publishing
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\Prepare-ReleaseAssets.ps1
+# Or run Cargo directly from a Developer PowerShell / bash shell with MSVC in PATH
+cargo build --release --locked --bin PreySense
 ```
 
-> **Note:** On Windows worktrees with deep paths, create a short NTFS junction (e.g., `D:\Development\ps-wt`) before running `dotnet build` / `dotnet test` to stay clear of 260-character MSBuild path limits.
+The single-file portable binary is emitted at `target\release\PreySense.exe`.
 
 ---
 
 ## Running Automated Tests
 
-### .NET Test Suite
+Matches `.github/workflows/ci.yml`:
 
 ```powershell
-# All non-hardware unit & UI tests (recommended default)
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s
+# Strict workspace lint (all targets)
+cargo clippy --workspace --locked --all-targets -- -D warnings
 
-# Targeted suite subset
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "FullyQualifiedName~FanHardwareProfileRegistryTests" --blame-hang-timeout 15s
+# Full workspace test suite
+cargo test --workspace --locked
 
-# Opt-in physical hardware validation tests (requires matching target laptop + admin)
-$env:PREYSENSE_RUN_HARDWARE_TESTS = "1"
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "TestCategory=Hardware"
+# Targeted crate or filter (faster during iteration)
+cargo test -p preysense-core --locked --test runtime_integration
+cargo test -p preysense-app --locked --bin PreySense -- lighting_restore
+
+# Simulated startup self-test (uses an isolated copy/directory so live config is untouched)
+.\target\release\PreySense.exe --selftest --simulate=phn16s-71
+
+# Python Probe / collector tests
+python -m unittest discover -s tools/hardware-research -p "test_*.py"
 ```
-
-Test conventions:
-- `[TestCategory("UI")]` for WPF control/window tests (`WpfTestApplication.Invoke` + `WpfTestApplication.EnsureFrontendResources()`).
-- `[TestCategory("Hardware")]` for opt-in physical hardware tests.
-- `[DoNotParallelize]` for tests mutating process-wide singletons (`ConfigurationService.Instance`, `TelemetryCoordinator`, `UpdateCheckService`).
-
-### Python Probe & Research Tests
-
-```powershell
-python -m unittest discover -s tools/hardware-research -p "test_*.py" -v
-```
-
-### Elevated UI Automation
-
-For live window and UI workflow verification on a running build, see [`tools/ui/README.md`](../../tools/ui/README.md) and `tools/ui/UiAutomation.ps1`.
 
 ---
 
 ## Release Workflow
 
-- Versioning uses three components (`X.Y.Z`) for regular releases and four components (`X.Y.Z.W`) for maintenance hotfixes in `Directory.Build.props`.
-- Release notes live in `docs/releases/v{version}.md` and start with `# PreySense v{version} - {Key Improvements}`.
-- See [Publishing PreySense](../release-publication.md), `.github/workflows/release.yml`, and `tools/Publish-Release.ps1` for staging and verifying draft releases.
+- Bump `APP_VERSION` and `APP_FILE_VERSION` in `crates/preysense-defs/src/lib.rs` (3-part `X.Y.Z` for regular releases, nonzero 4th part `X.Y.Z.W` for hotfixes; `crates/preysense-app/build.rs` embeds `APP_FILE_VERSION` into Win32 version resources). `Cargo.toml` stays `4.0.0`.
+- Write `docs/releases/v{version}.md` starting with `# PreySense v{version} - {Key Improvements}`.
+- Commit and push to `main`, then build `PreySense.exe` with `PREYSENSE_GIT_SHA=<full-40-char-commit-sha>` set in the environment (required by `tools/Publish-Release.ps1`).
+- Run the self-test against an isolated copy of the packaged `.exe` and write `smoke-report.json` (`{ "passed": true, ... }`).
+- Preflight without remote changes, then add `-Publish` only when explicitly authorized:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\Publish-Release.ps1 -Version X.Y.Z.W -SourceCommit <full-sha> -ArtifactDirectory <dir> -SmokeTestReport smoke-report.json
+```
+
+See [Publishing PreySense](../release-publication.md) and `.github/workflows/release.yml` for full details.

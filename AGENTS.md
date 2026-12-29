@@ -2,7 +2,7 @@
 
 ## Baseline & Coordination
 
-- **Current baseline:** **v4.0.0** native Rust workspace (`preysense-rs/`; C# v3.4.8.5 moves to Git history after 4.0.0; Probe **v1.3.4** in [Acer-Firmware-Archive](https://github.com/hammadzaigham/Acer-Firmware-Archive)); see `preysense-rs/docs/parity-ledger.md`.
+- **Current baseline:** **v4.0.0.9** native Rust workspace at repo root (`crates/`; C# v3.4.8.5 is in Git history; Probe **v1.3.4** in [Acer-Firmware-Archive](https://github.com/hammadzaigham/Acer-Firmware-Archive)); see [parity-ledger.md](docs/rust/parity-ledger.md) and [APP MAP.md](APP%20MAP.md).
 - **Open issues:** Keep **#184** open unless explicitly resolved and verified. (#93, #94, #95, #99, and #101 are closed on GitHub.)
 - Prioritize correctness, reliability, responsiveness, and the approved architecture (unified fan orchestration + thin adapters, centralized hardware profiles, 3-state capabilities: `Available`, `Unavailable`, `TemporarilyInaccessible`, build-time shared definitions with Probe).
 - Avoid speculative features, unrequested UI redesigns, micro-optimizations, or broad dead-code passes.
@@ -12,8 +12,8 @@
 ## Architecture & Performance
 
 - **Layering:** Core owns hardware, telemetry, capability contracts, fan orchestration, and config. App/UI (`preysense-app`, `preysense-ui`) own native Direct2D views, controls, and coordination. Overlay (`preysense-overlay`) owns native click-through metrics rendering. Preserve game-session restoration and capability checks.
-- **UI thread:** Never block the UI thread (`Thread.Sleep`, `.Wait()`, `.Result`). Move blocking hardware/file/image/network work off it; marshal minimal UI-thread updates, support cancellation, prevent stale overwrites, and serialize hardware calls via existing coordination.
-- **Efficiency & rendering:** Reuse demand-driven telemetry and cached readings; don't add polling loops or wake the dGPU unnecessarily (check passive power state before NVIDIA calls). Virtualize large lists, decode images at display size, debounce inputs (`UiDebouncer`), dispose owners, and avoid hot-path allocations.
+- **UI thread:** Never block the UI thread (`Thread.Sleep`, synchronous WMI/driver/file/image/network calls, or waiting on `schtasks.exe`). Move writes onto `runtime.transaction(...)` / background workers, use optimistic updates with revision guards and rollback on error, prevent stale overwrites, and serialize hardware calls via existing coordination.
+- **Efficiency & rendering:** Reuse demand-driven telemetry and cached readings; don't add polling loops or wake the dGPU unnecessarily (check passive power state before NVIDIA calls; one-time startup capability wake is gated to non-disabled NVIDIA adapters). Virtualize large lists, decode images at display size, debounce sliders, dispose owners, and avoid hot-path allocations.
 - **Hardware safety:** Never write hardware during UI init, rendering, or property getters. Skip redundant writes when the target is already applied. Never trade correctness for speed.
 
 ## Cross-Model Hardware Qualification
@@ -40,10 +40,11 @@
 
 ## Localization
 
-- Use `Strings*.resx` + `preysense-i18n` compile-time tables exclusively across all 7 languages (`en-US`, `zh-CN`, `zh-TW`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`). Stable semantic keys, keep technical abbreviations, keep diagnostics in English. See `PreySense.Frontend/Localization/README.md` (files relocate into `preysense-rs/locales/` when C# is removed after 4.0.0).
+- Use `locales/Strings*.resx` + `preysense-i18n` compile-time tables exclusively across all 7 languages (`en-US`, `zh-CN`, `zh-TW`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`). Stable semantic keys, keep technical abbreviations, keep diagnostics in English. See [locales/README.md](locales/README.md).
 
 ## Validation, Screenshots & Release
 
+- **Build wrapper:** On Windows PowerShell, run Cargo via `powershell -ExecutionPolicy Bypass -File .\scripts\Invoke-Cargo.ps1 -ArgsLine "<args>"` (loads MSVC x64 env automatically).
 - **Proportional validation:** Cosmetic → Release build; Functional → targeted crate/test filter; Hardware → hardware validation; Major → `cargo clippy --workspace --locked --all-targets -- -D warnings` + `cargo test --workspace --locked` + `--selftest --simulate=phn16s-71` smoke test; Docs → no rebuild. Never claim unrun tests passed.
 - **Artifacts & screenshots:** Put transient work in ignored `.artifacts/dev/`. Screenshots must be genuine PNG captures from the current build using a disposable config (no dummy launches, no personal data/paths, restore original running app). Inspect every PNG before updating READMEs; preserve historical `pics/` and tags.
-- **Releases:** Use `preysense-release-writing` skill. 3-part versions for regular releases, nonzero 4th part for hotfixes; 4-part assembly/file metadata. Heading `# PreySense v{version} - {Key Improvements}` as release title (omitted from body). Prefer local publication of `PreySense.exe` only; verify SHA, version, metadata, and checksums. Diagnostics/Probe belong in `Acer-Firmware-Archive` (`docs/diagnostic-distribution.md`). Never publish or tag without explicit authorization.
+- **Releases:** Use `preysense-release-writing` skill. Bump `APP_VERSION` / `APP_FILE_VERSION` in `crates/preysense-defs/src/lib.rs` (3-part regular, nonzero 4th part hotfix; 4-part Win32 metadata). Heading `# PreySense v{version} - {Key Improvements}` as release title (omitted from body). Build Release with `PREYSENSE_GIT_SHA=<full-40-char-sha>` and publish `PreySense.exe` only via `tools/Publish-Release.ps1`. Diagnostics/Probe belong in `Acer-Firmware-Archive` (`docs/diagnostic-distribution.md`). Never publish or tag without explicit authorization.
