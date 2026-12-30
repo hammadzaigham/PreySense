@@ -9,6 +9,7 @@ fn disposal_wakes_pacing_while_the_transaction_still_owns_the_session() {
     let device = Arc::new(DeviceState::new(()));
     let (entered, started) = std::sync::mpsc::sync_channel(1);
     let (returned, finished) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
     let worker = {
         let device = device.clone();
         std::thread::spawn(move || {
@@ -18,6 +19,8 @@ fn disposal_wakes_pacing_while_the_transaction_still_owns_the_session() {
             // just before the worker enters the interruptible wait.
             let result = device.cancellation.wait(&StdTiming::new(), 60_000);
             returned.send(result).unwrap();
+            // Keep owning the session until the caller has observed close().
+            let _ = release_rx.recv_timeout(Duration::from_secs(2));
         })
     };
     started.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -26,6 +29,7 @@ fn disposal_wakes_pacing_while_the_transaction_still_owns_the_session() {
         finished.recv_timeout(Duration::from_secs(2)).unwrap(),
         Err(LightingDeviceError::Closed(_))
     ));
+    let _ = release_tx.send(());
     worker.join().unwrap();
     assert!(matches!(
         device.acquire(),

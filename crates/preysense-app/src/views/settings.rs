@@ -1222,6 +1222,7 @@ mod tests {
         );
 
         // Entire navigation row (not just the right chevron) is clickable and ~42 DIP tall.
+        view.ignore_os_reduced_motion = true;
         for (aid, target) in [
             (ids::PERSONALIZATION, WindowSurfaceId::Personalization),
             (ids::HOTKEYS, WindowSurfaceId::Hotkeys),
