@@ -121,7 +121,7 @@ use crate::services::hotkey_host::HotkeyHostSync;
 use crate::services::http_client::ParsedHttpsUrl;
 use crate::services::keyboard_activity::KeyboardActivityMonitor;
 use crate::services::lighting_host::{LightingHost, LightingHostCommand};
-use crate::services::os_probe_worker::{EpoProbe, OsQuery, startup_task};
+use crate::services::os_probe_worker::{EpoProbe, OsQuery, startup_task_cancellable};
 use crate::services::overlay_bridge::OverlayServiceBridge;
 use crate::services::popup_glass_backdrop;
 use crate::services::simulator::{HardwareSimulator, SimulatorScenario};
@@ -6364,7 +6364,9 @@ impl AppRuntimeCore {
                 WindowSurfaceId::Settings => {
                     if !self.startup_query.pending() {
                         self.startup_query
-                            .request(self.tray_hwnd_raw, || startup_task(None));
+                            .request_cancellable(self.tray_hwnd_raw, |cancel| {
+                                startup_task_cancellable(None, cancel)
+                            });
                     }
                     if self
                         .store
@@ -8797,7 +8799,9 @@ impl AppRuntimeCore {
                     self.startup_query_gen = self.startup_query_gen.wrapping_add(1);
                     self.run_on_startup = enabled;
                     self.startup_query
-                        .request(self.tray_hwnd_raw, move || startup_task(Some(enabled)));
+                        .request_cancellable(self.tray_hwnd_raw, move |cancel| {
+                            startup_task_cancellable(Some(enabled), cancel)
+                        });
                     self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                 }
             }
@@ -9155,7 +9159,9 @@ impl AppRuntimeCore {
                     self.run_on_startup = false;
                     self.startup_query_is_write = true;
                     self.startup_query
-                        .request(self.tray_hwnd_raw, || startup_task(Some(false)));
+                        .request_cancellable(self.tray_hwnd_raw, |cancel| {
+                            startup_task_cancellable(Some(false), cancel)
+                        });
                 } else {
                     self.run_on_startup = false;
                 }
@@ -12286,6 +12292,12 @@ impl AppRuntimeCore {
             }
         }
         self.shut_down = true;
+        // Close all visible windows before joining background workers or stopping
+        // hardware services so Quit dismisses the UI immediately instead of freezing.
+        if let Some(mut host) = self.mode_toast_layered.take() {
+            host.shutdown();
+        }
+        self.windows.close_all();
         self.mode_policy = None;
         self.mode_policy_rx = None;
         self.manual_mode_rx = None;
@@ -12324,10 +12336,6 @@ impl AppRuntimeCore {
         }
         let recovered_by_owner = matches!(&self.backend, HardwareBackendSlot::Production { runtime, .. } if runtime.failed());
         self.fan_window_telemetry.dispose();
-        if let Some(mut host) = self.mode_toast_layered.take() {
-            host.shutdown();
-        }
-        self.windows.close_all();
         self.overlay.shutdown();
         self.overlay.wait_for_pending_etw_ops();
         match &mut self.backend {
@@ -12508,7 +12516,9 @@ pub fn run_native_app_with_options(
     if options.simulate.is_none() {
         if !cfg!(feature = "experimental") {
             core.startup_query
-                .request(core.tray_hwnd_raw, || startup_task(None));
+                .request_cancellable(core.tray_hwnd_raw, |cancel| {
+                    startup_task_cancellable(None, cancel)
+                });
         }
         core.begin_session_restore(false);
         // Always wake the dGPU once at startup to probe fresh DDS/NVPCF/NVML capabilities
@@ -12535,6 +12545,12 @@ pub fn run_native_app_with_options(
     });
     while !quit || core.gpu_switch_in_progress() || waiting_for_sample {
         if quit {
+            // Dismiss all windows immediately even if shutdown waits for an in-flight
+            // GPU switch or hardware owner transaction to settle.
+            if let Some(mut host) = core.mode_toast_layered.take() {
+                host.shutdown();
+            }
+            core.windows.close_all();
             core.gpu_cancel.store(true, Ordering::Release);
             if let Some(job) = core.gpu_job.as_ref()
                 && !matches!(job.poll(), GpuJobPoll::Pending)

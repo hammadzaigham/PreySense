@@ -844,6 +844,7 @@ struct SharedViewState<V: NativeView + ?Sized> {
     last_auto_pos: Option<(i32, i32)>,
     surface_active: bool,
     visible: bool,
+    paint_retry_pending: bool,
     motion: MotionEngine,
     transition: WindowTransitionState,
     enter_needs_rebase: bool,
@@ -1461,6 +1462,7 @@ impl WindowEventHandler for NativeViewHandler {
                     state.motion.set_suspended_for_theme_change(false);
                 }
                 if draw_res.is_ok() {
+                    state.paint_retry_pending = false;
                     state.last_scrollbar_track = sb_track;
                     if std::mem::take(&mut state.enter_needs_rebase) {
                         state
@@ -1469,6 +1471,12 @@ impl WindowEventHandler for NativeViewHandler {
                     }
                     if ctx.spec.id != WindowSurfaceId::ModeToast {
                         host.set_transition_opacity(tr.window_alpha);
+                    }
+                } else {
+                    host.renderer_mut().release_surface();
+                    if !state.paint_retry_pending {
+                        state.paint_retry_pending = true;
+                        invalidate_all(hwnd);
                     }
                 }
                 state.surface_active = host.renderer_mut().has_surface();
@@ -1712,6 +1720,7 @@ impl<V: NativeView> NativeViewWindow<V> {
                 last_auto_pos: None,
                 surface_active: false,
                 visible: false,
+                paint_retry_pending: false,
                 motion: MotionEngine::new(allowed),
                 transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
                 enter_needs_rebase: false,
@@ -2652,6 +2661,7 @@ mod tests {
             last_auto_pos: None,
             surface_active: true,
             visible: false,
+            paint_retry_pending: false,
             motion: MotionEngine::new(true),
             transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
             enter_needs_rebase: false,
@@ -2772,6 +2782,7 @@ mod tests {
                 last_auto_pos: None,
                 surface_active: false,
                 visible: true,
+                paint_retry_pending: false,
                 motion: MotionEngine::new(false),
                 transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
                 enter_needs_rebase: false,
@@ -2806,6 +2817,7 @@ mod tests {
                 last_auto_pos: None,
                 surface_active: false,
                 visible: true,
+                paint_retry_pending: false,
                 motion: MotionEngine::new(false),
                 transition: WindowTransitionState::identity(NATIVE_TRANSITION_NODE_ID),
                 enter_needs_rebase: false,

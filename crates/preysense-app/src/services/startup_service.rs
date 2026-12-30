@@ -55,9 +55,19 @@ pub trait TaskSchedulerRunner {
 }
 
 /// Real Windows `schtasks.exe` runner with absolute System32 path, `CREATE_NO_WINDOW`,
-/// and a 15-second timeout.
+/// cooperative cancellation, and a 15-second timeout.
 #[derive(Debug, Default)]
-pub struct SystemSchtasksRunner;
+pub struct SystemSchtasksRunner {
+    cancel: Option<super::latest_background_worker::CancellationToken>,
+}
+
+impl SystemSchtasksRunner {
+    pub fn with_cancel(cancel: super::latest_background_worker::CancellationToken) -> Self {
+        Self {
+            cancel: Some(cancel),
+        }
+    }
+}
 
 impl TaskSchedulerRunner for SystemSchtasksRunner {
     fn run(&mut self, args: &[String]) -> Result<(i32, String), String> {
@@ -104,6 +114,13 @@ impl TaskSchedulerRunner for SystemSchtasksRunner {
         });
         let deadline = Instant::now() + SCHTASKS_TIMEOUT;
         let status = loop {
+            if self.cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_thread.join();
+                let _ = err_thread.join();
+                return Err("Startup task operation cancelled.".to_owned());
+            }
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) if Instant::now() >= deadline => {

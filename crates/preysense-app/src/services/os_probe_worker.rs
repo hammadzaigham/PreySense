@@ -1,6 +1,6 @@
 //! Per-surface OS work. Each new request replaces the response channel, so an
 //! older completion cannot paint a reopened window or undo a later edit.
-use super::latest_background_worker::LatestBackgroundWorker;
+use super::latest_background_worker::{CancellationToken, LatestBackgroundWorker};
 use super::startup_service::{
     SystemSchtasksRunner, is_startup_task_registered_for_user, reconcile_startup_task,
     register_startup_task_verified, unregister_startup_task,
@@ -19,7 +19,7 @@ use preysense_platform::windows_core::{HSTRING, PCWSTR};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
-type Request = Box<dyn FnOnce() + Send>;
+type Request = Box<dyn FnOnce(&CancellationToken) + Send>;
 
 #[derive(Debug)]
 pub struct OsQuery<T> {
@@ -29,7 +29,10 @@ pub struct OsQuery<T> {
 impl<T: Send + 'static> Default for OsQuery<T> {
     fn default() -> Self {
         Self {
-            worker: LatestBackgroundWorker::new(|run: Request| run(), |_, next| next),
+            worker: LatestBackgroundWorker::with_cancel(
+                |run: Request, cancel| run(cancel),
+                |_, next| next,
+            ),
             reply: None,
         }
     }
@@ -40,10 +43,18 @@ impl<T: Send + 'static> OsQuery<T> {
     }
 
     pub fn request(&mut self, hwnd: isize, f: impl FnOnce() -> T + Send + 'static) {
+        self.request_cancellable(hwnd, move |_cancel| f());
+    }
+
+    pub fn request_cancellable(
+        &mut self,
+        hwnd: isize,
+        f: impl FnOnce(&CancellationToken) -> T + Send + 'static,
+    ) {
         let (tx, rx) = mpsc::channel();
         self.reply = Some(rx);
-        self.worker.submit(Box::new(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        self.worker.submit(Box::new(move |cancel| {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(cancel)));
             if let Ok(value) = result {
                 let _ = tx.send(value);
             }
@@ -182,15 +193,31 @@ fn user_id_matches_sid(actual: &str, expected_sid: &str) -> bool {
 }
 
 /// Queries, reconciles, or toggles the `\PreySense` logon task using the
-/// process token's Windows SID (never `%USERNAME%`).
+/// process token's Windows SID (never `%USERNAME%`), aborting promptly if `cancel` fires.
+pub fn startup_task_cancellable(
+    change: Option<bool>,
+    cancel: &CancellationToken,
+) -> Result<bool, String> {
+    let mut runner = SystemSchtasksRunner::with_cancel(cancel.clone());
+    startup_task_with_runner(&mut runner, change)
+}
+
+#[cfg(test)]
 pub fn startup_task(change: Option<bool>) -> Result<bool, String> {
-    let mut runner = SystemSchtasksRunner;
+    let mut runner = SystemSchtasksRunner::default();
+    startup_task_with_runner(&mut runner, change)
+}
+
+fn startup_task_with_runner(
+    runner: &mut SystemSchtasksRunner,
+    change: Option<bool>,
+) -> Result<bool, String> {
     let user_sid = current_user_sid()?;
     match change {
         Some(true) => {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             register_startup_task_verified(
-                &mut runner,
+                runner,
                 &exe.to_string_lossy(),
                 &user_sid,
                 Path::exists,
@@ -199,7 +226,7 @@ pub fn startup_task(change: Option<bool>) -> Result<bool, String> {
             Ok(true)
         }
         Some(false) => {
-            unregister_startup_task(&mut runner)?;
+            unregister_startup_task(runner)?;
             Ok(false)
         }
         None => {
@@ -208,7 +235,7 @@ pub fn startup_task(change: Option<bool>) -> Result<bool, String> {
                 .unwrap_or_default();
             if !exe.is_empty() {
                 reconcile_startup_task(
-                    &mut runner,
+                    runner,
                     &exe,
                     &user_sid,
                     Path::exists,
@@ -216,7 +243,7 @@ pub fn startup_task(change: Option<bool>) -> Result<bool, String> {
                 )
             } else {
                 is_startup_task_registered_for_user(
-                    &mut runner,
+                    runner,
                     &user_sid,
                     Path::exists,
                     user_id_matches_sid,
@@ -274,5 +301,24 @@ mod tests {
         query.invalidate();
         query.finish();
         assert_eq!(query.take(), None);
+    }
+
+    #[test]
+    fn finish_no_drain_signals_cancellation_token() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let saw_cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&saw_cancel);
+        let mut query = OsQuery::default();
+        query.request_cancellable(0, move |cancel| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !cancel.is_cancelled() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            flag.store(cancel.is_cancelled(), Ordering::Release);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        query.finish_no_drain();
+        assert!(saw_cancel.load(Ordering::Acquire));
     }
 }

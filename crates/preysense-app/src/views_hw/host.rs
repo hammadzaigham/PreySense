@@ -120,6 +120,7 @@ struct SharedHwViewState<V: HwViewSurface + ?Sized> {
     last_auto_pos: Option<(i32, i32)>,
     surface_active: bool,
     visible: bool,
+    paint_retry_pending: bool,
     close_hovered: bool,
     close_pressed: bool,
     reduced_motion: bool,
@@ -766,6 +767,7 @@ impl WindowEventHandler for HwViewHandler {
                     state.motion.set_suspended_for_theme_change(false);
                 }
                 if draw_res.is_ok() {
+                    state.paint_retry_pending = false;
                     state.last_scrollbar_track = sb_track;
                     if std::mem::take(&mut state.enter_needs_rebase) {
                         state
@@ -773,6 +775,12 @@ impl WindowEventHandler for HwViewHandler {
                             .play_enter(&mut state.motion, Instant::now());
                     }
                     host.set_transition_opacity(tr.window_alpha);
+                } else {
+                    host.renderer_mut().release_surface();
+                    if !state.paint_retry_pending {
+                        state.paint_retry_pending = true;
+                        invalidate_all(hwnd);
+                    }
                 }
                 state.surface_active = host.renderer_mut().has_surface();
                 if draw_res.is_ok() {
@@ -1065,6 +1073,7 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
                 last_auto_pos: None,
                 surface_active: false,
                 visible: false,
+                paint_retry_pending: false,
                 close_hovered: false,
                 close_pressed: false,
                 reduced_motion: false,
@@ -1717,6 +1726,7 @@ mod tests {
             last_auto_pos: None,
             surface_active: true,
             visible: false,
+            paint_retry_pending: false,
             close_hovered: false,
             close_pressed: false,
             reduced_motion: false,

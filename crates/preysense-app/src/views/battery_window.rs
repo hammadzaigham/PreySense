@@ -48,7 +48,6 @@ const ODOM_CHARGE: u64 = 100;
 const ODOM_POWER: u64 = 103;
 const ODOM_VOLTAGE: u64 = 104;
 const ODOM_CURRENT: u64 = 105;
-const ODOM_TEMP: u64 = 106;
 
 const BATTERY_MODE_COMBO_ID: &str = "Battery.DefaultMode";
 const ADAPTER_SLIDER_ID: &str = "Battery.AdapterPowerLimitSlider";
@@ -623,13 +622,6 @@ impl BatteryWindowView {
                 ODOM_CURRENT,
                 ctx.tr(StringKey::Battery_Current).to_string(),
                 format!("{amps:.2} A"),
-            ));
-        }
-        if let Some(t) = self.snapshot.temperature_c {
-            rows.push(KvRow::odometer(
-                ODOM_TEMP,
-                ctx.tr(StringKey::Diag_Label_BatteryTemp).to_string(),
-                format_temperature(Some(t), self.snapshot.temperature_unit, false),
             ));
         }
         rows
@@ -2368,16 +2360,16 @@ mod tests {
         view.set_motion_allowed(false);
 
         let telemetry = view.telemetry_rows(&ctx);
-        assert_eq!(telemetry.len(), 4);
+        assert_eq!(telemetry.len(), 3);
         assert!(
             telemetry
                 .iter()
                 .any(|r| r.label == ctx.tr(StringKey::Battery_Current) && r.value == "1.00 A")
         );
         assert!(
-            telemetry
+            !telemetry
                 .iter()
-                .any(|r| r.label == ctx.tr(StringKey::Diag_Label_BatteryTemp) && r.value.contains("86"))
+                .any(|r| r.label == ctx.tr(StringKey::Diag_Label_BatteryTemp))
         );
         assert!(
             !telemetry

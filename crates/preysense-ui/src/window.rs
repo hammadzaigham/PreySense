@@ -1312,6 +1312,7 @@ struct WindowThunk {
 struct WindowCell {
     inner: RefCell<WindowThunk>,
     destroy_pending: Cell<bool>,
+    needs_repaint: Cell<bool>,
 }
 
 fn ensure_classes_registered() {
@@ -1399,6 +1400,7 @@ pub fn create_window(
     let thunk = Box::new(WindowCell {
         inner: RefCell::new(WindowThunk { host, handler }),
         destroy_pending: Cell::new(false),
+        needs_repaint: Cell::new(false),
     });
     let raw_thunk = Box::into_raw(thunk);
 
@@ -1777,7 +1779,7 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
     // SAFETY: `raw` remains live for the duration of this outermost dispatch frame because
     // `WM_NCDESTROY` defers `Box::from_raw` while `inner` is borrowed.
-    struct DeferredDestroyGuard(*mut WindowCell);
+    struct DeferredDestroyGuard(*mut WindowCell, HWND);
     impl Drop for DeferredDestroyGuard {
         fn drop(&mut self) {
             // SAFETY: Only the outermost borrow owner can observe `destroy_pending` with `try_borrow_mut` succeeding.
@@ -1794,6 +1796,13 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     };
                     if release_and_free {
                         drop(Box::from_raw(self.0));
+                    }
+                } else if (*self.0).needs_repaint.get()
+                    && let Ok(_borrow) = (*self.0).inner.try_borrow()
+                {
+                    (*self.0).needs_repaint.set(false);
+                    if !self.1.is_invalid() {
+                        crate::renderer::invalidate_all(self.1);
                     }
                 }
             }
@@ -1891,7 +1900,7 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         if unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } != raw as isize {
             return LRESULT(0);
         }
-        let _destroy_guard = DeferredDestroyGuard(raw);
+        let _destroy_guard = DeferredDestroyGuard(raw, hwnd);
         // SAFETY: `raw` is guaranteed live until `_destroy_guard` drops.
         let cell = unsafe { &*raw };
         if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
@@ -1914,13 +1923,18 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     // SAFETY: `raw` is live for this scope; `DeferredDestroyGuard` handles any re-entrant
     // `WM_NCDESTROY` triggered inside `handler.on_event`.
     let Ok(thunk_guard) = (unsafe { (*raw).inner.try_borrow_mut() }) else {
-        // Re-entrant message while an outer frame already holds `&mut WindowThunk`.
+        // Re-entrant `WM_PAINT` while an outer frame holds `&mut WindowThunk` must not
+        // silently lose its frame when `DefWindowProcW` validates the region.
+        if msg == WM_PAINT {
+            // SAFETY: `raw` is live for this dispatch frame; `needs_repaint` is a `Cell`.
+            unsafe { (*raw).needs_repaint.set(true) };
+        }
         // SAFETY: Delegate without fabricating an aliasing mutable reference.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
     // Declare guard BEFORE moving `thunk_guard` into the inner block so `thunk_guard`
     // ALWAYS drops before `DeferredDestroyGuard::drop` runs (including on unwind).
-    let _destroy_guard = DeferredDestroyGuard(raw);
+    let _destroy_guard = DeferredDestroyGuard(raw, hwnd);
     let mut thunk_guard = thunk_guard;
     {
         let thunk = &mut *thunk_guard;
