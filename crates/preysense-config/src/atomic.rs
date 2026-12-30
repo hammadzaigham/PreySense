@@ -118,31 +118,6 @@ pub fn write_atomic(
     Ok(AtomicWriteOutcome::Written)
 }
 
-/// Writes `bytes` unconditionally to a brand-new temp file and replaces `target`,
-/// returning an untouched backup path chosen without overwriting any different prior backup.
-pub fn write_untouched_backup(
-    target: &Path,
-    backup_stem: &str,
-    original_bytes: &[u8],
-) -> Result<PathBuf, AtomicWriteError> {
-    let dir = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| AtomicWriteError::MissingDirectory(target.to_path_buf()))?;
-
-    if !dir.exists() {
-        fs::create_dir_all(dir).map_err(|source| AtomicWriteError::Io {
-            path: dir.to_path_buf(),
-            source,
-        })?;
-    }
-
-    let candidate = select_backup_path(dir, backup_stem, original_bytes);
-    let temp_prefix = format!("{backup_stem}.bak");
-    let _ = write_atomic(&candidate, original_bytes, &temp_prefix)?;
-    Ok(candidate)
-}
-
 /// Removes stale `{temp_prefix}.*.tmp` files in `directory` older than a grace window.
 pub fn cleanup_orphan_temps(directory: &Path, temp_prefix: &str) {
     const ORPHAN_GRACE: Duration = Duration::from_secs(60);
@@ -168,23 +143,6 @@ pub fn cleanup_orphan_temps(directory: &Path, temp_prefix: &str) {
             }
         }
     }
-}
-
-fn select_backup_path(dir: &Path, stem: &str, expected_bytes: &[u8]) -> PathBuf {
-    let first = dir.join(format!("{stem}.v4.bak.json"));
-    if !first.exists() || is_file_byte_identical(&first, expected_bytes) {
-        return first;
-    }
-    for idx in 1..10_000u32 {
-        let next = dir.join(format!("{stem}.v4.bak-{idx}.json"));
-        if !next.exists() || is_file_byte_identical(&next, expected_bytes) {
-            return next;
-        }
-    }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    dir.join(format!("{stem}.v4.bak-{nanos}.json"))
 }
 
 fn unique_temp_path(dir: &Path, temp_prefix: &str) -> PathBuf {

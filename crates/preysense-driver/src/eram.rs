@@ -871,6 +871,15 @@ pub struct EcBacklightRegisters {
     pub wake_reload_flag: bool,
 }
 
+/// Pack readings from the verified ERAM battery block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EcBatterySnapshot {
+    pub battery_temperature_c: Option<f64>,
+    pub battery_voltage_mv: Option<u16>,
+    pub battery_current_ma: Option<i16>,
+    pub battery_cell_voltages_mv: Vec<u16>,
+}
+
 /// Read-only diagnostics snapshot for verified Acer/ITE EC XRAM/ERAM fields.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EcDiagnosticsSnapshot {
@@ -1033,6 +1042,14 @@ impl EcDiagnosticsReader {
         let region = resolver.try_resolve_verified(memory, acpi, model)?;
         let base = region.base_address;
         let flags = memory.read_physical_byte(base + ERAM_FLAGS_OFFSET as u64)?;
+        Self::read_thermal_at(memory, base, flags)
+    }
+
+    fn read_thermal_at(
+        memory: &dyn PhysicalMemoryByteAccess,
+        base: u64,
+        flags: u8,
+    ) -> Option<EcThermalTelemetry> {
         let dgpu_active = (flags & VGAF_BIT) != 0;
 
         let cpu_temp_c = memory
@@ -1085,10 +1102,11 @@ impl EcDiagnosticsReader {
         Some((thermal.cpu_rpm?, thermal.gpu_rpm?))
     }
 
+    /// Read the pack block at a verified ERAM base.
     pub fn read_battery_details(
         memory: &dyn PhysicalMemoryByteAccess,
         eram_base: u64,
-    ) -> (Option<f64>, Option<u16>, Option<i16>, Vec<u16>) {
+    ) -> EcBatterySnapshot {
         let voltage_mv =
             try_read_eram_u16_le(memory, eram_base + ERAM_BATTERY_VOLTAGE_OFFSET as u64)
                 .filter(|&mv| (1_000..=30_000).contains(&mv));
@@ -1114,7 +1132,12 @@ impl EcDiagnosticsReader {
                     .contains(&c)
                     .then(|| (c * 10.0).round_ties_even() / 10.0)
             });
-        (temp_c, voltage_mv, current_ma, cells)
+        EcBatterySnapshot {
+            battery_temperature_c: temp_c,
+            battery_voltage_mv: voltage_mv,
+            battery_current_ma: current_ma,
+            battery_cell_voltages_mv: cells,
+        }
     }
 
     pub fn try_read_zpc_actp_diagnostic(
@@ -1196,24 +1219,16 @@ impl EcDiagnosticsReader {
             let base = region.base_address;
             mechanisms.push(format!("ERAM MMIO (0x{base:08X})"));
 
-            if let Some(thermal) =
-                Self::try_read_thermal_telemetry_eram(backend, acpi, resolver, model)
-            {
-                snap.vgaf_dgpu_active = Some(thermal.dgpu_active);
-                snap.cpu_temperature_c = thermal.cpu_temp_c;
-                snap.gpu_temperature_c = thermal.gpu_temp_c;
-                snap.active_fan_stage = thermal.fan_stage;
-                snap.cpu_fan_rpm = thermal.cpu_rpm;
-                snap.gpu_fan_rpm = thermal.gpu_rpm;
-            } else if let Some(flags) = backend.read_physical_byte(base + ERAM_FLAGS_OFFSET as u64)
-            {
+            if let Some(flags) = backend.read_physical_byte(base + ERAM_FLAGS_OFFSET as u64) {
                 snap.vgaf_dgpu_active = Some((flags & VGAF_BIT) != 0);
                 snap.umas_flag = Some((flags & UMAS_BIT) != 0);
-            }
-            if snap.umas_flag.is_none()
-                && let Some(flags) = backend.read_physical_byte(base + ERAM_FLAGS_OFFSET as u64)
-            {
-                snap.umas_flag = Some((flags & UMAS_BIT) != 0);
+                if let Some(thermal) = Self::read_thermal_at(backend, base, flags) {
+                    snap.cpu_temperature_c = thermal.cpu_temp_c;
+                    snap.gpu_temperature_c = thermal.gpu_temp_c;
+                    snap.active_fan_stage = thermal.fan_stage;
+                    snap.cpu_fan_rpm = thermal.cpu_rpm;
+                    snap.gpu_fan_rpm = thermal.gpu_rpm;
+                }
             }
 
             if let Some(code) = backend.read_physical_byte(base + ERAM_ACTP_OFFSET as u64) {
@@ -1242,11 +1257,11 @@ impl EcDiagnosticsReader {
                 snap.hybrid_peci_limit_05a4_raw = Some(raw_05a4);
             }
 
-            let (bt, bv, bc, cells) = Self::read_battery_details(backend, base);
-            snap.battery_temperature_c = bt;
-            snap.battery_voltage_mv = bv;
-            snap.battery_current_ma = bc;
-            snap.battery_cell_voltages_mv = cells;
+            let pack = Self::read_battery_details(backend, base);
+            snap.battery_temperature_c = pack.battery_temperature_c;
+            snap.battery_voltage_mv = pack.battery_voltage_mv;
+            snap.battery_current_ma = pack.battery_current_ma;
+            snap.battery_cell_voltages_mv = pack.battery_cell_voltages_mv;
 
             if snap.ec_chip_id.is_some() {
                 mechanisms.push("ITE EC2I".to_string());

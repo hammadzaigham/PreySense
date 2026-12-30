@@ -50,10 +50,10 @@ pub struct SecretString {
 }
 
 impl SecretString {
-    pub fn new(mut value: String) -> Self {
-        let bytes = value.as_bytes().to_vec();
-        wipe_string(&mut value);
-        Self { inner: bytes }
+    pub fn new(value: String) -> Self {
+        Self {
+            inner: value.into_bytes(),
+        }
     }
 
     pub fn from_utf8_bytes(mut bytes: Vec<u8>) -> Result<Self, DpapiError> {
@@ -104,16 +104,6 @@ impl Drop for SecretString {
     }
 }
 
-/// Zeroes a `String`'s backing bytes with volatile writes and resets length to 0.
-fn wipe_string(value: &mut String) {
-    // SAFETY: Overwriting every byte with 0x00 leaves valid UTF-8 (NUL bytes), and `clear()`
-    // immediately resets the length to 0 before returning.
-    unsafe {
-        wipe_bytes(value.as_bytes_mut());
-    }
-    value.clear();
-}
-
 struct LocalAllocBlobGuard {
     blob: CRYPT_INTEGER_BLOB,
     wipe_on_drop: bool,
@@ -152,10 +142,11 @@ impl Drop for LocalAllocBlobGuard {
 /// Protects `plaintext` with Windows DPAPI (`CurrentUser`, null entropy, no UI)
 /// and returns a standard Base64 string interoperable with C# `DpapiStringProtector`.
 pub fn protect_to_base64(plaintext: &str) -> Result<String, DpapiError> {
-    if plaintext.is_empty() {
+    let trimmed = plaintext.trim();
+    if trimmed.is_empty() {
         return Err(DpapiError::EmptyInput);
     }
-    let plain_bytes = plaintext.as_bytes();
+    let plain_bytes = trimmed.as_bytes();
     let cb_data = u32::try_from(plain_bytes.len()).map_err(|_| DpapiError::InputTooLarge)?;
 
     let input_blob = CRYPT_INTEGER_BLOB {
@@ -288,14 +279,14 @@ impl CredentialCache {
             {
                 return Ok(existing.to_owned());
             }
-            if let Ok(decrypted) = unprotect_from_base64(existing) {
-                let matches = decrypted.as_str() == trimmed;
+            if let Ok(decrypted) = unprotect_from_base64(existing)
+                && decrypted.as_str() == trimmed
+            {
                 self.cached_protected = Some(existing.to_owned());
                 self.cached_plaintext = Some(decrypted);
-                if matches {
-                    return Ok(existing.to_owned());
-                }
+                return Ok(existing.to_owned());
             }
+            self.invalidate();
         }
 
         let protected = protect_to_base64(trimmed)?;

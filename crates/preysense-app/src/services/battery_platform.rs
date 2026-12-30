@@ -351,7 +351,7 @@ impl BatteryTelemetrySource for Win32BatteryTelemetrySource {
 }
 
 /// Live Windows battery details read lazily when `Battery.Window` opens or refreshes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LiveBatteryDetails {
     pub has_battery: bool,
     pub is_relative_capacity: bool,
@@ -1321,7 +1321,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("preysense_bat_store_{nanos}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("temp dir");
-        let (store, _) = ConfigurationStore::open(dir.join("preysense.json")).expect("open store");
+        let store = ConfigurationStore::open(dir.join("preysense.json")).expect("open store");
         let mut adapter = ConfigBatteryStore::new(Arc::new(store));
 
         adapter

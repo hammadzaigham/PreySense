@@ -71,7 +71,7 @@ impl LightingDocument {
             .map(ToOwned::to_owned)
             .collect();
         favorites.sort_by_key(|a| a.to_ascii_lowercase());
-        favorites.dedup();
+        favorites.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
 
         let swatches = self
             .swatches
@@ -83,8 +83,8 @@ impl LightingDocument {
         let animations = self
             .animations
             .iter()
-            .filter(|a| !a.name.trim().is_empty())
             .map(LightingAnimation::cleaned)
+            .filter(|a| !a.name.is_empty())
             .collect();
 
         Self {
@@ -118,7 +118,7 @@ impl LightingAnimation {
             .map(LightingAnimationFrame::cleaned)
             .collect();
         Self {
-            name: self.name.clone(),
+            name: clean_animation_name(&self.name),
             frames,
             music,
         }
@@ -336,10 +336,10 @@ impl LightingDocumentStore {
         &self,
         animation: &LightingAnimation,
     ) -> Result<LightingAnimation, LightingDocError> {
-        if animation.name.trim().is_empty() {
+        let cleaned = animation.cleaned();
+        if cleaned.name.is_empty() {
             return Err(LightingDocError::EmptyName);
         }
-        let cleaned = animation.cleaned();
         let mut doc = self.load()?.unwrap_or_default();
         if let Some(slot) = doc
             .animations
@@ -517,7 +517,10 @@ fn unique_animation_name(existing: &[LightingAnimation], stem: &str) -> String {
         return stem.to_owned();
     }
     for i in 2.. {
-        let candidate = format!("{stem} {i}");
+        let suffix = format!(" {i}");
+        let max_stem_chars = MAX_ANIMATION_NAME_LEN.saturating_sub(suffix.chars().count());
+        let prefix: String = stem.chars().take(max_stem_chars).collect();
+        let candidate = format!("{}{suffix}", prefix.trim_end());
         if !existing
             .iter()
             .any(|a| a.name.eq_ignore_ascii_case(&candidate))

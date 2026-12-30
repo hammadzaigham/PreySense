@@ -1152,7 +1152,7 @@ impl FanCurveView {
     ) -> [Vec<FanGraphPoint>; 2] {
         let mut graphs = self.software_rows(fan);
         if fan.software_curve.is_some()
-            && let Some(value) = fan.extra.get("SoftwareCurveAnchors")
+            && let Some(value) = fan.software_curve_anchors.as_ref()
             && let Ok((gpu, temps)) = serde_json::from_value::<(bool, Vec<i32>)>(value.clone())
         {
             let graph = &mut graphs[usize::from(gpu)];
@@ -1232,7 +1232,7 @@ impl FanCurveView {
                         .collect();
                     if let Some(table) = self.factory_table.as_ref()
                         && !table.layout.uses_factory_boost()
-                        && !fan.extra.contains_key("SoftwareCurveAnchors")
+                        && fan.software_curve_anchors.is_none()
                     {
                         let stages = table.get_editable_control_temperatures(gpu).len();
                         let paired = table.get_editable_control_temperatures(!gpu).len();
@@ -1652,6 +1652,14 @@ impl FanCurveView {
 
     fn fan_settings_card_height(&self) -> f32 {
         self.fan_settings_card_height_for(false)
+    }
+
+    /// Returns a standalone `Fans.Window` copy of this view for headless layout inspection.
+    pub(crate) fn to_standalone(&self) -> Self {
+        let mut copy = self.clone();
+        copy.embedded = false;
+        copy.slots.set(None);
+        copy
     }
 
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
@@ -2680,6 +2688,11 @@ impl HwViewSurface for FanCurveView {
     }
 
     fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
+        if vk == 0x1B && !self.embedded && self.profile_dropdown.popup_open {
+            self.profile_dropdown.popup_open = false;
+            self.cancel_press();
+            return true;
+        }
         if vk == 0x1B && self.embedded && self.settings_expanded {
             self.settings_expanded = false;
             self.motion
@@ -4500,6 +4513,11 @@ mod tests {
         assert_eq!(store.get(1201).unwrap().automation_id, "Fans.Pane");
         assert!(!view.handle_key_down(0x1b, &ctx));
         assert!(view.drain_actions().is_empty());
+
+        view.embedded = false;
+        view.profile_dropdown.popup_open = true;
+        assert!(view.handle_key_down(0x1b, &ctx));
+        assert!(!view.profile_dropdown.popup_open);
     }
 
     #[test]

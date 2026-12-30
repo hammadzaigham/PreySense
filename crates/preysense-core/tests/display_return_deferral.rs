@@ -267,8 +267,19 @@ fn software_fans_keep_only_the_native_temperature_during_grace() {
     assert_eq!(snap.gpu.power_watts.value, None);
     assert_eq!(snap.gpu.usage_percent.value, None);
     assert_eq!(snap.gpu.power_limit_watts.value, None);
+    assert_eq!(f.nvidia_calls(), (1, 1, 0), "handle lookup, no power query");
     assert_eq!(f.nvapi.lock().unwrap().init_calls, 0);
     assert!(guard.is_engaged());
+}
+
+#[test]
+fn fan_only_demand_skips_full_nvml_sampling() {
+    let mut f = fixture(INTEL_SOURCE, None);
+    f.demand(TelemetryDemand::FAN_CONTROLLER);
+    let snap = f.poll();
+    assert_eq!(snap.gpu.temp_celsius.value, Some(61));
+    assert_eq!(snap.gpu.power_watts.value, None);
+    assert_eq!(f.nvidia_calls(), (1, 1, 0));
 }
 
 #[test]

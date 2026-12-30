@@ -322,7 +322,11 @@ pub fn https_get_bytes_with_options(
             return Err(format!("HTTPS request returned status {status}."));
         }
 
-        let mut body = Vec::new();
+        let content_length = query_content_length(req.0);
+        if content_length.is_some_and(|len| len > max_bytes as u64) {
+            return Err("HTTPS response exceeded maximum allowed size.".to_owned());
+        }
+        let mut body = Vec::with_capacity(content_length.unwrap_or(0) as usize);
         loop {
             let mut avail: u32 = 0;
             // SAFETY: `req.0` has received response headers and `avail` is a valid out pointer.
@@ -335,15 +339,27 @@ pub fn https_get_bytes_with_options(
             if next_len > max_bytes {
                 return Err("HTTPS response exceeded maximum allowed size.".to_owned());
             }
-            let mut chunk = vec![0u8; avail as usize];
+            let old_len = body.len();
+            body.resize(next_len, 0);
             let mut read: u32 = 0;
-            // SAFETY: `chunk` holds `avail` writable bytes and `read` is a valid out pointer.
-            unsafe { WinHttpReadData(req.0, chunk.as_mut_ptr() as *mut c_void, avail, &mut read) }
-                .map_err(|e| format!("WinHttpReadData failed: {e}"))?;
-            if read == 0 {
+            // SAFETY: `body[old_len..]` holds `avail` writable bytes and `read` is a valid out pointer.
+            let res = unsafe {
+                WinHttpReadData(
+                    req.0,
+                    body[old_len..].as_mut_ptr() as *mut c_void,
+                    avail,
+                    &mut read,
+                )
+            };
+            if let Err(e) = res {
+                body.truncate(old_len);
+                return Err(format!("WinHttpReadData failed: {e}"));
+            }
+            let read_len = (read as usize).min(avail as usize);
+            body.truncate(old_len + read_len);
+            if read_len == 0 {
                 break;
             }
-            body.extend_from_slice(&chunk[..read as usize]);
         }
         return Ok(body);
     }

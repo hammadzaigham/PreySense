@@ -26,9 +26,9 @@ pub use domain::{
 pub use lifecycle::{ManagedSubsystem, StartupTier, SubsystemLifecycleState};
 pub use lighting::{LightingRgb, LightingSinkConfig, LightingSinkKind, LightingSinkSyncMode};
 pub use policy::{
-    CalibrationProvenance, CompactFanCurveTable, CompactNativeStageTable, ConfigMigrationReport,
-    FanTargetUnit, PolicyLayer, PolicyOverride, ResolvedCpuPolicy, ResolvedFanPolicy,
-    ResolvedGpuPolicy, ResolvedHardwarePolicy,
+    CalibrationProvenance, CompactFanCurveTable, CompactNativeStageTable, FanTargetUnit,
+    PolicyLayer, PolicyOverride, ResolvedCpuPolicy, ResolvedFanPolicy, ResolvedGpuPolicy,
+    ResolvedHardwarePolicy,
 };
 pub use protocol::{
     CommandEnvelope, CommandOutcome, CommandResult, FanCommand, HardwareCommand, HardwareEvent,

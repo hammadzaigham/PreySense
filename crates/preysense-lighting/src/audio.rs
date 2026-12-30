@@ -239,6 +239,7 @@ pub struct SpectrumAnalyzer {
     ring_state: Arc<Mutex<SampleRing>>,
     fft_re: Vec<f64>,
     fft_im: Vec<f64>,
+    fft_volume: f32,
     window: Vec<f64>,
     smoothed: Vec<f32>,
     raw_buffer: Vec<f64>,
@@ -263,6 +264,17 @@ impl fmt::Debug for SpectrumAnalyzer {
 struct SampleRing {
     samples: Vec<f32>,
     pos: usize,
+    dirty: bool,
+}
+
+impl SampleRing {
+    fn push_samples(&mut self, samples: &[f32]) {
+        for &sample in samples {
+            self.samples[self.pos] = if sample.is_finite() { sample } else { 0.0 };
+            self.pos = (self.pos + 1) % SpectrumAnalyzer::FFT_SIZE;
+        }
+        self.dirty |= !samples.is_empty();
+    }
 }
 
 impl SpectrumAnalyzer {
@@ -283,9 +295,11 @@ impl SpectrumAnalyzer {
             ring_state: Arc::new(Mutex::new(SampleRing {
                 samples: vec![0.0; Self::FFT_SIZE],
                 pos: 0,
+                dirty: false,
             })),
             fft_re: vec![0.0; Self::FFT_SIZE],
             fft_im: vec![0.0; Self::FFT_SIZE],
+            fft_volume: 0.0,
             window,
             smoothed: Vec::new(),
             raw_buffer: Vec::new(),
@@ -311,6 +325,7 @@ impl SpectrumAnalyzer {
         if let Ok(mut r) = self.ring_state.lock() {
             r.samples.fill(0.0);
             r.pos = 0;
+            r.dirty = true;
         }
         self.peak = 1e-6;
         self.bass_peak = 1e-6;
@@ -334,12 +349,7 @@ impl SpectrumAnalyzer {
     /// Thread-safe sample ingestion from a capture thread.
     pub fn add(&self, samples: &[f32]) {
         if let Ok(mut ring) = self.ring_state.lock() {
-            let len = Self::FFT_SIZE;
-            for &s in samples {
-                let p = ring.pos;
-                ring.samples[p] = if s.is_finite() { s } else { 0.0 };
-                ring.pos = (p + 1) % len;
-            }
+            ring.push_samples(samples);
         }
     }
 
@@ -356,6 +366,36 @@ impl SpectrumAnalyzer {
         self.smoothed[..count].to_vec()
     }
 
+    // Multiple effects can consume the same PCM window with different band counts.
+    // Share only the transform and RMS. Gain and smoothing advance on every read.
+    fn refresh_fft(&mut self) {
+        let mut mean_square = 0.0_f64;
+        {
+            let mut ring = self.ring_state.lock().unwrap_or_else(|e| e.into_inner());
+            if !std::mem::take(&mut ring.dirty) {
+                return;
+            }
+            for i in 0..Self::FFT_SIZE {
+                let sample = ring.samples[(ring.pos + i) % Self::FFT_SIZE] as f64;
+                mean_square += sample * sample;
+                self.fft_re[i] = sample * self.window[i];
+                self.fft_im[i] = 0.0;
+            }
+        }
+        self.fft_volume = ((mean_square / Self::FFT_SIZE as f64).sqrt() * 2.0).clamp(0.0, 1.0) as f32;
+        fft_in_place(&mut self.fft_re, &mut self.fft_im);
+    }
+
+    // The FFT of 2048 finite f32 samples fits comfortably when squared in f64.
+    // Compare powers first, taking just one square root per band.
+    fn peak_magnitude(re: &[f64], im: &[f64], first: usize, last: usize) -> f64 {
+        let mut peak = 0.0_f64;
+        for i in first..=last {
+            peak = peak.max(re[i] * re[i] + im[i] * im[i]);
+        }
+        peak.sqrt()
+    }
+
     fn analyze(&mut self, count: usize, silent: bool) {
         if self.smoothed.len() != count {
             self.smoothed.resize(count, 0.0);
@@ -364,20 +404,11 @@ impl SpectrumAnalyzer {
             self.raw_buffer.resize(count, 0.0);
         }
 
-        let mut mean_square = 0.0_f64;
-        if let Ok(ring) = self.ring_state.lock() {
-            for i in 0..Self::FFT_SIZE {
-                let sample = ring.samples[(ring.pos + i) % Self::FFT_SIZE] as f64;
-                mean_square += sample * sample;
-                self.fft_re[i] = sample * self.window[i];
-                self.fft_im[i] = 0.0;
-            }
-        }
-
         self.volume = if silent {
             0.0
         } else {
-            ((mean_square / Self::FFT_SIZE as f64).sqrt() * 2.0).clamp(0.0, 1.0) as f32
+            self.refresh_fft();
+            self.fft_volume
         };
 
         let raw = &mut self.raw_buffer[..count];
@@ -385,34 +416,23 @@ impl SpectrumAnalyzer {
         let mut raw_bass = 0.0_f64;
 
         if !silent {
-            fft_in_place(&mut self.fft_re, &mut self.fft_im);
             let bin_hz = self.sample_rate as f64 / Self::FFT_SIZE as f64;
             let first_bass = ((Self::MIN_HZ / bin_hz) as usize).max(1);
             let last_bass =
                 ((Self::BASS_MAX_HZ / bin_hz) as usize).clamp(1, Self::FFT_SIZE / 2 - 1);
-            for bin in first_bass..=last_bass {
-                let mag = self.fft_re[bin].hypot(self.fft_im[bin]);
-                if mag > raw_bass {
-                    raw_bass = mag;
-                }
-            }
+            raw_bass = Self::peak_magnitude(&self.fft_re, &self.fft_im, first_bass, last_bass);
 
             let ratio = Self::MAX_HZ / Self::MIN_HZ;
             let count_f = count.max(1) as f64;
+            let mut lo = Self::MIN_HZ;
             for (band, slot) in raw.iter_mut().enumerate() {
-                let lo = Self::MIN_HZ * ratio.powf(band as f64 / count_f);
                 let hi = Self::MIN_HZ * ratio.powf((band + 1) as f64 / count_f);
                 let first = ((lo / bin_hz) as usize).max(1);
                 let last = ((hi / bin_hz) as usize)
                     .max(first)
                     .min(Self::FFT_SIZE / 2 - 1);
-                let mut max_mag = 0.0_f64;
-                for bin in first..=last {
-                    let mag = self.fft_re[bin].hypot(self.fft_im[bin]);
-                    if mag > max_mag {
-                        max_mag = mag;
-                    }
-                }
+                lo = hi;
+                let max_mag = Self::peak_magnitude(&self.fft_re, &self.fft_im, first, last);
                 *slot = max_mag * (1.0 + 1.5 * band as f64 / count_f);
             }
         }
@@ -976,12 +996,7 @@ fn run_wasapi_loopback(
                 if count > 0 {
                     // Lock only the tiny PCM ring (microseconds), never blocking behind the FFT.
                     if let Ok(mut ring) = shared.ring.lock() {
-                        let len = SpectrumAnalyzer::FFT_SIZE;
-                        for &s in &mono_scratch[..count] {
-                            let p = ring.pos;
-                            ring.samples[p] = if s.is_finite() { s } else { 0.0 };
-                            ring.pos = (p + 1) % len;
-                        }
+                        ring.push_samples(&mono_scratch[..count]);
                     }
                     received_any = true;
                 }
@@ -1269,6 +1284,46 @@ mod tests {
 
         assert_eq!(decode_pcm_to_mono(&[], 2, 32, true, &mut mono), 0);
         assert_eq!(decode_pcm_to_mono(&f32_bytes, 0, 32, true, &mut mono), 0);
+    }
+
+    #[test]
+    fn band_peaks_match_per_bin_magnitudes_for_pcm_extremes() {
+        let limit = f32::MAX as f64 * SpectrumAnalyzer::FFT_SIZE as f64;
+        let re = [0.0, -3.0, 1.0, -limit];
+        let im = [0.0, 4.0, -8.0, limit];
+        for first in 0..=re.len() {
+            for last in 0..re.len() {
+                let expected = (first..=last)
+                    .map(|i| re[i].hypot(im[i]))
+                    .fold(0.0_f64, f64::max);
+                let peak = SpectrumAnalyzer::peak_magnitude(&re, &im, first, last);
+                assert!((peak - expected).abs() <= expected * f64::EPSILON);
+            }
+        }
+    }
+
+    #[test]
+    fn spectrum_reuses_transform_until_new_samples_and_still_smooths_each_read() {
+        let mut analyzer = SpectrumAnalyzer::new(48_000);
+        let mut samples = [0.0; SpectrumAnalyzer::FFT_SIZE];
+        samples[SpectrumAnalyzer::FFT_SIZE / 2] = 1.0;
+        analyzer.add(&samples);
+        let first = analyzer.get_bands(8, false);
+        let volume = analyzer.volume();
+        assert!(volume > 0.0);
+        // DC is outside the analyzed bands. A fresh transform would overwrite this sentinel.
+        analyzer.fft_re[0] = -42.0;
+        let second = analyzer.get_bands(8, false);
+        assert!(second[0] > first[0]);
+        analyzer.get_bands(16, true);
+        assert_eq!(analyzer.volume(), 0.0);
+        analyzer.get_bands(16, false);
+        assert_eq!(analyzer.volume(), volume);
+        assert_eq!(analyzer.fft_re[0], -42.0);
+        analyzer.add(&[0.0; SpectrumAnalyzer::FFT_SIZE]);
+        analyzer.get_bands(16, false);
+        assert_eq!(analyzer.fft_re[0], 0.0);
+        assert_eq!(analyzer.volume(), 0.0);
     }
 
     #[test]

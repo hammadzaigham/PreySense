@@ -535,7 +535,7 @@ mod tests {
     }
 
     fn open(path: &Path) -> ConfigurationStore {
-        ConfigurationStore::open(path).expect("open store").0
+        ConfigurationStore::open(path).expect("open store")
     }
 
     fn persisted(config: &ConfigurationStore) -> Option<ProcessorPolicySnapshotState> {

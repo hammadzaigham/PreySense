@@ -162,9 +162,17 @@ impl AppRuntimeCore {
         true
     }
 
+    fn game_command_outcome(
+        &mut self,
+        command: HardwareCommand,
+        key: &str,
+    ) -> Option<CommandOutcome> {
+        self.send_command(command, Some(key))
+    }
+
     fn game_command(&mut self, command: HardwareCommand, key: &str) -> bool {
         matches!(
-            self.send_command(command, Some(key)),
+            self.game_command_outcome(command, key),
             Some(CommandOutcome::Applied | CommandOutcome::NoOp)
         )
     }
@@ -260,19 +268,35 @@ impl AppRuntimeCore {
             } else {
                 self.game_cpu_limits.is_some()
             };
-            cpu_ok = recoverable
-                && self.game_command(
+            let outcome = if recoverable {
+                self.game_command_outcome(
                     HardwareCommand::SetCpuPowerLimits {
                         pl1_watts,
                         pl2_watts,
                         tau_seconds,
                     },
                     "cpu_power_limits",
-                );
+                )
+            } else {
+                None
+            };
+            cpu_ok = matches!(outcome, Some(CommandOutcome::Applied | CommandOutcome::NoOp));
             if cpu_ok {
                 self.session_applied.pl1 = next.pl1;
                 self.session_applied.pl2 = next.pl2;
                 self.session_applied.tau = next.tau;
+            } else if outcome == Some(CommandOutcome::PartialFailure) {
+                // Mark attempted CPU fields so exit/rollback triggers restoration
+                // instead of discarding the captured recovery snapshot.
+                if pl1_watts.is_some() {
+                    self.session_applied.pl1 = next.pl1.or(pl1_watts);
+                }
+                if pl2_watts.is_some() {
+                    self.session_applied.pl2 = next.pl2.or(pl2_watts);
+                }
+                if tau_seconds.is_some() {
+                    self.session_applied.tau = next.tau.or(tau_seconds);
+                }
             }
         }
         // Stop acquiring overrides on failure. Restoration still attempts every
@@ -283,18 +307,11 @@ impl AppRuntimeCore {
         ok &= cpu_ok;
         let cap = next.gpu_watts.filter(|_| next.gpu);
         if cap != prev.gpu_watts || (changed && cap.is_some()) {
-            // Retain the desired game cap for the next AC event. Only a release
-            // may be sent on battery, including when restoring a capped baseline.
-            let on_ac = self.live_mode_power_source() == PowerSourceKind::Ac;
-            let target = cap
-                .or_else(|| {
-                    base.gpu_power_limit_watts
-                        .and_then(|w| u32::try_from(w).ok())
-                })
-                .filter(|_| on_ac);
-            if (!on_ac && prev.gpu_watts.is_none() && !self.mode_gpu_cap_applied)
-                || self.request_gpu_cap(target)
-            {
+            let target = cap.or_else(|| {
+                base.gpu_power_limit_watts
+                    .and_then(|w| u32::try_from(w).ok())
+            });
+            if self.request_gpu_cap(target) {
                 self.session_applied.gpu_watts = cap;
             } else {
                 ok = false;

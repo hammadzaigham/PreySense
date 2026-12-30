@@ -174,7 +174,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("preysense_overlay_bridge_{nanos}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("temp dir");
-        let (store, _) = ConfigurationStore::open(dir.join("preysense.json")).expect("open store");
+        let store = ConfigurationStore::open(dir.join("preysense.json")).expect("open store");
         let bridge = OverlayServiceBridge::new(Arc::new(store));
 
         assert!(!bridge.is_allocated());

@@ -477,12 +477,18 @@ impl EtwFpsMonitor {
     }
 
     pub fn try_claim_flush(&self) -> bool {
-        !self.flush_pending.swap(true, Ordering::AcqRel)
+        !self.is_cancel_requested()
+            && !self.is_stopped()
+            && !self.flush_pending.swap(true, Ordering::AcqRel)
     }
 
     pub fn finish_claimed_flush(&self) {
+        // Coalesce samples throughout an in-flight ControlTraceW, including time
+        // spent waiting for the session gate during startup or teardown.
+        if !self.is_cancel_requested() {
+            self.flush_pending_frames();
+        }
         self.flush_pending.store(false, Ordering::Release);
-        self.flush_pending_frames();
     }
 
     /// Returns the most recent non-zero `EnableTraceEx2` failure status, if any.

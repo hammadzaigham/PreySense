@@ -84,12 +84,6 @@ pub fn compute_auto_graph_bounds(samples: &[f32], fallback_max: f32) -> (f32, f3
     (0.0, top)
 }
 
-/// Extra-map key storing an explicit `StudioThemeId` override inside `OverlayPreferences::extra`.
-pub const STUDIO_THEME_EXTRA_KEY: &str = "StudioThemeId";
-/// Extra-map key storing an optional Studio opacity override (`0..=100`) inside `OverlayPreferences::extra`.
-pub const STUDIO_OPACITY_EXTRA_KEY: &str = "StudioOpacityPercent";
-/// Extra-map key storing an imported declarative Studio JSON preset inside `OverlayPreferences::extra`.
-pub const STUDIO_PRESET_JSON_EXTRA_KEY: &str = "StudioPresetJson";
 /// Action/ID prefix identifying a Studio layout preset (`"studio:<id>"`).
 pub const STUDIO_PRESET_PREFIX: &str = "studio:";
 /// Action prefix identifying a Studio palette selection (`"studio-theme:<id>"`).
@@ -1417,8 +1411,7 @@ impl StudioTelemetryHistory {
     }
 }
 
-/// Resolved Studio overlay configuration extracted from `OverlayPreferences`
-/// without requiring schema changes to `preysense-config`.
+/// Resolved Studio overlay configuration extracted from `OverlayPreferences`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedStudioConfig {
     pub preset: StudioPreset,
@@ -1446,7 +1439,7 @@ pub fn strip_studio_prefix(raw: &str) -> &str {
 /// - `prefs.active_preset` names a built-in Studio preset ID (a bare ID
 ///   or `"studio:<id>"`),
 /// - `prefs.active_preset` references a `custom_presets` entry whose `base_preset` names a Studio preset, or
-/// - `prefs.extra["StudioPresetJson"]` contains a valid declarative `StudioPreset` JSON document
+/// - `prefs.studio_preset_json` contains a valid declarative `StudioPreset` JSON document
 ///   (unless `prefs.active_preset` explicitly selects `"classic"` or a classic `OverlayDesignPreset`).
 ///
 /// Returns `None` for Classic Custom Grid mode (`"classic"`, legacy `OverlayDesignPreset` IDs, or default `None`).
@@ -1472,10 +1465,7 @@ pub fn resolve_studio_config(prefs: &OverlayPreferences) -> Option<ResolvedStudi
     }
 
     if resolved_preset.is_none()
-        && let Some(raw_json) = prefs
-            .extra
-            .get(STUDIO_PRESET_JSON_EXTRA_KEY)
-            .and_then(|v| v.as_str())
+        && let Some(raw_json) = prefs.studio_preset_json.as_deref()
         && let Ok(imported) = StudioPreset::parse_json(raw_json)
     {
         let active_matches_classic = active.is_some_and(|id| {
@@ -1492,23 +1482,18 @@ pub fn resolve_studio_config(prefs: &OverlayPreferences) -> Option<ResolvedStudi
 
     let preset = resolved_preset?;
     let theme_id = prefs
-        .extra
-        .get(STUDIO_THEME_EXTRA_KEY)
-        .and_then(|v| v.as_str())
+        .studio_theme_id
+        .as_deref()
         .and_then(StudioThemeId::from_id)
         .unwrap_or(preset.theme_id);
 
     let background_opacity_percent = prefs
-        .extra
-        .get(STUDIO_OPACITY_EXTRA_KEY)
-        .and_then(|v| v.as_u64())
-        .map_or(prefs.background_opacity_percent, |v| v as u32)
+        .studio_opacity_percent
+        .unwrap_or(prefs.background_opacity_percent)
         .min(100);
 
     let corner_radius_override_dip = prefs
-        .extra
-        .get("StudioCornerRadiusDip")
-        .and_then(|v| v.as_f64())
+        .studio_corner_radius_dip
         .filter(|v| v.is_finite() && (0.0..=64.0).contains(v))
         .map(|v| v as f32);
 
@@ -1842,36 +1827,29 @@ mod tests {
     }
 
     #[test]
-    fn resolve_studio_config_handles_builtin_prefix_extra_theme_json_and_classic_fallback() {
+    fn resolve_studio_config_handles_builtin_prefix_theme_json_and_classic_fallback() {
         // Default prefs -> Classic Custom Grid (None).
         let default_prefs = OverlayPreferences::default();
         assert!(resolve_studio_config(&default_prefs).is_none());
 
         // Built-in with "studio:" prefix + StudioThemeId + StudioOpacityPercent overrides.
-        let mut prefs = OverlayPreferences {
+        let prefs = OverlayPreferences {
             active_preset: Some("studio:04-frametime-lab".to_owned()),
+            studio_theme_id: Some("paper".to_owned()),
+            studio_opacity_percent: Some(75),
             ..Default::default()
         };
-        prefs
-            .extra
-            .insert(STUDIO_THEME_EXTRA_KEY.to_owned(), serde_json::json!("paper"));
-        prefs
-            .extra
-            .insert(STUDIO_OPACITY_EXTRA_KEY.to_owned(), serde_json::json!(75));
         let cfg = resolve_studio_config(&prefs).expect("studio config");
         assert_eq!(cfg.preset.id, "04-frametime-lab");
         assert_eq!(cfg.theme_id, StudioThemeId::Paper);
         assert_eq!(cfg.background_opacity_percent, 75);
 
-        // Explicit "classic" overrides even if StudioPresetJson is present in extra.
+        // Explicit "classic" overrides even if StudioPresetJson is present.
         let mut classic = OverlayPreferences {
             active_preset: Some(CLASSIC_PRESET_ID.to_owned()),
+            studio_preset_json: Some(PRESET_JSONS[0].to_owned()),
             ..Default::default()
         };
-        classic.extra.insert(
-            STUDIO_PRESET_JSON_EXTRA_KEY.to_owned(),
-            serde_json::json!(PRESET_JSONS[0]),
-        );
         assert!(resolve_studio_config(&classic).is_none());
 
         // Valid StudioPresetJson without conflicting classic active_preset activates Studio mode.

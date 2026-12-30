@@ -1322,6 +1322,19 @@ impl fmt::Debug for RuntimeSubsystems {
 }
 
 impl RuntimeSubsystems {
+    fn ensure_gpu_power_cap(&mut self) -> Result<&GpuPowerCap, HardwareBackendError> {
+        if let Some(ref cap) = self.gpu_power_cap {
+            return Ok(cap);
+        }
+        let Some(factory) = self.gpu_power_cap_factory.as_ref() else {
+            return Err(HardwareBackendError::Unsupported(
+                "GPU power-cap backend is not configured.".to_string(),
+            ));
+        };
+        let cap = factory().map_err(HardwareBackendError::TemporarilyUnavailable)?;
+        Ok(self.gpu_power_cap.insert(cap))
+    }
+
     /// Builds default production subsystem handles lazily. Zero hardware probes,
     /// driver extractions, SCM queries, COM calls, DLL loads, or dGPU wakes happen here.
     pub fn production_lazy(config: &HardwareRuntimeConfig) -> Self {
@@ -1871,17 +1884,20 @@ impl ProductionHardwareBackend {
         });
     }
 
-    /// Syncs `config.fan_variant_bit` from the live EC cooling-group selector (`0x054E`)
-    /// when no native fan table is currently owned and the driver is already initialized.
-    /// Never starts a driver or writes hardware. Returns `true` if the variant changed.
-    pub fn sync_live_fan_variant_bit(&mut self) -> bool {
-        if self.subsystems.fan_coordinator.is_native_ec_table_applied()
+    fn has_owned_fan_table(&self) -> bool {
+        self.subsystems.fan_coordinator.is_native_ec_table_applied()
             || self
                 .subsystems
                 .fan_adapter
                 .as_ref()
                 .is_some_and(|a| a.has_owned_table())
-        {
+    }
+
+    /// Syncs `config.fan_variant_bit` from the live EC cooling-group selector (`0x054E`)
+    /// when no native fan table is currently owned and the driver is already initialized.
+    /// Never starts a driver or writes hardware. Returns `true` if the variant changed.
+    pub fn sync_live_fan_variant_bit(&mut self) -> bool {
+        if self.has_owned_fan_table() {
             return false;
         }
         let live_variant = self
@@ -2019,14 +2035,7 @@ impl ProductionHardwareBackend {
         bios_version: Option<String>,
         ec_version: Option<String>,
     ) {
-        if self.subsystems.fan_coordinator.is_native_ec_table_applied()
-            || self
-                .subsystems
-                .fan_adapter
-                .as_ref()
-                .is_some_and(|a| a.has_owned_table())
-            || self.baselines.direct_ec_boost_applied
-        {
+        if self.has_owned_fan_table() || self.baselines.direct_ec_boost_applied {
             return;
         }
         self.config.board_product = board_product;
@@ -2125,20 +2134,27 @@ impl ProductionHardwareBackend {
         Some(snap)
     }
 
+    /// Battery Details only needs the verified pack block, without ITE or XRAM discovery.
+    pub fn sample_battery_ec_lazy(&mut self) -> Option<preysense_driver::eram::EcBatterySnapshot> {
+        if self.baselines.suspended || self.eram_probe_deferred() {
+            return None;
+        }
+        let driver = self.ensure_driver().ok()?;
+        let permit = self.acquire_transport(TransportDomain::Ec).ok()?;
+        // Recheck the signature for each pack sample, sharing discovery and failed-probe
+        // backoff with telemetry. A stale base must never supply battery readings.
+        let snapshot = self
+            .resolve_eram_base(driver.as_ref())
+            .map(|base| EcDiagnosticsReader::read_battery_details(driver.as_ref(), base));
+        permit.complete_ok(self.monotonic_ms());
+        snapshot
+    }
+
     /// Lazily initializes the read-only driver if needed and reads an EC/ERAM/EUBC
     /// diagnostics snapshot (never called during tray-only startup).
     pub fn sample_ec_diagnostics_lazy(&mut self) -> Option<EcDiagnosticsSnapshot> {
-        let driver = self.ensure_driver().ok()?;
-        let permit = self.acquire_transport(TransportDomain::Ec).ok()?;
-        let model_hint = self.config.resolved_eram_model();
-        let snap = EcDiagnosticsReader::read_snapshot(
-            driver.as_ref(),
-            self.subsystems.acpi_provider.as_ref(),
-            &mut self.eram_region,
-            Some(model_hint),
-        );
-        permit.complete_ok(self.monotonic_ms());
-        Some(snap)
+        self.ensure_driver().ok()?;
+        self.sample_ec_diagnostics()
     }
 
     /// Probes and caches firmware-supported power modes lazily via WMI `0x000A`.
@@ -2629,6 +2645,7 @@ impl ProductionHardwareBackend {
                 return Some(hint);
             }
             self.baselines.seeded_eram_base = None;
+            self.eram_region.reset();
         }
         let model = self.config.resolved_eram_model();
         let resolved = self
@@ -2647,34 +2664,20 @@ impl ProductionHardwareBackend {
         resolved
     }
 
+    fn eram_probe_deferred(&self) -> bool {
+        self.baselines
+            .eram_probe_retry_after_ms
+            .is_some_and(|at| self.monotonic_ms() < at)
+    }
+
     fn cached_or_resolve_eram_base(&mut self, driver: &DriverBackend) -> Option<u64> {
         if let Some(base) = self.baselines.verified_eram_base {
             return Some(base);
         }
-        if self
-            .baselines
-            .eram_probe_retry_after_ms
-            .is_some_and(|at| self.monotonic_ms() < at)
-        {
+        if self.eram_probe_deferred() {
             return None;
         }
         self.resolve_eram_base(driver)
-    }
-
-    fn ensure_gpu_power_cap(&mut self) -> Result<&GpuPowerCap, HardwareBackendError> {
-        if self.subsystems.gpu_power_cap.is_none() {
-            let Some(factory) = self.subsystems.gpu_power_cap_factory.as_ref() else {
-                return Err(HardwareBackendError::Unsupported(
-                    "GPU power-cap backend is not configured.".to_string(),
-                ));
-            };
-            let cap = factory().map_err(HardwareBackendError::TemporarilyUnavailable)?;
-            self.subsystems.gpu_power_cap = Some(cap);
-        }
-        self.subsystems
-            .gpu_power_cap
-            .as_ref()
-            .ok_or_else(|| HardwareBackendError::Unsupported("GPU power cap unavailable.".into()))
     }
 
     fn current_power_mode_byte(&mut self) -> Option<u8> {
@@ -2743,6 +2746,8 @@ impl ProductionHardwareBackend {
     /// Drops runtime-owned GPU caches after a worker changed the adapter topology.
     pub fn note_gpu_topology_changed(&mut self) {
         self.invalidate_gpu_cap_qualification();
+        self.baselines.cached_vbios_version = None;
+        self.baselines.last_valid_gpu = None;
         self.release_gpu_resources_for_sleep();
     }
 
@@ -2931,7 +2936,7 @@ impl ProductionHardwareBackend {
         };
 
         let mmio = before.mmio.map(|m| (m.pl1_reg, m.pl2_reg));
-        let plan = match CpuPowerLimitController::plan_masked_power_limits(
+        let mut plan = match CpuPowerLimitController::plan_masked_power_limits(
             before.units,
             before.msr_610,
             mmio,
@@ -2963,7 +2968,6 @@ impl ProductionHardwareBackend {
                 "CPU power limits are locked in BIOS.",
             );
         }
-        let after = before.planned(&plan);
         let raw_before = before.msr();
         let msr_clamp_warning = (self.baselines.static_cpu_limits.is_none()
             && ((request.pl1_watts.is_some_and(|w| w > raw_before.pl1_watts)
@@ -2973,8 +2977,12 @@ impl ProductionHardwareBackend {
         .then_some(
             "MSR 0x610 could not be raised without a verified static power-limit floor; CPU may stay clamped to the lower MSR limit.",
         );
-        let tx_res =
-            CpuPowerLimitController::apply_masked_plan(driver.as_ref(), mchbar.unwrap_or(0), plan);
+        let tx_res = CpuPowerLimitController::apply_masked_plan_tracked(
+            driver.as_ref(),
+            mchbar.unwrap_or(0),
+            &mut plan,
+        );
+        let after = before.planned(&plan);
         if tx_res.success || (tx_res.rollback_attempted && !tx_res.rollback_succeeded) {
             self.baselines.track_limits(before, after);
         }
@@ -3073,6 +3081,44 @@ impl ProductionHardwareBackend {
         target_celsius: Option<u8>,
         baseline: Option<&PersistedProchotBaseline>,
     ) -> CommandResult<serde_json::Value> {
+        self.set_cpu_thermal_limit_inner(
+            request_id,
+            generation,
+            enabled,
+            target_celsius,
+            baseline,
+            true,
+        )
+    }
+
+    /// Re-applies a previously saved thermal limit override without capturing the
+    /// current `MSR 0x1A2` value as the factory baseline when no verified baseline exists.
+    pub fn reapply_cpu_thermal_limit_with_baseline(
+        &mut self,
+        request_id: RequestId,
+        generation: StateGeneration,
+        target_celsius: u8,
+        baseline: Option<&PersistedProchotBaseline>,
+    ) -> CommandResult<serde_json::Value> {
+        self.set_cpu_thermal_limit_inner(
+            request_id,
+            generation,
+            true,
+            Some(target_celsius),
+            baseline,
+            false,
+        )
+    }
+
+    fn set_cpu_thermal_limit_inner(
+        &mut self,
+        request_id: RequestId,
+        generation: StateGeneration,
+        enabled: bool,
+        target_celsius: Option<u8>,
+        baseline: Option<&PersistedProchotBaseline>,
+        capture_baseline: bool,
+    ) -> CommandResult<serde_json::Value> {
         let read_masks = self.config.resolved_tcc_masks();
         let Some(masks) = self
             .config
@@ -3137,6 +3183,14 @@ impl ProductionHardwareBackend {
             );
         };
 
+        let persisted = baseline.or(self.baselines.persisted_prochot_baseline.as_ref());
+        let persisted_offset = persisted.and_then(|b| {
+            match_persisted_prochot_baseline(
+                b,
+                self.cpu_thermal_limit_hardware_key().as_deref(),
+                &snapshot,
+            )
+        });
         let target_offset = if !enabled {
             match self.baselines.cpu_prochot_msr_1a2 {
                 Some(orig) => match CpuProchotReadback::try_decode(orig, read_masks)
@@ -3153,22 +3207,15 @@ impl ProductionHardwareBackend {
                     }
                 },
                 None => {
-                    let Some(persisted) = baseline
-                        .or(self.baselines.persisted_prochot_baseline.as_ref())
-                    else {
+                    if persisted.is_none() {
                         driver_permit.complete_ok(self.monotonic_ms());
                         return CommandResult::rejected(
                             request_id,
                             generation,
                             "The verified thermal limit baseline is unavailable for the current firmware.",
                         );
-                    };
-                    let current_key = self.cpu_thermal_limit_hardware_key();
-                    let Some(offset) = match_persisted_prochot_baseline(
-                        persisted,
-                        current_key.as_deref(),
-                        &snapshot,
-                    ) else {
+                    }
+                    let Some(offset) = persisted_offset else {
                         driver_permit.complete_ok(self.monotonic_ms());
                         return CommandResult::rejected(
                             request_id,
@@ -3216,7 +3263,17 @@ impl ProductionHardwareBackend {
             offset
         };
 
+        // A saved override can survive restart. Retain its verified factory baseline
+        // even when the target is already active and no MSR write is necessary.
+        if persisted_offset.is_some()
+            && let Some(b) = baseline
+        {
+            self.baselines.persisted_prochot_baseline = Some(b.clone());
+        }
         if snapshot.offset_celsius == target_offset {
+            if !enabled {
+                self.baselines.cpu_prochot_msr_1a2 = None;
+            }
             driver_permit.complete_ok(self.monotonic_ms());
             return CommandResult::no_op(
                 request_id,
@@ -3228,7 +3285,10 @@ impl ProductionHardwareBackend {
             );
         }
 
-        let captured_here = if self.baselines.cpu_prochot_msr_1a2.is_none() {
+        let captured_here = if capture_baseline
+            && persisted_offset.is_none()
+            && self.baselines.cpu_prochot_msr_1a2.is_none()
+        {
             self.baselines.cpu_prochot_msr_1a2 = Some(raw);
             true
         } else {
@@ -3827,16 +3887,28 @@ impl ProductionHardwareBackend {
             },
             None => None,
         };
-        let source = self.power_source();
         if target_watts_i32.is_some()
             && self.config.block_gpu_power_cap_on_battery
-            && source == PowerSourceKind::Battery
+            && self.power_source() == PowerSourceKind::Battery
         {
             return CommandResult::rejected(
                 request_id,
                 generation,
                 "GPU power cap is blocked while running on battery.",
             );
+        }
+        if target_watts_i32.is_none()
+            && self.baselines.owned_gpu_cap.is_none()
+            && !self.gpu_cap_verification_pending()
+        {
+            return CommandResult::no_op(
+                request_id,
+                generation,
+                Some(serde_json::json!({"cleared":false})),
+            );
+        }
+        if self.baselines.suspended {
+            return CommandResult::temp_unavailable(request_id, generation, "System suspended.");
         }
         if self.should_defer_background_nvidia_access() {
             return CommandResult::temp_unavailable(
@@ -3850,6 +3922,20 @@ impl ProductionHardwareBackend {
             Err(e) => return backend_err_to_result(request_id, generation, e),
         };
         self.subsystems.power_gate.invalidate_cache();
+        if self
+            .subsystems
+            .power_gate
+            .provider()
+            .read_nvidia_display_disabled()
+            != Some(false)
+        {
+            gpu_permit.complete_ok(self.monotonic_ms());
+            return CommandResult::temp_unavailable(
+                request_id,
+                generation,
+                "NVIDIA adapter is disabled or its enabled state is unknown.",
+            );
+        }
         let (allowed, power_state) = self.subsystems.power_gate.can_query_nvidia(false);
         if !allowed {
             let result =
@@ -3857,6 +3943,7 @@ impl ProductionHardwareBackend {
             gpu_permit.complete_ok(self.monotonic_ms());
             return result;
         }
+        let verifying_staged = self.gpu_cap_verification_pending();
         if let Err(msg) = self.verify_staged_cap() {
             gpu_permit.complete_ok(self.monotonic_ms());
             if self.baselines.pending_gpu_cap.is_none() {
@@ -3865,8 +3952,7 @@ impl ProductionHardwareBackend {
             return CommandResult::temp_unavailable(request_id, generation, msg);
         }
 
-        let owned = self.baselines.owned_gpu_cap.clone();
-        if target_watts_i32.is_none() && owned.is_none() {
+        if target_watts_i32.is_none() && self.baselines.owned_gpu_cap.is_none() {
             gpu_permit.complete_ok(self.monotonic_ms());
             return CommandResult::no_op(
                 request_id,
@@ -3875,20 +3961,23 @@ impl ProductionHardwareBackend {
             );
         }
         let preserve_external = self.config.preserve_external_gpu_cap;
-        let cap = match self.ensure_gpu_power_cap() {
+        let cap = match self.subsystems.ensure_gpu_power_cap() {
             Ok(c) => c,
             Err(e) => {
                 gpu_permit.complete_err(self.monotonic_ms());
                 return backend_err_to_result(request_id, generation, e);
             }
         };
+        let owned = self.baselines.owned_gpu_cap.as_ref();
 
         let result = match target_watts_i32 {
             Some(watts) => {
-                if owned
-                    .as_ref()
-                    .and_then(|o| o.cap_milliwatts)
-                    .is_some_and(|mw| mw == watts.saturating_mul(1_000))
+                // Only staged reconciliation has already read Bank 5 on this D0 pass.
+                // A cached owner alone can outlive a driver reset or external change.
+                if verifying_staged
+                    && owned
+                        .and_then(|o| o.cap_milliwatts)
+                        .is_some_and(|mw| mw == watts.saturating_mul(1_000))
                 {
                     CommandResult::no_op(
                         request_id,
@@ -3896,8 +3985,8 @@ impl ProductionHardwareBackend {
                         Some(serde_json::json!({ "watts": watts })),
                     )
                 } else {
-                    match cap.apply(watts, owned.as_ref(), preserve_external) {
-                        Ok(state) => {
+                    match cap.apply_with_change(watts, owned, preserve_external) {
+                        Ok((state, changed)) => {
                             self.baselines.cached_gpu_cap_state = Some(state.clone());
                             self.baselines.cached_gpu_cap_range_watts =
                                 Some((state.minimum_watts, state.maximum_watts));
@@ -3911,8 +4000,16 @@ impl ProductionHardwareBackend {
                                         state.cap_milliwatts
                                     ),
                                 )
+                            } else if !changed {
+                                self.baselines.owned_gpu_cap = Some(state);
+                                CommandResult::no_op(
+                                    request_id,
+                                    generation,
+                                    Some(serde_json::json!({ "watts": watts })),
+                                )
                             } else {
-                                self.baselines.owned_gpu_cap = Some(state.clone());
+                                let cap_milliwatts = state.cap_milliwatts;
+                                self.baselines.owned_gpu_cap = Some(state);
                                 self.record_single_tx(
                                     request_id,
                                     generation,
@@ -3928,8 +4025,8 @@ impl ProductionHardwareBackend {
                                     generation,
                                     Some(serde_json::json!({
                                         "watts": watts,
-                                        "cap_milliwatts": state.cap_milliwatts,
-                                        "managed": state.managed_cap,
+                                        "cap_milliwatts": cap_milliwatts,
+                                        "managed": true,
                                     })),
                                 )
                             }
@@ -3938,16 +4035,16 @@ impl ProductionHardwareBackend {
                     }
                 }
             }
-            None => match cap.release(owned.as_ref(), false) {
+            None => match cap.release(owned, false) {
                 Ok(Some(state)) if state.cap_milliwatts.is_some() => {
-                    self.baselines.cached_gpu_cap_state = Some(state.clone());
+                    let cap_milliwatts = state.cap_milliwatts;
+                    self.baselines.cached_gpu_cap_state = Some(state);
                     self.baselines.owned_gpu_cap = None;
                     CommandResult::rejected(
                         request_id,
                         generation,
                         format!(
-                            "GPU power cap ({:?} mW) is owned externally and was not cleared.",
-                            state.cap_milliwatts
+                            "GPU power cap ({cap_milliwatts:?} mW) is owned externally and was not cleared."
                         ),
                     )
                 }
@@ -4187,17 +4284,7 @@ impl ProductionHardwareBackend {
         } else {
             self.sync_shared_driver();
         }
-        let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
-            ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
-            return CommandResult::unsupported(
-                request_id,
-                generation,
-                "No native EC fan hardware adapter attached.",
-            );
-        };
-        if !self.subsystems.fan_coordinator.is_native_ec_table_applied()
-            && !adapter.has_owned_table()
-        {
+        if self.subsystems.fan_adapter.is_some() {
             let _ = self.sync_live_fan_variant_bit();
         }
         let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
@@ -4736,6 +4823,11 @@ impl ProductionHardwareBackend {
     /// Notifies the runtime of an AC <-> Battery transition and returns the resolved
     /// fallback mode when the active mode requires AC on battery.
     pub fn notify_power_source(&mut self, source: PowerSourceKind) -> Option<PowerMode> {
+        if source != self.baselines.last_power_source {
+            // Firmware may change active limits or reset Bank 5 on unplug/reconnect.
+            // Keep ownership and pending receipts for the next natural D0 read.
+            self.invalidate_gpu_cap_qualification();
+        }
         self.baselines.last_power_source = source;
         self.software_power_mode_stale = true;
         self.software_live_factory = None;
@@ -4859,13 +4951,7 @@ impl ProductionHardwareBackend {
             || self.subsystems.fan_coordinator.is_native_ec_table_applied()
         {
             self.sync_shared_driver();
-            let needs_mode = self.subsystems.fan_coordinator.is_native_ec_table_applied()
-                || self
-                    .subsystems
-                    .fan_adapter
-                    .as_ref()
-                    .is_some_and(|a| a.has_owned_table());
-            let active_mode = if needs_mode {
+            let active_mode = if self.has_owned_fan_table() {
                 self.current_power_mode_byte()
             } else {
                 None
@@ -5169,6 +5255,9 @@ impl ProductionHardwareBackend {
         &mut self,
         allow_wake: bool,
     ) -> Option<(i32, i32)> {
+        if self.baselines.suspended {
+            return None;
+        }
         if !allow_wake
             && self.baselines.cached_gpu_cap_state.is_some()
             && let Some(cached) = self.baselines.cached_gpu_cap_range_watts
@@ -5195,7 +5284,7 @@ impl ProductionHardwareBackend {
             // Never stay stuck with previous cached defaults during startup capability detection.
             self.invalidate_gpu_cap_qualification();
         }
-        match self.ensure_gpu_power_cap() {
+        match self.subsystems.ensure_gpu_power_cap() {
             Ok(cap) => match cap.read_for_discovery_with_wake(allow_wake) {
                 Ok(Some(state)) => {
                     self.baselines.cached_gpu_cap_error = None;
@@ -5794,7 +5883,7 @@ impl ProductionHardwareBackend {
             }
             if gpu_discovery_allowed
                 && self.subsystems.gpu_power_cap.is_none()
-                && let Err(err) = self.ensure_gpu_power_cap()
+                && let Err(err) = self.subsystems.ensure_gpu_power_cap()
             {
                 let msg = err.to_string();
                 self.baselines.cached_gpu_cap_error = Some(msg.clone());
@@ -5969,12 +6058,7 @@ impl ProductionHardwareBackend {
             } else {
                 (None, None, None, None, None)
             };
-        let native_active = self.subsystems.fan_coordinator.is_native_ec_table_applied()
-            || self
-                .subsystems
-                .fan_adapter
-                .as_ref()
-                .is_some_and(|a| a.has_owned_table());
+        let native_active = self.has_owned_fan_table();
         let fan_control_backend = format_fan_backend_summary(
             native_active,
             self.baselines.direct_ec_boost_applied,
@@ -6409,12 +6493,7 @@ impl HardwareBackend for ProductionHardwareBackend {
             self.software_native_auto_applied = false;
         }
         if matches!(mode, FanControlMode::Auto | FanControlMode::Max)
-            && (self.subsystems.fan_coordinator.is_native_ec_table_applied()
-                || self
-                    .subsystems
-                    .fan_adapter
-                    .as_ref()
-                    .is_some_and(|a| a.has_owned_table()))
+            && self.has_owned_fan_table()
         {
             let active = self.current_power_mode_byte();
             let variant_bit = self.config.fan_variant_bit;
@@ -6801,13 +6880,7 @@ impl HardwareBackend for ProductionHardwareBackend {
         let variant_bit = self.config.fan_variant_bit;
         let mut table_err: Option<String> = None;
 
-        if self.subsystems.fan_coordinator.is_native_ec_table_applied()
-            || self
-                .subsystems
-                .fan_adapter
-                .as_ref()
-                .is_some_and(|a| a.has_owned_table())
-        {
+        if self.has_owned_fan_table() {
             self.sync_shared_driver();
             let target = self.subsystems.fan_coordinator.owned_mode().or(active);
             match self.acquire_transport(TransportDomain::Ec) {
@@ -6871,7 +6944,7 @@ impl HardwareBackend for ProductionHardwareBackend {
 
     fn sample_telemetry(&mut self, demand: TelemetryDemand, now_ns: u64) -> TelemetrySnapshot {
         // Zero-demand short circuit: zero sensor, driver, battery, or GPU probes.
-        if demand.is_empty() {
+        if demand.is_empty() || self.baselines.suspended {
             return TelemetrySnapshot::default();
         }
 
@@ -7413,7 +7486,7 @@ impl HardwareBackend for ProductionHardwareBackend {
         }
         self.cpu_clock_worker.stop();
         let mut errors: Vec<String> = Vec::new();
-        let mut cpu_or_prochot_failed = false;
+        let mut needs_driver_for_retry = false;
 
         // 1. Restore fans only when this session mutated fan state or owns a native EC table.
         self.software_fan_loop.disarm();
@@ -7421,34 +7494,30 @@ impl HardwareBackend for ProductionHardwareBackend {
         self.software_last_applied_percent = None;
         self.software_last_applied_rpm = None;
         self.software_last_native_recheck_ms = 0;
-        let fans_dirty = self.subsystems.fan_coordinator.is_native_ec_table_applied()
-            || self
-                .subsystems
-                .fan_adapter
-                .as_ref()
-                .is_some_and(|a| a.has_owned_table())
+        let fans_dirty = self.has_owned_fan_table()
             || self.baselines.direct_ec_boost_applied
             || matches!(
                 self.baselines.last_fan_mode,
                 Some(FanControlMode::Max | FanControlMode::Custom)
             );
         if fans_dirty && let Err(e) = self.restore_factory_fans() {
+            needs_driver_for_retry = self.has_owned_fan_table();
             errors.push(format!("fans: {e}"));
         }
 
-        // 2. Restore modified CPU power limits & PROCHOT offset without starting a stopped driver.
+        // 2. Restore modified CPU power limits without starting a stopped driver.
         if let Some(driver) = self.active_driver() {
             if self.baselines.cpu_limits.is_some() {
                 let mchbar = self.resolve_mchbar_base(driver.as_ref());
                 if let Err(error) = self.baselines.restore_limits(driver.as_ref(), mchbar) {
-                    cpu_or_prochot_failed = true;
+                    needs_driver_for_retry = true;
                     errors.push(format!("CPU power limits: {}", error.status()));
                 }
             }
             // PROCHOT (MSR 0x1A2) is set-and-forget: do not revert on shutdown.
             self.baselines.cpu_prochot_msr_1a2 = None;
         } else if self.baselines.cpu_limits.is_some() {
-            cpu_or_prochot_failed = true;
+            needs_driver_for_retry = true;
             errors.push("cpu_restore: driver unavailable; baselines remain dirty".to_string());
         }
 
@@ -7473,8 +7542,8 @@ impl HardwareBackend for ProductionHardwareBackend {
         self.subsystems.scheduler.request_shutdown();
 
         // 5. Close driver handle and stop SCM service ONLY if PreySenseOwned (never ExternalAttached).
-        // Keep the open driver handle if CPU/PROCHOT rollback still needs a retry.
-        if !cpu_or_prochot_failed {
+        // Both native fan tables and CPU limits require the open driver for recovery.
+        if !needs_driver_for_retry {
             self.baselines.verified_eram_base = None;
             self.baselines.eram_probe_retry_after_ms = None;
             self.subsystems.driver_factory = None;
@@ -7572,21 +7641,28 @@ impl ProductionHardwareBackend {
                 read_internal_panel_gpu_fresh(&mut self.subsystems.display_manager)
             })
         {
-            let out = self.sample_display_return_gpu_telemetry(demand, metrics, now_ns);
+            let out = if demand.contains(TelemetryDemand::FAN_CONTROLLER)
+                && metrics.contains(TelemetryMetrics::GPU_TEMPERATURE)
+            {
+                self.sample_gpu_temperature(now_ns, GpuSensorSupply::Unknown)
+            } else {
+                gpu_telemetry_unavailable(GpuSensorSupply::Unknown, now_ns)
+            };
             gpu_permit.complete_ok(self.monotonic_ms());
             return out;
         }
 
         let mut out = gpu_telemetry_unavailable(GpuSensorSupply::Unavailable, now_ns);
 
-        if let Some(nvml) = &self.subsystems.nvml
+        if metrics.intersect(TelemetryMetrics::GPU_SENSORS) == TelemetryMetrics::GPU_TEMPERATURE {
+            out = self.sample_gpu_temperature(now_ns, GpuSensorSupply::Unavailable);
+        } else if let Some(nvml) = &self.subsystems.nvml
             && let Some(lease) = nvml.acquire_if_awake(&self.subsystems.power_gate, false)
-            && let Some(sample) = lease.sample_telemetry(0)
+            && let Some(mut sample) =
+                lease.sample_sensors(0, self.baselines.cached_vbios_version.is_none())
         {
-            if self.baselines.cached_vbios_version.is_none()
-                && let Some(v) = sample.vbios_version.as_ref().filter(|s| !s.trim().is_empty())
-            {
-                self.baselines.cached_vbios_version = Some(v.clone());
+            if let Some(v) = sample.vbios_version.take().filter(|s| !s.trim().is_empty()) {
+                self.baselines.cached_vbios_version = Some(v);
             }
             apply_nvml_gpu_sample(&mut out, &sample, now_ns);
         }
@@ -7635,28 +7711,12 @@ impl ProductionHardwareBackend {
         out
     }
 
-    /// GPU sample while Advanced Optimus returns the internal panel: uses native NVIDIA
-    /// temperature directly only for the Software fan loop (EC GPU temp is never polled).
-    /// No other NVIDIA metric is published and NVAPI thermal stays closed.
-    fn sample_display_return_gpu_telemetry(
-        &self,
-        demand: TelemetryDemand,
-        metrics: TelemetryMetrics,
-        now_ns: u64,
-    ) -> GpuTelemetry {
-        let mut out = gpu_telemetry_unavailable(GpuSensorSupply::Unknown, now_ns);
-        if !metrics.contains(TelemetryMetrics::GPU_TEMPERATURE)
-            || !demand.contains(TelemetryDemand::FAN_CONTROLLER)
-        {
-            return out;
-        }
-        // The adapter is already awake. Do not starve the fan controller of its sensor.
+    /// Native GPU temperature only, including during Advanced Optimus display return.
+    fn sample_gpu_temperature(&self, now_ns: u64, fallback: GpuSensorSupply) -> GpuTelemetry {
+        let mut out = gpu_telemetry_unavailable(fallback, now_ns);
         if let Some(nvml) = &self.subsystems.nvml
             && let Some(lease) = nvml.acquire_if_awake(&self.subsystems.power_gate, false)
-            && let Some(temp) = lease
-                .sample_telemetry(0)
-                .and_then(|s| s.temp_celsius)
-                .filter(|t| (1..=125).contains(t))
+            && let Some(temp) = lease.sample_temperature_c(0)
         {
             out.supply = GpuSensorSupply::Available;
             out.temp_celsius = TelemetrySample::fresh(temp, now_ns);
@@ -9005,6 +9065,23 @@ impl HardwareRuntime {
                 request_id,
                 generation,
                 enabled,
+                target_celsius,
+                baseline,
+            )
+    }
+
+    pub fn reapply_cpu_thermal_limit_with_baseline(
+        &mut self,
+        request_id: RequestId,
+        generation: StateGeneration,
+        target_celsius: u8,
+        baseline: Option<&PersistedProchotBaseline>,
+    ) -> CommandResult<serde_json::Value> {
+        self.coordinator
+            .backend_mut()
+            .reapply_cpu_thermal_limit_with_baseline(
+                request_id,
+                generation,
                 target_celsius,
                 baseline,
             )

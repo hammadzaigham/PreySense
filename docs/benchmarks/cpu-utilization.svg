@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 220" width="430" height="220" role="img" aria-labelledby="cpu-title cpu-desc">
+  <title id="cpu-title">PreySense v4.0.3.5 CPU &amp; Runtime Overhead</title>
+  <desc>Observed CPU usage, threads, handles, and disk writes for PreySense v4.0.3.5 Release in simulated PHN16S-71 mode.</desc>
+  <defs>
+    <style>
+      .bg { fill: #0b0f14; }
+      .heading { font: 600 15px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f1f5f9; }
+      .sub { font: 400 12px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #64748b; }
+      .lbl { font: 400 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #94a3b8; }
+      .val { font: 600 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #6ee7b7; }
+      .valw { font: 600 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #e2e8f0; }
+      .track { fill: #1a2330; }
+      .g { fill: #6ee7b7; }
+      .b { fill: #7cb9f7; }
+    </style>
+  </defs>
+  <rect class="bg" x="1" y="1" width="428" height="218" rx="14" stroke="#1e293b" stroke-width="1"/>
+  <text class="heading" x="24" y="34">CPU &amp; Runtime Overhead</text>
+  <text class="sub" x="406" y="34" text-anchor="end">v4.0.3.5</text>
+
+  <text class="lbl" x="24" y="72">Tray CPU</text>
+  <rect class="track" x="128" y="61" width="200" height="12" rx="6"/>
+  <text class="val" x="406" y="72" text-anchor="end">0.00%</text>
+
+  <text class="lbl" x="24" y="104">Dash CPU</text>
+  <rect class="track" x="128" y="93" width="200" height="12" rx="6"/>
+  <rect class="g" x="128" y="93" width="16" height="12" rx="6"/>
+  <text class="val" x="406" y="104" text-anchor="end">0.08%</text>
+
+  <text class="lbl" x="24" y="138">Threads</text>
+  <rect class="track" x="128" y="127" width="200" height="12" rx="6"/>
+  <rect class="b" x="128" y="127" width="68" height="12" rx="6"/>
+  <text class="valw" x="406" y="138" text-anchor="end">6.8 / 16.9</text>
+
+  <text class="lbl" x="24" y="170">Handles</text>
+  <rect class="track" x="128" y="159" width="200" height="12" rx="6"/>
+  <rect class="b" x="128" y="159" width="116" height="12" rx="6"/>
+  <text class="valw" x="406" y="170" text-anchor="end">198 / 290</text>
+
+  <text class="sub" x="24" y="200">Tray / Dashboard avg &#183; Disk writes: 0 B/s observed</text>
+</svg>

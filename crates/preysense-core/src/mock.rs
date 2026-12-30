@@ -22,7 +22,7 @@ pub enum SimulatorScenario {
     SleepingNvidiaGpu,
     /// Supported laptop where `PreySenseDriver.sys` failed to load or is absent.
     MissingDriver,
-    /// Supported laptop running on battery (Performance/Turbo & GPU power cap blocked).
+    /// Supported laptop running on battery (Performance/Turbo blocked).
     BatteryPower,
     /// Mixed availability (missing GPU temp, battery cal temporarily inaccessible, no CoolBoost).
     PartiallyUnavailable,

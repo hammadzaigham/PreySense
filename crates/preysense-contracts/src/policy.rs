@@ -129,14 +129,3 @@ pub struct ResolvedHardwarePolicy {
     pub fan: ResolvedFanPolicy,
     pub adapter_power_limit_watts: Option<u32>,
 }
-
-/// Audit summary emitted when migrating SchemaVersion 4 -> SchemaVersion 5.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct ConfigMigrationReport {
-    pub from_version: u32,
-    pub to_version: u32,
-    pub backup_path: Option<String>,
-    pub preserved_unknown_fields: usize,
-    pub preserved_calibrations: usize,
-    pub warnings: Vec<String>,
-}

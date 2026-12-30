@@ -512,13 +512,6 @@ impl HardwareSimulator {
                 ))]
             }
             HardwareCommand::SetGpuPowerCapWatts(cap) => {
-                if cap.is_some() && self.power_source == PowerSourceKind::Battery {
-                    return vec![HardwareEvent::CommandFinished(CommandResult::rejected(
-                        env.request_id,
-                        self.generation,
-                        "GPU power cap is blocked while running on battery.",
-                    ))];
-                }
                 if self.dgpu_asleep_d3 {
                     return vec![HardwareEvent::CommandFinished(
                         CommandResult::temp_unavailable(

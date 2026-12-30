@@ -48,7 +48,7 @@ use crate::layout::{BASE_SCALE, SizeI, effective_scale};
 use crate::native::DibSurface;
 use crate::studio::{
     STUDIO_HISTORY_CAPACITY, StudioElement, StudioMetricId, StudioPalette, StudioPreset,
-    StudioTelemetry, StudioTelemetryHistory, StudioTextAlign, StudioTextWeight, StudioThemeId,
+    StudioTelemetry, StudioTelemetryHistory, StudioTextAlign, StudioThemeId,
     compute_auto_graph_bounds, studio_palette,
 };
 use crate::themes::RgbaColor;
@@ -138,16 +138,7 @@ impl Default for StudioRenderOptions {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct FormatCacheKey {
-    family: String,
-    weight_rank: u8,
-    size_bits: u32,
-}
-
 struct CachedStudioTextLayout {
-    family: String,
-    weight_rank: u8,
     size_bits: u32,
     text: String,
     layout: IDWriteTextLayout,
@@ -156,18 +147,11 @@ struct CachedStudioTextLayout {
 }
 
 #[inline]
-fn text_layout_cache_hash(family: &str, weight_rank: u8, size_bits: u32, text: &str) -> u64 {
+fn text_layout_cache_hash(size_bits: u32, text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
-    family.hash(&mut hasher);
-    weight_rank.hash(&mut hasher);
     size_bits.hash(&mut hasher);
     text.hash(&mut hasher);
     hasher.finish()
-}
-
-#[inline]
-fn studio_weight_rank(_weight: StudioTextWeight, _hero_bold: bool) -> u8 {
-    2
 }
 
 /// Independent Direct2D + DirectWrite renderer dedicated to Overlay Studio v1 presets.
@@ -183,7 +167,9 @@ pub struct StudioOverlayRenderer {
     last_brush_color: Cell<Option<RgbaColor>>,
     surface: Option<DibSurface>,
     font_availability: HashMap<String, bool>,
-    format_cache: HashMap<FormatCacheKey, IDWriteTextFormat>,
+    // Studio and its settings preview use one bold family across a whole preset.
+    font_family: String,
+    format_cache: HashMap<u32, IDWriteTextFormat>,
     text_layout_cache: HashMap<u64, CachedStudioTextLayout>,
     text_layout_tick: u64,
     metric_text_buf: String,
@@ -288,6 +274,7 @@ impl StudioOverlayRenderer {
                 last_brush_color: Cell::new(Some(RgbaColor::new(255, 255, 255, 255))),
                 surface: None,
                 font_availability: HashMap::new(),
+                font_family: String::new(),
                 format_cache: HashMap::new(),
                 text_layout_cache: HashMap::new(),
                 text_layout_tick: 0,
@@ -303,10 +290,15 @@ impl StudioOverlayRenderer {
 
     pub fn clear_caches(&mut self) {
         self.font_availability.clear();
+        self.font_family.clear();
+        self.clear_text_caches();
+        self.mask_geom_cache.clear();
+    }
+
+    fn clear_text_caches(&mut self) {
         self.format_cache.clear();
         self.text_layout_cache.clear();
         self.text_layout_tick = 0;
-        self.mask_geom_cache.clear();
     }
 
     fn ensure_surface(&mut self, width: i32, height: i32) -> Option<&mut DibSurface> {
@@ -357,25 +349,12 @@ impl StudioOverlayRenderer {
         }
     }
 
-    fn get_or_create_format(
-        &mut self,
-        family: &str,
-        weight: StudioTextWeight,
-        hero_bold: bool,
-        size_px: f32,
-    ) -> Option<IDWriteTextFormat> {
-        let clamped_size = size_px.max(4.0);
-        let weight_rank = studio_weight_rank(weight, hero_bold);
-        let dwrite_weight = DWRITE_FONT_WEIGHT_BOLD;
-        let key = FormatCacheKey {
-            family: family.to_owned(),
-            weight_rank,
-            size_bits: clamped_size.to_bits(),
-        };
+    fn get_or_create_format(&mut self, size_px: f32) -> Option<IDWriteTextFormat> {
+        let key = size_px.to_bits();
         if let Some(cached) = self.format_cache.get(&key) {
             return Some(cached.clone());
         }
-        let family_w = HSTRING::from(family);
+        let family_w = HSTRING::from(self.font_family.as_str());
         // SAFETY: Creates a DirectWrite text format on our owned factory.
         let format = unsafe {
             let fmt = self
@@ -383,10 +362,10 @@ impl StudioOverlayRenderer {
                 .CreateTextFormat(
                     &family_w,
                     None,
-                    dwrite_weight,
+                    DWRITE_FONT_WEIGHT_BOLD,
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
-                    clamped_size,
+                    size_px,
                     w!(""),
                 )
                 .ok()?;
@@ -475,6 +454,10 @@ impl StudioOverlayRenderer {
         let height = size.height;
         let palette = studio_palette(opts.theme_id);
         let resolved_font = self.resolve_font_family(&preset.font_family, &preset.font_fallback);
+        if self.font_family != resolved_font {
+            self.clear_text_caches();
+            resolved_font.clone_into(&mut self.font_family);
+        }
 
         let surface_hdc = self.ensure_surface(width, height).ok_or(None)?.hdc();
         let sub_rect = RECT {
@@ -673,7 +656,6 @@ impl StudioOverlayRenderer {
                                 bottom: (*y + *h) * scale,
                             }),
                             scale,
-                            resolved_font,
                             palette,
                             scale_alpha(palette.color(*color), text_opacity_pct),
                             *metric,
@@ -692,7 +674,7 @@ impl StudioOverlayRenderer {
                         color,
                         text,
                         size,
-                        weight,
+                        weight: _,
                         align,
                     } => {
                         if text_opacity_pct == 0 {
@@ -700,9 +682,6 @@ impl StudioOverlayRenderer {
                         }
                         self.draw_studio_text(
                             text,
-                            resolved_font,
-                            *weight,
-                            false,
                             *size * scale,
                             *x * scale,
                             *y * scale,
@@ -718,7 +697,7 @@ impl StudioOverlayRenderer {
                         color,
                         metric,
                         size,
-                        weight,
+                        weight: _,
                         align,
                         show_unit,
                         unit_size,
@@ -738,7 +717,7 @@ impl StudioOverlayRenderer {
                             && let Some((value, unit)) = split_value_and_unit(&formatted)
                         {
                             self.draw_studio_text(
-                                unit, resolved_font, *weight, false, unit_size * scale,
+                                unit, unit_size * scale,
                                 (x + 1.0) * scale, (y + 1.5) * scale, StudioTextAlign::Left,
                                 text_color, outline_color, outline_text,
                             );
@@ -748,9 +727,6 @@ impl StudioOverlayRenderer {
                         };
                         self.draw_studio_text(
                             value,
-                            resolved_font,
-                            *weight,
-                            *size >= 24.0,
                             *size * scale,
                             *x * scale,
                             *y * scale,
@@ -966,7 +942,6 @@ impl StudioOverlayRenderer {
         &mut self,
         rect: D2D_RECT_F,
         scale: f32,
-        resolved_font: &str,
         palette: StudioPalette,
         series_color: RgbaColor,
         metric: StudioMetricId,
@@ -1312,9 +1287,6 @@ impl StudioOverlayRenderer {
                 let bot_label_y = (rect.bottom - label_size - 3.5 * scale).round();
                 self.draw_studio_text(
                     max_label,
-                    resolved_font,
-                    StudioTextWeight::Regular,
-                    false,
                     label_size,
                     label_x,
                     top_label_y,
@@ -1325,9 +1297,6 @@ impl StudioOverlayRenderer {
                 );
                 self.draw_studio_text(
                     "0",
-                    resolved_font,
-                    StudioTextWeight::Regular,
-                    false,
                     label_size,
                     label_x,
                     bot_label_y,
@@ -1367,29 +1336,23 @@ impl StudioOverlayRenderer {
     fn get_or_create_text_layout(
         &mut self,
         text: &str,
-        family: &str,
-        weight: StudioTextWeight,
-        hero_bold: bool,
         size_px: f32,
     ) -> Option<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
         let clamped_size = size_px.max(4.0);
         let size_bits = clamped_size.to_bits();
-        let weight_rank = studio_weight_rank(weight, hero_bold);
-        let hash = text_layout_cache_hash(family, weight_rank, size_bits, text);
+        let hash = text_layout_cache_hash(size_bits, text);
         self.text_layout_tick = self.text_layout_tick.wrapping_add(1);
         let tick = self.text_layout_tick;
 
         if let Some(entry) = self.text_layout_cache.get_mut(&hash)
-            && entry.weight_rank == weight_rank
             && entry.size_bits == size_bits
             && entry.text == text
-            && entry.family == family
         {
             entry.last_used = tick;
             return Some((entry.layout.clone(), entry.metrics));
         }
 
-        let format = self.get_or_create_format(family, weight, hero_bold, clamped_size)?;
+        let format = self.get_or_create_format(clamped_size)?;
 
         let mut stack_wide = [0u16; 96];
         let mut heap_wide = Vec::new();
@@ -1439,8 +1402,6 @@ impl StudioOverlayRenderer {
         self.text_layout_cache.insert(
             hash,
             CachedStudioTextLayout {
-                family: family.to_owned(),
-                weight_rank,
                 size_bits,
                 text: text.to_owned(),
                 layout: layout.clone(),
@@ -1455,9 +1416,6 @@ impl StudioOverlayRenderer {
     unsafe fn draw_studio_text(
         &mut self,
         text: &str,
-        family: &str,
-        weight: StudioTextWeight,
-        hero_bold: bool,
         size_px: f32,
         x: f32,
         y: f32,
@@ -1469,9 +1427,7 @@ impl StudioOverlayRenderer {
         if text.is_empty() || color.a == 0 {
             return;
         }
-        let Some((layout, metrics)) =
-            self.get_or_create_text_layout(text, family, weight, hero_bold, size_px)
-        else {
+        let Some((layout, metrics)) = self.get_or_create_text_layout(text, size_px) else {
             return;
         };
 
@@ -1567,6 +1523,27 @@ mod tests {
             h = h.wrapping_mul(0x0000_0100_0000_01b3);
         }
         h
+    }
+
+    #[test]
+    fn studio_text_reuses_layouts_until_the_resolved_family_changes() {
+        let mut renderer = StudioOverlayRenderer::new().unwrap();
+        let mut preset = builtin_studio_preset("01-fps-lite").unwrap().clone();
+        let telemetry = StudioTelemetry::preview_sample();
+        let history = StudioTelemetryHistory::new();
+        let mut render = |family: &str| {
+            family.clone_into(&mut preset.font_family);
+            renderer
+                .render_frame(&preset, &telemetry, &history, StudioRenderOptions::default())
+                .unwrap();
+            renderer.get_or_create_text_layout("120", 12.0).unwrap().0
+        };
+        let first = render("Segoe UI");
+        assert_eq!(render("Segoe UI"), first);
+        assert_ne!(render("Arial"), first);
+        renderer.clear_caches();
+        assert!(renderer.format_cache.is_empty());
+        assert!(renderer.text_layout_cache.is_empty());
     }
 
     #[test]

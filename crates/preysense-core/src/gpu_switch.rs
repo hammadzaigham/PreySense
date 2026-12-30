@@ -180,7 +180,7 @@ pub fn read_display_state<H: GpuSwitchHw>(
     }
     if readout.dds_installed
         && !readout.bios_discrete_active()
-        && readout.nvidia_disabled != Some(true)
+        && readout.nvidia_disabled == Some(false)
         && (allow_wake || hw.passive_dds_probe_allowed())
     {
         readout.dds_status = hw.dds_status(allow_wake);
@@ -1354,6 +1354,21 @@ mod tests {
             .collect();
         assert_eq!(commits, ["switch(Automatic,20,250)"]);
         assert_eq!(hw.events[..2], ["release", "set_enabled(true)"]);
+    }
+
+    #[test]
+    fn dds_probe_requires_confirmed_enabled_adapter_even_at_startup() {
+        for allow_wake in [false, true] {
+            for present in [false, true] {
+                let mut hw = hybrid();
+                hw.disabled = None;
+                hw.adapter_present = present;
+                let readout = read_display_state(&mut hw, allow_wake, None);
+                assert_eq!(readout.nvidia_adapter_present, present);
+                assert_eq!(readout.dds_status, None);
+                assert!(!hw.events.iter().any(|e| e.starts_with("dds_status")));
+            }
+        }
     }
 
     #[test]

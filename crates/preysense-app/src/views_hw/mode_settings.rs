@@ -306,6 +306,7 @@ pub struct ModeSettingsView {
     pub windows_power_mode_supported: bool,
     pub apply_windows_power_mode: bool,
     pub windows_power_mode: WindowsPowerModeChoice,
+    last_windows_choices: std::cell::Cell<Option<DipRect>>,
 
     // CPU Boost
     pub cpu_boost_supported: bool,
@@ -465,6 +466,7 @@ impl ModeSettingsView {
             windows_power_mode_supported: true,
             apply_windows_power_mode: true,
             windows_power_mode: WindowsPowerModeChoice::Balanced,
+            last_windows_choices: std::cell::Cell::new(None),
             cpu_boost_supported: true,
             apply_cpu_boost: false,
             cpu_boost_mode: None,
@@ -1784,22 +1786,28 @@ impl ModeSettingsView {
         &mut self,
         applied: bool,
         mode: WindowsPowerModeChoice,
-        bounds: DipRect,
     ) {
+        let was_applied = self.apply_windows_power_mode;
+        let previous = self.windows_power_mode;
         self.apply_windows_power_mode = applied;
         self.windows_power_mode = mode;
-        if self.windows_power_mode_supported {
-            let l = self.layout(bounds);
-            let selected = windows_mode_index(mode);
-            SegmentedTabs::sync_selection_at(
-                &mut self.motion,
-                l.windows_choices,
-                3,
-                SpacingTokens::SEGMENTED_TAB_GAP,
-                NODE_TUNING_WINDOWS_TABS,
-                selected,
-                Instant::now(),
-            );
+        if !self.windows_power_mode_supported || !applied || !was_applied {
+            self.motion.cancel_node(NODE_TUNING_WINDOWS_TABS);
+            return;
+        }
+        if let Some(rect) = self.last_windows_choices.get() {
+            let now = Instant::now();
+            for choice in [previous, mode] {
+                SegmentedTabs::sync_selection_at(
+                    &mut self.motion,
+                    rect,
+                    3,
+                    SpacingTokens::SEGMENTED_TAB_GAP,
+                    NODE_TUNING_WINDOWS_TABS,
+                    windows_mode_index(choice),
+                    now,
+                );
+            }
         }
     }
 
@@ -1808,6 +1816,7 @@ impl ModeSettingsView {
             return;
         }
         let l = self.layout(bounds);
+        self.last_windows_choices.set(Some(l.windows_choices));
         let dis = !(self.hardware_tuning_enabled && ctx.can_write_hardware)
             || !self.apply_windows_power_mode;
         let selected = windows_mode_index(self.windows_power_mode);
@@ -3029,6 +3038,7 @@ impl HwViewSurface for ModeSettingsView {
                 NODE_TUNING_WINDOWS_SW,
             )?;
             let wm_p = self.reveal_for(NODE_WINDOWS_REVEAL, self.apply_windows_power_mode, true);
+            self.last_windows_choices.set(Some(l.windows_choices));
             if wm_p > 0.001 {
                 let clip_top = l.windows.bottom() + 4.0;
                 let clip_h = (wm_card.bottom() - clip_top).max(0.0);
@@ -4692,5 +4702,37 @@ mod tests {
                 .iter()
                 .all(|a| matches!(a, HwViewAction::ApplyQuickTuningSession(_)))
         );
+    }
+
+    #[test]
+    fn windows_power_mode_dash_stays_within_embedded_pane_on_mode_switch() {
+        let mut v = ModeSettingsView::new();
+        v.embedded = true;
+        v.set_motion_allowed(true);
+        let pane_bounds = DipRect::new(0.0, 48.0, 448.0, 720.0);
+        let l = v.layout(pane_bounds);
+
+        // Painting records the pane geometry even before any pointer event seeds motion.
+        v.last_windows_choices.set(Some(l.windows_choices));
+        assert!(v.motion.indicator_x(NODE_TUNING_WINDOWS_TABS).is_none());
+
+        // Switching performance modes from Balanced -> Best Performance must slide
+        // strictly inside the 448 DIP embedded pane (never out to 1056 DIP).
+        v.sync_windows_power_mode_selection(true, WindowsPowerModeChoice::BestPerformance);
+        let mid_x = v
+            .motion
+            .indicator_x(NODE_TUNING_WINDOWS_TABS)
+            .expect("indicator slide started");
+        assert!(
+            mid_x >= l.windows_choices.x && mid_x <= l.windows_choices.right(),
+            "indicator x {mid_x} escaped embedded windows_choices {:?}",
+            l.windows_choices
+        );
+
+        // Switching from disabled -> enabled snaps without animating from a stale tab.
+        v.sync_windows_power_mode_selection(false, WindowsPowerModeChoice::BestPowerEfficiency);
+        assert!(v.motion.indicator_x(NODE_TUNING_WINDOWS_TABS).is_none());
+        v.sync_windows_power_mode_selection(true, WindowsPowerModeChoice::Balanced);
+        assert!(v.motion.indicator_x(NODE_TUNING_WINDOWS_TABS).is_none());
     }
 }

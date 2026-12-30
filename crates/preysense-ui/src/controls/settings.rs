@@ -216,9 +216,14 @@ impl DropdownPopup {
         }
     }
 
-    /// Draws the popup with crisp unified offscreen opacity fade, trigger-anchored glide,
-    /// rounded 8 DIP surface, left accent bar for selection, hover highlight, clipping,
-    /// and an automatic scrollbar when overflowing.
+    /// Rows intersecting the viewport, including partially visible rows at either edge.
+    fn visible_rows(&self) -> std::ops::Range<usize> {
+        let first = (self.scroll_y / self.item_height).floor() as usize;
+        let end = ((self.scroll_y + self.inner_rect().height) / self.item_height).ceil() as usize;
+        first.min(self.count)..end.min(self.count)
+    }
+
+    /// Draws the popup with an anchored entrance, selection checkmark and scrollbar.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_animated(
         &self,
@@ -290,11 +295,9 @@ impl DropdownPopup {
             // Apple macOS menu style: reserve the leading checkmark column only when the menu
             // represents a selectable choice (`selected.is_some()`). Action menus stay flush left.
             let text_inset = if selected.is_some() { 26.0_f32 } else { 10.0_f32 };
-            for (i, item) in items.iter().enumerate() {
+            let visible = self.visible_rows();
+            for (i, item) in items.iter().enumerate().take(visible.end).skip(visible.start) {
                 let raw = self.row_rect(i);
-                if raw.bottom() < inner.y || raw.y > inner.bottom() {
-                    continue;
-                }
                 let row = DipRect::new(raw.x, raw.y + 1.0, item_w, (raw.height - 2.0).max(1.0));
                 let is_hovered = hovered == Some(i);
                 let is_selected = selected == Some(i);
@@ -1524,11 +1527,11 @@ impl SettingSliderRow {
 
     /// Pointer release: commits the latest draft immediately.
     pub fn end_drag(&mut self) -> Option<f64> {
-        self.debounce.set_drag_active(false);
         if self.state.disabled {
-            self.debounce.cancel();
+            self.cancel_drag();
             return None;
         }
+        self.debounce.set_drag_active(false);
         let (_, new_val) = self.debounce.flush()?;
         self.committed_value = new_val;
         Some(new_val)
@@ -1589,6 +1592,10 @@ impl SettingSliderRow {
 
     /// Polls pending debounce timer; returns `Some(committed)` once elapsed.
     pub fn poll_commit(&mut self, now: Instant) -> Option<f64> {
+        if self.state.disabled && self.debounce.has_pending() {
+            self.cancel_drag();
+            return None;
+        }
         let (_, new_val) = self.debounce.poll(now)?;
         self.committed_value = new_val;
         Some(new_val)
@@ -1671,33 +1678,22 @@ impl SettingSliderRow {
     }
 
     /// Clickable caption hit rectangles underneath `track_rect` for every discrete stop.
-    pub fn stop_caption_rects(&self, track_rect: DipRect) -> Vec<(usize, DipRect)> {
-        let n = self.discrete_stops.len();
-        if n == 0 {
-            return Vec::new();
-        }
-        let centers: Vec<f32> = self
-            .discrete_stops
-            .iter()
-            .map(|s| self.stop_center_x(track_rect, s.value))
-            .collect();
-        let cap_y = track_rect.bottom();
-        let cap_h = Self::STOP_CAPTION_HEIGHT;
-        (0..n)
-            .map(|i| {
-                let left = if i == 0 {
-                    track_rect.x
-                } else {
-                    (centers[i - 1] + centers[i]) * 0.5
-                };
-                let right = if i + 1 == n {
-                    track_rect.right()
-                } else {
-                    (centers[i] + centers[i + 1]) * 0.5
-                };
-                (i, DipRect::new(left, cap_y, (right - left).max(0.0), cap_h))
-            })
-            .collect()
+    pub fn stop_caption_rects(
+        &self,
+        track_rect: DipRect,
+    ) -> impl ExactSizeIterator<Item = (usize, DipRect)> + '_ {
+        let mut left = track_rect.x;
+        self.discrete_stops.iter().enumerate().map(move |(i, stop)| {
+            let right = self.discrete_stops.get(i + 1).map_or(track_rect.right(), |next| {
+                (self.stop_center_x(track_rect, stop.value)
+                    + self.stop_center_x(track_rect, next.value)) * 0.5
+            });
+            let rect = DipRect::new(
+                left, track_rect.bottom(), (right - left).max(0.0), Self::STOP_CAPTION_HEIGHT,
+            );
+            left = right;
+            (i, rect)
+        })
     }
 
     /// Hit-tests clickable discrete stop captions underneath `track_rect`.
@@ -1707,7 +1703,6 @@ impl SettingSliderRow {
             return None;
         }
         self.stop_caption_rects(track_rect)
-            .into_iter()
             .find(|(_, rect)| rect.contains(pt))
             .map(|(idx, _)| idx)
     }
@@ -2428,6 +2423,24 @@ mod tests {
     }
 
     #[test]
+    fn disabling_slider_discards_pending_keyboard_and_drag_edits() {
+        let mut slider = SettingSliderRow::lighting_brightness("Brightness", 40.0);
+        let now = Instant::now();
+        slider.step_by(1, now, false);
+        assert_eq!(slider.draft_value, 45.0);
+        slider.state.disabled = true;
+        assert_eq!(slider.poll_commit(now + std::time::Duration::from_secs(1)), None);
+        assert_eq!(slider.draft_value, 40.0);
+        slider.state.disabled = false;
+        slider.drag_to_x(DipRect::new(0.0, 0.0, 130.0, 30.0), 115.0, now);
+        assert_eq!(slider.draft_value, 100.0);
+        slider.state.disabled = true;
+        assert_eq!(slider.end_drag(), None);
+        assert_eq!(slider.draft_value, 40.0);
+        assert_eq!(slider.committed_value, 40.0);
+    }
+
+    #[test]
     fn cpu_power_limit_stepper_uses_1w_increment_while_drag_snaps_to_5w() {
         let mut row = CpuPowerLimitSliderRow::new("PL1", Some(60), true);
         let t0 = Instant::now();
@@ -2649,6 +2662,25 @@ mod tests {
     }
 
     #[test]
+    fn dropdown_visible_rows_include_partial_rows_and_match_hit_testing() {
+        let popup = |scroll| DropdownPopup::compute(
+            DipRect::new(20.0, 48.0, 128.0, 30.0),
+            DipRect::new(0.0, 0.0, 600.0, 500.0),
+            32.0,
+            128.0,
+            1000,
+            scroll,
+        );
+        assert_eq!(popup(0.0).visible_rows(), 0..10);
+        let scrolled = popup(DropdownPopup::DEFAULT_ITEM_HEIGHT * 12.5);
+        let inner = scrolled.inner_rect();
+        assert_eq!(scrolled.visible_rows(), 12..23);
+        assert_eq!(scrolled.hit(DipPoint::new(inner.center_x(), inner.y + 1.0)), Some(12));
+        assert_eq!(scrolled.hit(DipPoint::new(inner.center_x(), inner.bottom() - 1.0)), Some(22));
+        assert_eq!(popup(f32::MAX).visible_rows(), 990..1000);
+    }
+
+    #[test]
     fn dropdown_popup_flips_upward_when_full_list_fits_above_and_scrolls_when_overflowing_both() {
         // Trigger near bottom: 8 items (218 DIP) do not fit below (162 DIP) but DO fit above (324 DIP),
         // so the popup flips upward with zero clipping and zero unnecessary scrollbar.
@@ -2700,7 +2732,7 @@ mod tests {
         assert_eq!(slider.format_display_value(), "Balanced");
 
         let track = DipRect::new(20.0, 40.0, 300.0, 30.0);
-        let caps = slider.stop_caption_rects(track);
+        let caps: Vec<_> = slider.stop_caption_rects(track).collect();
         assert_eq!(caps.len(), 3);
         // Click "Smooth" caption underneath the third stop.
         let smooth_rect = caps[2].1;

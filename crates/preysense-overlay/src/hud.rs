@@ -1934,22 +1934,27 @@ enum EtwLifecycleOp {
     Stop(Arc<EtwFpsMonitor>),
 }
 
+#[derive(Default)]
 struct EtwQueueState {
     ops: VecDeque<EtwLifecycleOp>,
     worker_running: bool,
+    parked: bool,
 }
 
+#[derive(Default)]
 struct EtwLifecycleQueue {
     state: Mutex<EtwQueueState>,
     idle: Condvar,
+    work: Condvar,
 }
 
 impl EtwLifecycleQueue {
-    fn enqueue(&self, op: EtwLifecycleOp) {
+    fn enqueue(self: &Arc<Self>, op: EtwLifecycleOp) {
         let spawn = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.ops.push_back(op);
             if st.worker_running {
+                self.work.notify_one();
                 false
             } else {
                 st.worker_running = true;
@@ -1957,21 +1962,33 @@ impl EtwLifecycleQueue {
             }
         };
         if spawn {
-            let queue = etw_lifecycle_queue();
+            let queue = Arc::clone(self);
             let spawned = std::thread::Builder::new()
                 .name("preysense-etw-ctrl".to_owned())
-                .spawn(move || queue.drain_loop());
+                .spawn(move || queue.drain_loop(true));
             if spawned.is_err() {
                 // Fall back inline only if spawning a thread fails so state stays consistent.
-                queue.drain_loop();
+                self.drain_loop(false);
             }
         }
     }
 
-    fn drain_loop(&self) {
+    fn drain_loop(&self, background: bool) {
+        let mut reuse = false;
         loop {
             let op = {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                // Keep one worker across 1 s FPS samples. Stop wakes it immediately,
+                // and a gap in sampling releases it without a periodic timer.
+                if background && reuse && st.ops.is_empty() {
+                    st.parked = true;
+                    self.idle.notify_all();
+                    (st, _) = self
+                        .work
+                        .wait_timeout_while(st, std::time::Duration::from_secs(3), |s| s.ops.is_empty())
+                        .unwrap_or_else(|e| e.into_inner());
+                    st.parked = false;
+                }
                 match st.ops.pop_front() {
                     Some(op) => op,
                     None => {
@@ -1981,6 +1998,7 @@ impl EtwLifecycleQueue {
                     }
                 }
             };
+            reuse = matches!(op, EtwLifecycleOp::Flush(_));
             match op {
                 EtwLifecycleOp::Start {
                     monitor,
@@ -1996,11 +2014,7 @@ impl EtwLifecycleQueue {
                         error_slot.store(code, Ordering::Release);
                     }
                 }
-                EtwLifecycleOp::Flush(monitor) => {
-                    if !monitor.is_stopped() && !monitor.is_cancel_requested() {
-                        monitor.finish_claimed_flush();
-                    }
-                }
+                EtwLifecycleOp::Flush(monitor) => monitor.finish_claimed_flush(),
                 EtwLifecycleOp::Stop(monitor) => {
                     monitor.stop();
                 }
@@ -2010,21 +2024,15 @@ impl EtwLifecycleQueue {
 
     fn wait_idle(&self) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while st.worker_running || !st.ops.is_empty() {
+        while (st.worker_running && !st.parked) || !st.ops.is_empty() {
             st = self.idle.wait(st).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
 
-fn etw_lifecycle_queue() -> &'static EtwLifecycleQueue {
-    static QUEUE: OnceLock<EtwLifecycleQueue> = OnceLock::new();
-    QUEUE.get_or_init(|| EtwLifecycleQueue {
-        state: Mutex::new(EtwQueueState {
-            ops: VecDeque::new(),
-            worker_running: false,
-        }),
-        idle: Condvar::new(),
-    })
+fn etw_lifecycle_queue() -> &'static Arc<EtwLifecycleQueue> {
+    static QUEUE: OnceLock<Arc<EtwLifecycleQueue>> = OnceLock::new();
+    QUEUE.get_or_init(Arc::default)
 }
 
 fn enqueue_etw_start(monitor: Arc<EtwFpsMonitor>, error_slot: Arc<AtomicU32>) {
@@ -2293,6 +2301,25 @@ mod tests {
         assert!(!overlay.has_renderer());
         assert_eq!(overlay.demand_state(), OverlayDemandState::INACTIVE);
         wait_for_pending_etw_ops();
+    }
+
+    #[test]
+    fn etw_flush_worker_parks_between_samples_and_exits_on_stop() {
+        let queue = Arc::new(EtwLifecycleQueue::default());
+        let monitor = Arc::new(EtwFpsMonitor::new());
+        for _ in 0..2 {
+            assert!(monitor.try_claim_flush());
+            assert!(!monitor.try_claim_flush());
+            queue.enqueue(EtwLifecycleOp::Flush(Arc::clone(&monitor)));
+            queue.wait_idle();
+            assert!(queue.state.lock().unwrap().parked);
+        }
+        monitor.request_stop();
+        assert!(!monitor.try_claim_flush());
+        queue.enqueue(EtwLifecycleOp::Stop(Arc::clone(&monitor)));
+        queue.wait_idle();
+        assert!(monitor.is_stopped());
+        assert!(!queue.state.lock().unwrap().worker_running);
     }
 
     #[test]
@@ -2602,14 +2629,12 @@ mod tests {
         assert_eq!(overlay.studio_telemetry().gpu_temp_c, None);
 
         // 08-portable-power: Battery + ETW FPS, strictly ZERO GPU demand!
-        let mut battery_prefs = OverlayPreferences {
+        let battery_prefs = OverlayPreferences {
             enabled: true,
             active_preset: Some("08-portable-power".to_owned()),
+            studio_theme_id: Some("amber".to_owned()),
             ..Default::default()
         };
-        battery_prefs
-            .extra
-            .insert("StudioThemeId".to_owned(), serde_json::json!("amber"));
         overlay.apply_preset_config(&battery_prefs, ApplicationTheme::Dark, None, bounds);
         assert!(overlay.is_studio_mode());
         assert_eq!(
@@ -2727,7 +2752,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("preysense_overlay_temp_unit_{nanos}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let (store, _) =
+        let store =
             ConfigurationStore::open(dir.join("preysense.json")).expect("open store");
         let store = Arc::new(store);
         let bounds = RectI::new(0, 0, 1920, 1080);

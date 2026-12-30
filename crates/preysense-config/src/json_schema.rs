@@ -1,9 +1,11 @@
-//! Draft 2020-12 JSON Schema generator and pure-Rust validator for sparse
+//! Draft 2020-12 JSON Schema generator and pure-Rust authoring validator for sparse
 //! `SchemaVersion = 5` `preysense.json` documents.
 //!
 //! This module is the single source of truth for `preysense.v5.schema.json`.
-//! `additionalProperties: true` is granted **only** on objects backed by
-//! `#[serde(flatten)] pub extra: Map<String, Value>` in [`crate::schema`].
+//! Closed authoring objects use `additionalProperties: false` to catch typos,
+//! including unknown fields in individual `AdvancedCpuTuning.PCores` entries.
+//! Runtime loading uses [`crate::schema::parse_config_str`], which tolerates
+//! unknown keys for compatibility with existing files.
 //! Plaintext `Games.SteamGridDbApiKey` is explicitly forbidden (case-insensitively).
 
 use serde_json::{Map, Number, Value};
@@ -75,6 +77,7 @@ const OVERLAY_THEMES: [&str; 12] = [
 ];
 
 const TEMPERATURE_UNITS: [&str; 2] = ["Celsius", "Fahrenheit"];
+const BACKDROP_MODES: [&str; 2] = ["Solid", "GlassAcrylic"];
 const ACCENT_MODES: [&str; 3] = ["ThemeDefault", "Windows", "Custom"];
 const MODE_KEY_BEHAVIORS: [&str; 3] = ["Cycle", "ToggleTurbo", "TogglePerformance"];
 const UPDATE_FREQUENCIES: [&str; 4] = ["OnStartup", "Daily", "Weekly", "Never"];
@@ -451,6 +454,13 @@ fn build_general_preferences_schema() -> Value {
     );
     props.insert("LastUpdateCheckVersion".to_owned(), nullable_string(None));
     props.insert("SkippedUpdateVersion".to_owned(), nullable_string(None));
+    props.insert("StartMinimized".to_owned(), nullable_bool());
+    props.insert("MinimizeToTrayOnClose".to_owned(), nullable_bool());
+    props.insert(
+        "BackdropMode".to_owned(),
+        nullable_enum_str_schema(&BACKDROP_MODES),
+    );
+    props.insert("ReducedMotion".to_owned(), nullable_bool());
     obj_schema(props, None, true)
 }
 
@@ -654,6 +664,13 @@ fn build_overlay_preferences_schema() -> Value {
     custom_presets.insert("type".to_owned(), Value::from("array"));
     custom_presets.insert("items".to_owned(), ref_schema("CustomOverlayPreset"));
     props.insert("CustomPresets".to_owned(), Value::Object(custom_presets));
+    props.insert("StudioPresetJson".to_owned(), nullable_string(None));
+    props.insert("StudioThemeId".to_owned(), nullable_string(None));
+    props.insert("StudioOpacityPercent".to_owned(), nullable_int_range(0, 100));
+    props.insert(
+        "StudioCornerRadiusDip".to_owned(),
+        nullable_number_range(0.0, 64.0),
+    );
     obj_schema(props, None, true)
 }
 
@@ -900,6 +917,10 @@ fn build_mode_fan_profile_schema() -> Value {
     props.insert(
         "NativeStages".to_owned(),
         nullable_ref("CompactNativeStageTable"),
+    );
+    props.insert(
+        "SoftwareCurveAnchors".to_owned(),
+        build_software_curve_anchors_schema(),
     );
     obj_schema(props, None, true)
 }
@@ -1747,6 +1768,43 @@ fn nullable_int_range(min: i64, max: i64) -> Value {
     int_schema(true, Some(min), Some(max), None)
 }
 
+fn nullable_number_range(min: f64, max: f64) -> Value {
+    let mut map = Map::new();
+    map.insert(
+        "type".to_owned(),
+        Value::Array(vec![Value::from("number"), Value::from("null")]),
+    );
+    map.insert("minimum".to_owned(), Value::from(min));
+    map.insert("maximum".to_owned(), Value::from(max));
+    Value::Object(map)
+}
+
+fn build_software_curve_anchors_schema() -> Value {
+    let mut int_item = Map::new();
+    int_item.insert("type".to_owned(), Value::from("integer"));
+
+    let mut temps = Map::new();
+    temps.insert("type".to_owned(), Value::from("array"));
+    temps.insert("items".to_owned(), Value::Object(int_item));
+
+    let mut bool_item = Map::new();
+    bool_item.insert("type".to_owned(), Value::from("boolean"));
+
+    let mut map = Map::new();
+    map.insert(
+        "type".to_owned(),
+        Value::Array(vec![Value::from("array"), Value::from("null")]),
+    );
+    map.insert("minItems".to_owned(), Value::from(2));
+    map.insert("maxItems".to_owned(), Value::from(2));
+    map.insert(
+        "prefixItems".to_owned(),
+        Value::Array(vec![Value::Object(bool_item), Value::Object(temps)]),
+    );
+    map.insert("items".to_owned(), Value::Bool(false));
+    Value::Object(map)
+}
+
 fn int_enum_schema(values: &[i64], default: Option<i64>) -> Value {
     enum_schema("integer", false, values, default)
 }
@@ -1988,6 +2046,21 @@ fn validate_general(obj: &Map<String, Value>, errors: &mut Vec<String>) {
         "General.SkippedUpdateVersion",
         errors,
     );
+    check_opt_nullable_bool(obj, "StartMinimized", "General.StartMinimized", errors);
+    check_opt_nullable_bool(
+        obj,
+        "MinimizeToTrayOnClose",
+        "General.MinimizeToTrayOnClose",
+        errors,
+    );
+    check_opt_nullable_enum(
+        obj,
+        "BackdropMode",
+        &BACKDROP_MODES,
+        "General.BackdropMode",
+        errors,
+    );
+    check_opt_nullable_bool(obj, "ReducedMotion", "General.ReducedMotion", errors);
 }
 
 fn validate_display(obj: &Map<String, Value>, errors: &mut Vec<String>) {
@@ -2374,6 +2447,30 @@ fn validate_overlay(obj: &Map<String, Value>, errors: &mut Vec<String>) {
             None => errors.push("Overlay.CustomPresets: must be an array".to_owned()),
         }
     }
+    check_opt_nullable_string(obj, "StudioPresetJson", "Overlay.StudioPresetJson", errors);
+    check_opt_nullable_string(obj, "StudioThemeId", "Overlay.StudioThemeId", errors);
+    if let Some(val) = obj.get("StudioThemeId")
+        && let Some(s) = val.as_str()
+        && s.trim().is_empty()
+    {
+        errors.push("Overlay.StudioThemeId: must be a non-empty string".to_owned());
+    }
+    check_opt_nullable_int_range(
+        obj,
+        "StudioOpacityPercent",
+        0,
+        100,
+        "Overlay.StudioOpacityPercent",
+        errors,
+    );
+    check_opt_nullable_number_range(
+        obj,
+        "StudioCornerRadiusDip",
+        0.0,
+        64.0,
+        "Overlay.StudioCornerRadiusDip",
+        errors,
+    );
 }
 
 fn validate_profiles(obj: &Map<String, Value>, errors: &mut Vec<String>) {
@@ -2708,6 +2805,39 @@ fn validate_mode_fan(obj: &Map<String, Value>, path: &str, errors: &mut Vec<Stri
         && !val.is_null()
     {
         validate_compact_native_stages_value(val, &format!("{path}.NativeStages"), errors);
+    }
+    if let Some(val) = obj.get("SoftwareCurveAnchors")
+        && !val.is_null()
+    {
+        validate_software_curve_anchors_value(
+            val,
+            &format!("{path}.SoftwareCurveAnchors"),
+            errors,
+        );
+    }
+}
+
+fn validate_software_curve_anchors_value(val: &Value, path: &str, errors: &mut Vec<String>) {
+    let Some(arr) = val.as_array() else {
+        errors.push(format!("{path}: must be a [bool, int[]] array or null"));
+        return;
+    };
+    if arr.len() != 2 {
+        errors.push(format!("{path}: expected 2 elements, got {}", arr.len()));
+        return;
+    }
+    if !arr[0].is_boolean() {
+        errors.push(format!("{path}[0]: must be a boolean"));
+    }
+    match arr[1].as_array() {
+        Some(temps) => {
+            for (idx, item) in temps.iter().enumerate() {
+                if exact_i64(item).is_none() {
+                    errors.push(format!("{path}[1][{idx}]: must be an integer"));
+                }
+            }
+        }
+        None => errors.push(format!("{path}[1]: must be an array of integers")),
     }
 }
 
@@ -3814,6 +3944,7 @@ fn reject_unknown_keys(
     path: &str,
     errors: &mut Vec<String>,
 ) {
+    // Match additionalProperties: false for authoring. Runtime loading ignores unknown keys.
     for key in obj.keys() {
         if !allowed.contains(&key.as_str()) {
             errors.push(format!("{path}.{key}: unknown property is not allowed"));
@@ -4033,6 +4164,28 @@ fn check_opt_nullable_int_range(
 ) {
     check_opt_non_null(obj, key, |o, k| {
         check_opt_int_range(o, k, min, max, path, errors);
+    });
+}
+
+fn check_opt_nullable_number_range(
+    obj: &Map<String, Value>,
+    key: &str,
+    min: f64,
+    max: f64,
+    path: &str,
+    errors: &mut Vec<String>,
+) {
+    check_opt_non_null(obj, key, |o, k| {
+        let Some(val) = o.get(k) else {
+            return;
+        };
+        let Some(n) = val.as_f64() else {
+            errors.push(format!("{path}: must be a number or null"));
+            return;
+        };
+        if !n.is_finite() || !(min..=max).contains(&n) {
+            errors.push(format!("{path}: expected {min}..={max}, got {n}"));
+        }
     });
 }
 

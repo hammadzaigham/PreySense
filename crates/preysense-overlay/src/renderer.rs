@@ -80,6 +80,7 @@ struct FontSet {
 
 struct CachedTextLayout {
     layout: IDWriteTextLayout,
+    last_used: u64,
     left: f32,
     width: f32,
     height: f32,
@@ -102,6 +103,7 @@ struct OverlayTextCache {
     tabular_typography: IDWriteTypography,
     fonts: Option<FontSet>,
     layout_caches: [HashMap<String, CachedTextLayout>; 4],
+    layout_tick: u64,
     /// Dedicated non-evicting cache for static headers (`"CPU"`, `"GPU"`) and
     /// short vertical metric labels (`"Usg"`, `"Tmp"`, etc.), immune to dynamic
     /// value churn.
@@ -118,6 +120,7 @@ impl OverlayTextCache {
             tabular_typography,
             fonts: None,
             layout_caches: std::array::from_fn(|_| HashMap::new()),
+            layout_tick: 0,
             static_label_cache: HashMap::new(),
             cached_fps_value: i32::MIN,
             cached_fps_scale_bits: 0,
@@ -225,6 +228,7 @@ impl OverlayTextCache {
             };
             Some(CachedTextLayout {
                 layout,
+                last_used: 0,
                 left: metrics.left,
                 width: metrics.widthIncludingTrailingWhitespace,
                 height: metrics.height,
@@ -263,12 +267,19 @@ impl OverlayTextCache {
                 OverlayFontKind::Fps => &self.fonts.as_ref()?.fps,
             };
             let created = self.make_tabular_layout(text, format)?;
-            if self.layout_caches[bucket].len() >= MAX_TEXT_LAYOUTS_PER_KIND {
-                self.layout_caches[bucket].clear();
+            // A single new telemetry value must not invalidate every other visible value.
+            let cache = &mut self.layout_caches[bucket];
+            if cache.len() >= MAX_TEXT_LAYOUTS_PER_KIND
+                && let Some(oldest) = cache.values().map(|entry| entry.last_used).min()
+            {
+                cache.retain(|_, entry| entry.last_used != oldest);
             }
-            self.layout_caches[bucket].insert(text.to_owned(), created);
+            cache.insert(text.to_owned(), created);
         }
-        self.layout_caches[bucket].get(text)
+        self.layout_tick = self.layout_tick.wrapping_add(1);
+        let entry = self.layout_caches[bucket].get_mut(text)?;
+        entry.last_used = self.layout_tick;
+        Some(entry)
     }
 
     fn ensure_fps_layout(&mut self, fps_value: i32, scale: f32) -> Option<&CachedTextLayout> {
@@ -289,6 +300,26 @@ impl OverlayTextCache {
         self.cached_fps_layout = Some(cached);
         self.cached_fps_layout.as_ref()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dynamic_value_churn_keeps_hot_layouts_and_evicts_only_the_oldest() {
+    let mut cache = OverlayRenderer::new().unwrap().text_cache;
+    let mut value = |i: usize| {
+        cache.get_or_create_layout(&i.to_string(), OverlayFontKind::Value, 1.0)
+            .unwrap().layout.clone()
+    };
+    let hot = value(0);
+    let cold = value(1);
+    for i in 2..MAX_TEXT_LAYOUTS_PER_KIND {
+        value(i);
+    }
+    assert_eq!(value(0), hot);
+    value(MAX_TEXT_LAYOUTS_PER_KIND);
+    assert_eq!(value(0), hot);
+    assert_ne!(value(1), cold);
+    assert_eq!(cache.layout_caches[font_kind_index(OverlayFontKind::Value)].len(), MAX_TEXT_LAYOUTS_PER_KIND);
 }
 
 /// Independent Direct2D + DirectWrite renderer dedicated strictly to the native HUD overlay.

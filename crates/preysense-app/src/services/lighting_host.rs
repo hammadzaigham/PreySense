@@ -915,6 +915,10 @@ fn spawn_continuous_runner(
                 pacer.reset(Instant::now());
                 let mut applied_plan_rev = initial_plan_rev;
                 let mut outcome = engine.step_once(0.0);
+                pacer.set_period(
+                    frame_period_for(engine.effective_render_fps().clamp(1, 60)),
+                    Instant::now(),
+                );
                 publish(&engine);
                 if let Some(err) = engine.take_last_error() {
                     status.lock().unwrap_or_else(|e| e.into_inner()).error = Some(err);
@@ -981,8 +985,11 @@ fn spawn_continuous_runner(
                         applied_plan_rev = rev;
                         let fps = apply_plan(&mut engine, &plan, discovered.as_deref());
                         let fps = fps.clamp(1, 60);
-                        pacer.set_period(frame_period_for(fps), Instant::now());
                         engine.set_target_fps(fps);
+                        pacer.set_period(
+                            frame_period_for(engine.effective_render_fps().clamp(1, 60)),
+                            Instant::now(),
+                        );
                         // Re-evaluate exit with the new plan instead of a stale outcome.
                         outcome.has_continuous_work = true;
                     }
@@ -1073,6 +1080,11 @@ fn spawn_continuous_runner(
                         pacer.reset_immediate(Instant::now());
                     }
                     let mut now = Instant::now();
+                    let effective_period =
+                        frame_period_for(engine.effective_render_fps().clamp(1, 60));
+                    if effective_period != pacer.period {
+                        pacer.set_period(effective_period, now);
+                    }
                     let sleep_for = pacer.remaining(now);
                     if !sleep_for.is_zero() {
                         let unchanged = |s: &mut Status| {
@@ -2825,6 +2837,14 @@ mod tests {
         // Switching overlay live via SetTypingOverlay(None) works without errors.
         assert!(host.submit(LightingHostCommand::SetTypingOverlay(None)));
         assert!(host.worker.wait_idle_timeout(WAIT));
+        let stop_deadline = Instant::now() + WAIT;
+        while host.is_continuous_effect_active() && Instant::now() < stop_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !host.is_continuous_effect_active(),
+            "runner should consume overlay removal and exit continuous mode for static base effect"
+        );
         assert!(kb.frame_count() >= 1);
         assert!(host.shutdown());
     }

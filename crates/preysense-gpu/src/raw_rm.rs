@@ -730,11 +730,14 @@ pub trait RuntimeTransport: Send + Sync + fmt::Debug {
             },
         })
     }
-    fn set_pcf_runtime(&self, identity: &str, target_mw: u32) -> Result<(), String>;
+    /// Compare the final D0 Bank 5 GET with the authorized override before SET or CLEAR.
+    fn write_pcf_runtime(
+        &self,
+        identity: &str,
+        expected_mw: u32,
+        target_mw: Option<u32>,
+    ) -> Result<(), String>;
     fn set_raw_f7(&self, identity: &str, target_mw: u32) -> Result<(), String>;
-    fn clear_pcf_runtime(&self, _identity: &str) -> Result<(), String> {
-        Err("PCF Runtime clear is unavailable on this transport.".to_string())
-    }
     fn set_pcf_runtime_sleep_safe(
         &self,
         _context: &SleepSafePcfContext,
@@ -839,48 +842,75 @@ impl RuntimeCoordinator {
     }
 
     pub fn apply(&self, identity: &str, watts: f64) -> RuntimeResult {
+        self.write(identity, Some(watts), None)
+    }
+
+    pub fn clear_authorized(&self, identity: &str) -> RuntimeResult {
+        self.write(identity, None, None)
+    }
+
+    /// The cap owner already holds its operation lock and has checked this observation.
+    pub(crate) fn write(
+        &self,
+        identity: &str,
+        watts: Option<f64>,
+        observed: Option<RuntimeObservation>,
+    ) -> RuntimeResult {
         let mk = |state, details: String, obs| RuntimeResult {
             state,
             details,
-            requested_watts: Some(watts),
+            requested_watts: watts,
             observation: obs,
         };
         let Some(_guard) = try_lock_unpoisoned(&self.gate) else {
             return mk(RuntimeState::TransportUnavailable, GPU_BUSY.into(), None);
         };
-        let obs = match self.read_bound(identity, None) {
-            Ok(o) => o,
-            Err(e) => return mk(RuntimeState::TransportUnavailable, e, None),
+        let obs = match observed {
+            Some(o) if !identity.trim().is_empty() && o.identity == identity => o,
+            Some(_) => {
+                return mk(
+                    RuntimeState::ExternalStateChanged,
+                    "GPU identity changed.".into(),
+                    None,
+                );
+            }
+            None => match self.read_bound(identity, None) {
+                Ok(o) => o,
+                Err(e) => return mk(RuntimeState::TransportUnavailable, e, None),
+            },
         };
-        let scaled = watts * 1000.0;
-        let valid_whole_mw = watts.is_finite()
-            && watts > 0.0
-            && (scaled - scaled.round()).abs() < 1e-6
-            && scaled <= u32::MAX as f64;
-        let (Some(min_w), Some(max_w)) = (obs.minimum_watts, obs.maximum_watts) else {
-            return mk(
-                RuntimeState::ExternalConstraint,
-                "Enter a whole-milliwatt target within independently readable GPU minimum and maximum limits.".to_string(),
-                Some(obs),
-            );
+        let target_mw = if let Some(watts) = watts {
+            let scaled = watts * 1000.0;
+            let in_range = matches!((obs.minimum_watts, obs.maximum_watts),
+                (Some(min), Some(max)) if min.is_finite() && max.is_finite() && min <= watts && watts <= max);
+            if !in_range
+                || watts <= 0.0
+                || (scaled - scaled.round()).abs() >= 1e-6
+                || scaled > u32::MAX as f64
+            {
+                return mk(
+                    RuntimeState::ExternalConstraint,
+                    "Enter a whole-milliwatt target within independently readable GPU minimum and maximum limits.".to_string(),
+                    Some(obs),
+                );
+            }
+            Some(scaled.round() as u32)
+        } else {
+            None
         };
-        if !valid_whole_mw || watts < min_w || watts > max_w {
-            return mk(
-                RuntimeState::ExternalConstraint,
-                "Enter a whole-milliwatt target within independently readable GPU minimum and maximum limits.".to_string(),
-                Some(obs),
-            );
-        }
         if !obs.qualification.can_write {
             let reason = obs.qualification.details.clone();
             return mk(RuntimeState::UnsupportedDriver, reason, Some(obs));
         }
 
-        let target_mw = scaled.round() as u32;
-        let write_res = if self.path == RuntimePath::RawF7Only {
-            self.transport.set_raw_f7(identity, target_mw)
+        let raw_target = target_mw.filter(|_| self.path == RuntimePath::RawF7Only);
+        let write_res = if let Some(mw) = raw_target {
+            self.transport.set_raw_f7(identity, mw)
+        } else if let Some(expected) = obs.pcf_runtime_mw {
+            self.transport
+                .write_pcf_runtime(identity, expected, target_mw)
         } else {
-            self.transport.set_pcf_runtime(identity, target_mw)
+            Err("PCF Runtime Bank 5 baseline unavailable.".into())
         };
         if let Err(e) = write_res {
             return mk(RuntimeState::TransportUnavailable, e, Some(obs));
@@ -890,54 +920,21 @@ impl RuntimeCoordinator {
             Ok(o) => o,
             Err(e) => return mk(RuntimeState::TransportUnavailable, e, Some(obs)),
         };
-        if self.path == RuntimePath::RawF7Only {
-            if after.raw_f7 != Some(target_mw) {
+        if let Some(mw) = raw_target {
+            if after.raw_f7 != Some(mw) {
                 return mk(
                     RuntimeState::TransportUnavailable,
                     "Raw F7 readback did not retain the target.".into(),
                     Some(after),
                 );
             }
-        } else if after.pcf_runtime_mw != Some(target_mw) {
+        } else if target_mw.is_some() && after.pcf_runtime_mw != target_mw {
             return mk(
                 RuntimeState::TransportUnavailable,
                 "PCF Runtime override readback did not retain the target.".to_string(),
                 Some(after),
             );
-        }
-        mk(
-            RuntimeState::Verified,
-            "Runtime power cap applied.".to_string(),
-            Some(after),
-        )
-    }
-
-    pub fn clear_authorized(&self, identity: &str) -> RuntimeResult {
-        let mk = |state, details: String, obs| RuntimeResult {
-            state,
-            details,
-            requested_watts: None,
-            observation: obs,
-        };
-        let Some(_guard) = try_lock_unpoisoned(&self.gate) else {
-            return mk(RuntimeState::TransportUnavailable, GPU_BUSY.into(), None);
-        };
-        let obs = match self.read_bound(identity, None) {
-            Ok(o) => o,
-            Err(e) => return mk(RuntimeState::TransportUnavailable, e, None),
-        };
-        if !obs.qualification.can_write {
-            let reason = obs.qualification.details.clone();
-            return mk(RuntimeState::UnsupportedDriver, reason, Some(obs));
-        }
-        if let Err(e) = self.transport.clear_pcf_runtime(identity) {
-            return mk(RuntimeState::TransportUnavailable, e, Some(obs));
-        }
-        let after = match self.read_bound(identity, Some(&obs)) {
-            Ok(o) => o,
-            Err(e) => return mk(RuntimeState::TransportUnavailable, e, Some(obs)),
-        };
-        if !matches!(after.pcf_runtime_mw, Some(0) | Some(u32::MAX)) {
+        } else if target_mw.is_none() && !matches!(after.pcf_runtime_mw, Some(0) | Some(u32::MAX)) {
             return mk(
                 RuntimeState::TransportUnavailable,
                 "PCF Runtime override readback did not verify the clear.".to_string(),
@@ -946,7 +943,11 @@ impl RuntimeCoordinator {
         }
         mk(
             RuntimeState::Verified,
-            "PCF Bank 5 Runtime override cleared.".to_string(),
+            if target_mw.is_some() {
+                "Runtime power cap applied.".to_string()
+            } else {
+                "PCF Bank 5 Runtime override cleared.".to_string()
+            },
             Some(after),
         )
     }
@@ -1193,30 +1194,31 @@ impl RuntimeTransport for FakeRuntimeTransport {
         Ok(s.current.clone())
     }
 
-    fn set_pcf_runtime(&self, _identity: &str, target_mw: u32) -> Result<(), String> {
+    fn write_pcf_runtime(
+        &self,
+        _identity: &str,
+        expected_mw: u32,
+        target_mw: Option<u32>,
+    ) -> Result<(), String> {
         let mut s = self.inner.lock().unwrap();
-        s.d0_set_calls += 1;
+        if s.current.pcf_runtime_mw != Some(expected_mw) {
+            return Err("Bank 5 override changed.".into());
+        }
+        if target_mw.is_some() {
+            s.d0_set_calls += 1;
+        } else {
+            s.d0_clear_calls += 1;
+        }
         if let Some(after) = s.after_write.clone() {
             s.current = after;
         } else {
-            s.current.pcf_runtime_mw = Some(target_mw);
+            s.current.pcf_runtime_mw = Some(target_mw.unwrap_or(0));
         }
         Ok(())
     }
 
     fn set_raw_f7(&self, _identity: &str, _target_mw: u32) -> Result<(), String> {
         Err("Direct raw Runtime writes are unavailable.".to_string())
-    }
-
-    fn clear_pcf_runtime(&self, _identity: &str) -> Result<(), String> {
-        let mut s = self.inner.lock().unwrap();
-        s.d0_clear_calls += 1;
-        if let Some(after) = s.after_write.clone() {
-            s.current = after;
-        } else {
-            s.current.pcf_runtime_mw = Some(0);
-        }
-        Ok(())
     }
 
     fn set_pcf_runtime_sleep_safe(

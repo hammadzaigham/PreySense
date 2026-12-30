@@ -10,9 +10,8 @@ use preysense_contracts::clock::Clock;
 use preysense_platform::try_lock_unpoisoned;
 
 use crate::raw_rm::{
-    NativeGpuPowerLimits, PowerLimitField, RuntimeClient, RuntimeCoordinator, RuntimeObservation,
-    RuntimePath, RuntimeRecovery, RuntimeState, RuntimeTransport, SleepSafePcfContext,
-    TelemetryConfidence,
+    NativeGpuPowerLimits, PowerLimitField, RuntimeCoordinator, RuntimeObservation, RuntimePath,
+    RuntimeRecovery, RuntimeState, RuntimeTransport, SleepSafePcfContext, TelemetryConfidence,
 };
 
 /// PCF V2 packet size in bytes.
@@ -429,12 +428,11 @@ pub fn describe_pcf_unavailable(rc: i32, status: &str) -> String {
 /// High-level GPU runtime power-cap controller matching `GpuPowerCap.cs`.
 pub struct GpuPowerCap {
     transport: Arc<dyn RuntimeTransport>,
-    recovery: Arc<dyn RuntimeRecovery>,
+    coordinator: RuntimeCoordinator,
     clock: Arc<dyn Clock>,
     pcf_driver_status: Box<dyn Fn() -> String + Send + Sync>,
     qualified_context: Mutex<Option<SleepSafePcfContext>>,
     // Covers discovery, validation, dispatch and verified readback. Per-call
-    // RuntimeClients alone cannot serialize concurrent operations on this cap.
     operation: Mutex<()>,
 }
 
@@ -454,8 +452,12 @@ impl GpuPowerCap {
         pcf_driver_status: Box<dyn Fn() -> String + Send + Sync>,
     ) -> Self {
         Self {
+            coordinator: RuntimeCoordinator::new(
+                transport.clone(),
+                recovery,
+                RuntimePath::PcfUpstream,
+            ),
             transport,
-            recovery,
             clock,
             pcf_driver_status,
             qualified_context: Mutex::new(None),
@@ -496,6 +498,15 @@ impl GpuPowerCap {
         self.read_for_discovery_with_wake(false)
     }
 
+    fn observe(&self, allow_wake: bool) -> Result<RuntimeObservation, String> {
+        let obs = self
+            .transport
+            .read_with_wake(None, allow_wake)
+            .inspect_err(|_| self.invalidate_qualification())?;
+        self.update_qualification(&obs, false);
+        Ok(obs)
+    }
+
     /// Reads GPU power-cap state and qualifies the sleep-safe PCF context.
     /// Pass `allow_wake = true` only for a one-time session qualification check when
     /// the NVIDIA adapter is present and not disabled (matching C# `ReadForDiscovery(allowWake: true)`).
@@ -505,8 +516,7 @@ impl GpuPowerCap {
     ) -> Result<Option<GpuPowerCapState>, String> {
         let _guard =
             try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
-        let obs = self.transport.read_with_wake(None, allow_wake)?;
-        self.update_qualification(&obs, false);
+        let obs = self.observe(allow_wake)?;
         if !obs.qualification.can_write
             && let Some(rc) = obs.qualification.pcf_initialization_status
         {
@@ -535,16 +545,26 @@ impl GpuPowerCap {
         owned: Option<&GpuPowerCapState>,
         preserve_external_cap: bool,
     ) -> Result<GpuPowerCapState, String> {
+        self.apply_with_change(watts, owned, preserve_external_cap)
+            .map(|(state, _)| state)
+    }
+
+    /// Returns the live state and whether a verified SET was necessary.
+    pub fn apply_with_change(
+        &self,
+        watts: i32,
+        owned: Option<&GpuPowerCapState>,
+        preserve_external_cap: bool,
+    ) -> Result<(GpuPowerCapState, bool), String> {
         let _guard =
             try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
-        let obs = self.transport.read(None)?;
-        self.update_qualification(&obs, false);
+        let obs = self.observe(false)?;
         let state = self.to_state(&obs, false)?;
         let is_owned = owned.is_some_and(|o| {
             o.adapter_id == state.adapter_id && o.cap_milliwatts == state.cap_milliwatts
         });
         if preserve_external_cap && state.cap_milliwatts.is_some_and(|c| c > 0) && !is_owned {
-            return Ok(state);
+            return Ok((state, false));
         }
         if watts < state.minimum_watts || watts > state.maximum_watts {
             return Err(format!(
@@ -553,25 +573,26 @@ impl GpuPowerCap {
             ));
         }
         if is_owned && state.cap_milliwatts == Some(watts * 1_000) {
-            return Ok(GpuPowerCapState {
-                managed_cap: true,
-                ..state
-            });
+            return Ok((
+                GpuPowerCapState {
+                    managed_cap: true,
+                    ..state
+                },
+                false,
+            ));
         }
-        let client = RuntimeClient::new(
-            self.transport.clone(),
-            self.recovery.clone(),
-            RuntimePath::PcfUpstream,
-        );
-        let res = client.apply_authorized(&state.adapter_id, watts as f64);
+        let res = self
+            .coordinator
+            .write(&state.adapter_id, Some(f64::from(watts)), Some(obs));
         if !res.success() {
+            self.invalidate_qualification();
             return Err(res.details);
         }
         let post = res
             .observation
             .ok_or_else(|| "GPU power-cap apply did not return verified readback.".to_string())?;
         self.update_qualification(&post, false);
-        self.to_state(&post, true)
+        self.to_state(&post, true).map(|state| (state, true))
     }
 
     pub fn release(
@@ -584,8 +605,7 @@ impl GpuPowerCap {
         }
         let _guard =
             try_lock_unpoisoned(&self.operation).ok_or("GPU power operation already in flight.")?;
-        let obs = self.transport.read(None)?;
-        self.update_qualification(&obs, false);
+        let obs = self.observe(false)?;
         let state = self.to_state(&obs, false)?;
         if state.cap_milliwatts.is_none()
             || owned.is_some_and(|o| {
@@ -594,13 +614,9 @@ impl GpuPowerCap {
         {
             return Ok(Some(state));
         }
-        let client = RuntimeClient::new(
-            self.transport.clone(),
-            self.recovery.clone(),
-            RuntimePath::PcfUpstream,
-        );
-        let res = client.clear_authorized(&state.adapter_id);
+        let res = self.coordinator.write(&state.adapter_id, None, Some(obs));
         if !res.success() {
+            self.invalidate_qualification();
             return Err(res.details);
         }
         let post = res
@@ -622,12 +638,7 @@ impl GpuPowerCap {
         if (watts as f64) < ctx.minimum_watts || (watts as f64) > ctx.maximum_watts {
             return (None, false, true);
         }
-        let coord = RuntimeCoordinator::new(
-            self.transport.clone(),
-            self.recovery.clone(),
-            RuntimePath::PcfUpstream,
-        );
-        let res = coord.apply_sleep_safe(&ctx, watts as f64);
+        let res = self.coordinator.apply_sleep_safe(&ctx, watts as f64);
         if res.state == RuntimeState::Verified && res.applied_in_d3 && !res.adapter_awake {
             let lo = (ctx.minimum_watts.ceil() as i32).max(5);
             let hi = (ctx.maximum_watts.floor() as i32).min(999);
@@ -665,12 +676,7 @@ impl GpuPowerCap {
         if ctx.identity != owned.adapter_id || ctx.original_bank5_override_mw != 0 {
             return (false, false, true);
         }
-        let coord = RuntimeCoordinator::new(
-            self.transport.clone(),
-            self.recovery.clone(),
-            RuntimePath::PcfUpstream,
-        );
-        let res = coord.clear_sleep_safe(&ctx);
+        let res = self.coordinator.clear_sleep_safe(&ctx);
         if res.state == RuntimeState::Verified && res.applied_in_d3 && !res.adapter_awake {
             return (true, false, false);
         }
@@ -695,7 +701,12 @@ impl GpuPowerCap {
             *guard = None;
             return;
         };
-        if !obs.qualification.can_write || obs.identity.trim().is_empty() || max < min {
+        if !obs.qualification.can_write
+            || obs.identity.trim().is_empty()
+            || !max.is_finite()
+            || max < min
+            || (pcf_mw > i32::MAX as u32 && pcf_mw != CLEAR_OVERRIDE_SENTINEL)
+        {
             *guard = None;
             return;
         }
@@ -746,7 +757,7 @@ impl GpuPowerCap {
                     .to_string(),
             );
         };
-        if max < min {
+        if !max.is_finite() || max < min {
             return Err("Invalid GPU power-limit range.".to_string());
         }
         let lower = (min.ceil() as i32).max(5);
@@ -757,8 +768,10 @@ impl GpuPowerCap {
         let enforced = obs.enforced_watts.map(|w| (w * 1000.0).round() as i32);
         let cap = obs
             .pcf_runtime_mw
-            .filter(|&v| v > 0 && v < i32::MAX as u32)
-            .map(|v| v as i32);
+            .filter(|&v| v != 0 && v != CLEAR_OVERRIDE_SENTINEL)
+            .map(i32::try_from)
+            .transpose()
+            .map_err(|_| "Invalid PCF Runtime Bank 5 override.".to_string())?;
         let baseline = obs
             .unoverridden_baseline_mw
             .filter(|&v| v > 0 && v < i32::MAX as u32)
@@ -899,6 +912,10 @@ mod tests {
         let mut b5_after = b5_before.clone();
         b5_after[off..off + 4].copy_from_slice(&97_000u32.to_le_bytes());
         RuntimePcfPacket::verify_bank5_mutation(&b5_before, &b5_after, 97_000).unwrap();
+        assert!(
+            RuntimePcfPacket::prepare_bank5_runtime_override(&b5_after, 80_000, Some(0)).is_err()
+        );
+        assert!(RuntimePcfPacket::prepare_bank5_runtime_clear(&b5_after, Some(90_000)).is_err());
         b5_after[V2_HEADER_BYTES + 0x10] = 0xAA;
         assert!(RuntimePcfPacket::verify_bank5_mutation(&b5_before, &b5_after, 97_000).is_err());
         b5_before[V2_HEADER_BYTES + 0x24] = 1;
@@ -960,6 +977,33 @@ mod tests {
         assert!(cap.read().is_err());
         assert!(cap.read_native_limits(None).is_err());
         assert_eq!(transport.read_calls(), 0);
+    }
+
+    #[test]
+    fn unreadable_or_invalid_bank5_never_authorizes_a_sleeping_write() {
+        let transport = Arc::new(FakeRuntimeTransport::new(sample_obs(0)));
+        let cap = GpuPowerCap::new(
+            transport.clone(),
+            Arc::new(FakeRuntimeRecovery),
+            Arc::new(FakeClock::default()),
+            Box::new(|| "Running".into()),
+        );
+        cap.read().unwrap();
+        transport.set_throw_on_read(true);
+        assert!(cap.read().is_err());
+        assert!(cap.try_apply_sleep_safe(80).0.is_none());
+        assert_eq!(transport.sleep_safe_set_calls(), 0);
+
+        let malformed = Arc::new(FakeRuntimeTransport::new(sample_obs(u32::MAX - 1)));
+        let cap = GpuPowerCap::new(
+            malformed.clone(),
+            Arc::new(FakeRuntimeRecovery),
+            Arc::new(FakeClock::default()),
+            Box::new(|| "Running".into()),
+        );
+        assert!(cap.apply(80, None, true).is_err());
+        assert!(cap.qualified_context().is_none());
+        assert_eq!(malformed.read_calls(), 1);
     }
 
     #[test]

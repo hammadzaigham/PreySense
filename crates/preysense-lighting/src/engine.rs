@@ -571,6 +571,7 @@ impl UnifiedLightingEngine {
         if self.screen_fps() == 0 {
             self.release_screen();
         }
+        self.reconcile_lazy_resources();
     }
 
     pub fn target_fps(&self) -> u32 {
@@ -648,6 +649,7 @@ impl UnifiedLightingEngine {
 
     pub fn set_live_preview_demand(&mut self, count: usize) {
         self.live_preview_demand_count = count;
+        self.reconcile_lazy_resources();
     }
 
     pub fn is_hardware_timeout_suppressed(&self) -> bool {
@@ -762,55 +764,46 @@ impl UnifiedLightingEngine {
     }
 
     pub fn needs_audio(&self) -> bool {
-        if self.is_idle_dimmed {
-            return false;
-        }
-        if self.has_keyboard_sink_driving_effect() {
-            let hw = self.effect.built_in_effect().is_some();
-            if !hw
-                && (self.effect.uses_audio()
-                    || self.overlay.as_deref().is_some_and(|o| o.uses_audio()))
-            {
-                return true;
-            }
-        }
-        self.sinks.iter().any(|s| {
-            s.config.base.sync_mode == LightingSinkSyncMode::IndependentSoftwareEffect
-                && s.config
-                    .software_effect
-                    .as_deref()
-                    .is_some_and(|fx| fx.uses_audio() && fx.built_in_effect().is_none())
-        })
+        self.needs_input(|fx| fx.uses_audio())
     }
 
     pub fn needs_keys(&self) -> bool {
+        self.needs_input(|fx| fx.uses_keys())
+    }
+
+    fn needs_input(&self, uses: impl Fn(&dyn Effect) -> bool) -> bool {
         if self.is_idle_dimmed {
             return false;
         }
-        if self.has_keyboard_sink_driving_effect() {
-            let hw = self.effect.built_in_effect().is_some();
-            if !hw
-                && (self.effect.uses_keys()
-                    || self.overlay.as_deref().is_some_and(|o| o.uses_keys()))
-            {
-                return true;
-            }
+        // Preview-only engines have no sinks. A dark keyboard can still drive a
+        // synchronized accessory with its own brightness override.
+        let lit = |s: &SinkEntry| {
+            s.config.base.brightness_percent.unwrap_or(self.brightness_percent) > 0
+        };
+        let keyboard_visible = self.sinks.is_empty()
+            || self.live_preview_demand_count > 0
+            || self.sinks.iter().any(|s| {
+                s.config.base.sync_mode == LightingSinkSyncMode::SyncWithKeyboard && lit(s)
+            });
+        if keyboard_visible
+            && self.effect.built_in_effect().is_none()
+            && (uses(self.effect.as_ref()) || self.overlay.as_deref().is_some_and(&uses))
+        {
+            return true;
         }
         self.sinks.iter().any(|s| {
             s.config.base.sync_mode == LightingSinkSyncMode::IndependentSoftwareEffect
+                && lit(s)
                 && s.config
                     .software_effect
                     .as_deref()
-                    .is_some_and(|fx| fx.uses_keys() && fx.built_in_effect().is_none())
+                    .is_some_and(|fx| uses(fx) && fx.built_in_effect().is_none())
         })
     }
 
     pub fn effective_render_fps(&self) -> u32 {
         let fps = self.target_fps;
-        if self.effect.uses_screen()
-            && self.overlay.is_none()
-            && !self.has_independent_software_effect(false)
-        {
+        if self.only_screen_work() {
             let screen_fps = self.screen_fps();
             if screen_fps == 0 {
                 return 1;
@@ -1115,14 +1108,28 @@ impl UnifiedLightingEngine {
                 .any(|s| s.config.base.sync_mode == LightingSinkSyncMode::SyncWithKeyboard)
     }
 
-    fn has_independent_software_effect(&self, include_static: bool) -> bool {
-        self.sinks.iter().any(|s| {
-            s.config.base.sync_mode == LightingSinkSyncMode::IndependentSoftwareEffect
-                && s.config
-                    .software_effect
-                    .as_deref()
-                    .is_some_and(|fx| include_static || fx.is_continuous())
-        })
+    fn independent_streams(&self) -> impl Iterator<Item = &dyn Effect> {
+        self.sinks
+            .iter()
+            .filter(|s| s.config.base.sync_mode == LightingSinkSyncMode::IndependentSoftwareEffect)
+            .filter_map(|s| s.config.software_effect.as_deref())
+            .filter(|fx| fx.is_continuous())
+    }
+
+    // The shared capture grid sets the pace only when every animation uses it.
+    // A static keyboard can have a bar running Screen Mirror independently.
+    fn only_screen_work(&self) -> bool {
+        let mut mirror = self.effect.uses_screen();
+        if self.overlay.is_some() || (!mirror && self.has_keyboard_continuous_work()) {
+            return false;
+        }
+        for fx in self.independent_streams() {
+            if !fx.uses_screen() {
+                return false;
+            }
+            mirror = true;
+        }
+        mirror
     }
 
     fn has_keyboard_continuous_work(&self) -> bool {
@@ -1139,7 +1146,7 @@ impl UnifiedLightingEngine {
         if idle_dimmed {
             return false;
         }
-        self.has_keyboard_continuous_work() || self.has_independent_software_effect(false)
+        self.has_keyboard_continuous_work() || self.independent_streams().next().is_some()
     }
 
     fn screen_fps(&self) -> u32 {
@@ -1182,8 +1189,7 @@ impl UnifiedLightingEngine {
 
     fn reconcile_lazy_resources(&mut self) {
         self.reconcile_hardware_timeout_suppression();
-        let active = self.lifecycle != SubsystemLifecycleState::Stopped
-            && self.lifecycle != SubsystemLifecycleState::Suspended;
+        let active = self.lifecycle == SubsystemLifecycleState::Active;
         let need_audio = active && self.override_audio.is_none() && self.needs_audio();
         let need_keys = active && self.needs_keys();
 
@@ -1267,6 +1273,40 @@ fn pick_audio<'a>(
 mod tests {
     use super::*;
     use crate::effects::EffectRegistry;
+
+    #[test]
+    fn input_capture_follows_visible_sinks_and_preview_demand() {
+        use crate::audio::DemoAudio;
+        use crate::transports::RecordingLightingSink;
+
+        let mut engine = UnifiedLightingEngine::new();
+        engine.add_sink(
+            Box::new(RecordingLightingSink::new("kb", LightingSinkKind::PerKeyKeyboard, 128, 60)),
+            EngineSinkConfig::sync_with_keyboard(),
+        );
+        engine.set_audio_factory(|| Ok(Box::new(DemoAudio::new())));
+        engine.set_effect(EffectRegistry::create("spectrum").unwrap());
+        engine.set_overlay(EffectRegistry::create("reactive"));
+        assert!(!engine.has_active_audio_capture());
+        engine.start();
+        assert!(engine.has_active_audio_capture() && engine.needs_keys());
+        engine.set_brightness_percent(0);
+        assert!(!engine.has_active_audio_capture() && !engine.needs_keys());
+        engine.set_live_preview_demand(1);
+        assert!(engine.has_active_audio_capture() && engine.needs_keys());
+        engine.set_live_preview_demand(0);
+        let mut bar = EngineSinkConfig::default();
+        bar.base.sync_mode = LightingSinkSyncMode::IndependentSoftwareEffect;
+        bar.base.brightness_percent = Some(50);
+        bar.software_effect = EffectRegistry::create("spectrum");
+        engine.add_sink(
+            Box::new(RecordingLightingSink::new("bar", LightingSinkKind::LightBar, 4, 10)),
+            bar,
+        );
+        assert!(engine.has_active_audio_capture() && !engine.needs_keys());
+        engine.set_idle_dimmed(true);
+        assert!(!engine.has_active_audio_capture());
+    }
 
     #[test]
     fn overlay_syncs_zone_count_keeps_static_continuous_and_take_last_error_clears() {

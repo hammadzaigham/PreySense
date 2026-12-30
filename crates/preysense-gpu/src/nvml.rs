@@ -639,6 +639,27 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
     }
 
     pub fn sample_telemetry(&self, gpu_index: u32) -> Option<NvmlTelemetrySample> {
+        self.sample_sensors(gpu_index, true)
+    }
+
+    /// Fan-only demand and Advanced Optimus return need no power, clock or firmware calls.
+    pub fn sample_temperature_c(&self, gpu_index: u32) -> Option<i32> {
+        let mut access = self.manager.access()?;
+        self.check_power()?;
+        let st = access.state.as_mut()?;
+        let dev = NvmlManager::resolve_device_locked(st, gpu_index)?;
+        self.check_power()?;
+        let temp = st.api.get_temperature_c(dev)?;
+        (self.generation == self.manager.leases().generation && (1..=125).contains(&temp))
+            .then_some(temp as i32)
+    }
+
+    /// Periodic telemetry can omit the firmware string once the caller has cached it.
+    pub fn sample_sensors(
+        &self,
+        gpu_index: u32,
+        include_vbios: bool,
+    ) -> Option<NvmlTelemetrySample> {
         let mut access = self.manager.access()?;
         self.check_power()?;
         let st = access.state.as_mut()?;
@@ -709,6 +730,7 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
         self.check_power()?;
         let throttle_reasons = st.api.get_throttle_reasons(dev);
         let vbios_version = match st.cached_vbios {
+            _ if !include_vbios => None,
             Some((cached_dev, ref v)) if cached_dev == dev => Some(v.clone()),
             _ => {
                 self.check_power()?;
@@ -903,6 +925,14 @@ mod tests {
             let lease2 = mgr.acquire_if_awake(&gate, false).unwrap();
             assert_eq!(mgr.ref_count(), 2);
             let sample = lease1.sample_telemetry(0).unwrap();
+            assert_eq!(sample.vbios_version.as_deref(), Some("95.07.12"));
+            assert!(
+                lease2
+                    .sample_sensors(0, false)
+                    .unwrap()
+                    .vbios_version
+                    .is_none()
+            );
             assert_eq!(sample.temp_celsius, Some(64));
             assert_eq!(sample.utilization_percent, Some(78));
             assert_eq!(sample.graphics_clock_mhz, Some(2100));

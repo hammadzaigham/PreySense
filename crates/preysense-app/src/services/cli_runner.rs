@@ -193,10 +193,10 @@ mod tests {
             gpu_power_cap_watts: Some(95),
             clear_gpu_power_limit: false,
         };
-        // Battery policy wins even when the device is also asleep.
+        // On battery, the sleeping dGPU still hits the passive D3 guard without waking.
         let report = run_tuning_on_simulator(&cmd, &mut sim);
-        assert_eq!(report.exit_code, 64);
-        assert!(report.messages[0].contains("battery"));
+        assert_eq!(report.exit_code, 2);
+        assert!(report.messages[0].contains("asleep"));
         assert_eq!(sim.gpu_power_cap_watts, None);
         assert_eq!(sim.dgpu_wake_count, 0);
 

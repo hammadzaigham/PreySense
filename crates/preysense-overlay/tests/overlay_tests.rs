@@ -895,7 +895,7 @@ fn foreground_tracker_handles_own_desktop_and_screenshot_apps() {
 #[test]
 fn manager_reposition_while_stopped_does_not_allocate_overlay() {
     let path = temp_config_path("reposition");
-    let (store, _) = ConfigurationStore::open(&path).unwrap();
+    let store = ConfigurationStore::open(&path).unwrap();
     let store = Arc::new(store);
     let mgr = HardwareOverlayManager::with_store(Arc::clone(&store));
     assert!(!mgr.is_allocated());

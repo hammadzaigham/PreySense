@@ -57,14 +57,7 @@ impl ProductionHardwareBackend {
         let Some(ctx) = cap.qualified_context() else {
             return defer();
         };
-        if ctx.original_bank5_override_mw != 0
-            || self
-                .subsystems
-                .power_gate
-                .provider()
-                .read_nvidia_display_disabled()
-                != Some(false)
-        {
+        if ctx.original_bank5_override_mw != 0 {
             return defer();
         }
         let owned = self.baselines.owned_gpu_cap.as_ref();
@@ -84,7 +77,9 @@ impl ProductionHardwareBackend {
             if pending.is_none()
                 && owned.is_some_and(|o| o.cap_milliwatts == watts.checked_mul(1000))
             {
-                return CommandResult::no_op(id, generation, None);
+                // A reset on AC/DC transition can drop the cap. Do not claim a
+                // verified no-op or repeat SET while the adapter is asleep.
+                return defer();
             }
             if f64::from(watts) < ctx.minimum_watts || f64::from(watts) > ctx.maximum_watts {
                 return CommandResult::rejected(

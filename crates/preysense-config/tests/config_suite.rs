@@ -10,26 +10,27 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::atomic::{
-    AtomicWriteOutcome, CoalescedSaver, cleanup_orphan_temps, write_atomic,
+    AtomicWriteError, AtomicWriteOutcome, CoalescedSaver, cleanup_orphan_temps, write_atomic,
 };
 use preysense_config::dpapi::{
-    CredentialCache, SecretString, protect_to_base64, unprotect_from_base64,
+    CredentialCache, SecretString, protect_to_base64, unprotect_from_base64, wipe_bytes,
 };
 use preysense_config::json_schema::{
     generate_v5_json_schema, generate_v5_json_schema_pretty, validate_v5_document,
 };
 use preysense_config::lighting_doc::{
-    LightBarMode, LightBarRequest, LightingAnimation, LightingAnimationFrame, LightingDocument,
-    LightingDocumentStore, LightingProfile, safe_json_path,
+    LightBarMode, LightBarRequest, LightingAnimation, LightingAnimationFrame, LightingDocError,
+    LightingDocument, LightingDocumentStore, LightingProfile, MAX_ANIMATION_FRAMES,
+    MAX_ANIMATION_NAME_LEN, safe_json_path,
 };
 use preysense_config::logger::{
     BoundedFileLogger, DEFAULT_LOG_FILE_NAME, LogLevel, LoggerConfig, SanitizeContext,
     sanitize_log_message,
 };
 use preysense_config::schema::{
-    CONFIG_FILE_NAME, ConfigError, ConfigurationStore, GameStorePlatform, PreySenseConfigV5,
-    SparseField, SparseOverride, V4NativeEcStage, V4SoftwareCoolingPoint, load_or_migrate_file,
-    pack_native_stages, pack_software_curve, parse_config_str, unpack_native_stages,
+    CONFIG_FILE_NAME, CompactFanPointTable, ConfigError, ConfigurationStore, GameStorePlatform,
+    PreySenseConfigV5, SparseField, SparseOverride, V4NativeEcStage, V4SoftwareCoolingPoint,
+    load_or_migrate_file, pack_native_stages, pack_software_curve, parse_config_str,
     unpack_software_curve,
 };
 use preysense_config::themes::{
@@ -37,8 +38,7 @@ use preysense_config::themes::{
     MODE_COLOR_ECO, MODE_COLOR_PERFORMANCE, MODE_COLOR_QUIET, MODE_COLOR_TURBO,
     application_palette, is_light_theme, is_readable, overlay_palette, uses_dwm_backdrop,
 };
-use preysense_contracts::{ApplicationTheme, FanTargetUnit, OverlayTheme, PolicyOverride};
-use preysense_defs::{CONFIG_SCHEMA_VERSION, USER_POWER_LIMIT_MAX_WATTS};
+use preysense_contracts::{ApplicationTheme, OverlayTheme};
 use serde_json::{Value, json};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -70,610 +70,6 @@ impl Drop for TempDir {
     }
 }
 
-fn build_synthetic_full_v4_json() -> String {
-    let make_curve = |base_rpm: i32| -> Vec<Value> {
-        (0..10)
-            .map(|i| {
-                json!({
-                    "CpuTempC": 40 + i * 6,
-                    "GpuTempC": 38 + i * 6,
-                    "CoolingPercent": 0,
-                    "CpuTargetRpm": if i == 0 { 0 } else { base_rpm + i * 350 },
-                    "GpuTargetRpm": if i == 0 { 0 } else { base_rpm + 200 + i * 330 }
-                })
-            })
-            .collect()
-    };
-    let make_native_stages = |base_rpm: i32| -> Vec<Value> {
-        (0..12)
-            .map(|i| {
-                json!({
-                    "CpuRiseC": if i >= 10 { 127 } else { 45 + i * 5 },
-                    "CpuFallC": if i == 0 { 0 } else if i >= 11 { 127 } else { 38 + i * 5 },
-                    "GpuRiseC": if i >= 10 { 127 } else { 42 + i * 5 },
-                    "GpuFallC": if i == 0 { 0 } else if i >= 11 { 127 } else { 36 + i * 5 },
-                    "CpuTargetRpm": if i == 0 { 0 } else { base_rpm + i * 300 },
-                    "GpuTargetRpm": if i == 0 { 0 } else { base_rpm + 150 + i * 280 },
-                    "TransitionCounter": 3,
-                    "FilterEnabled": true
-                })
-            })
-            .collect()
-    };
-    let default_mode_tuning = |pl1: i32, pl2: i32, tau: i32, nom_gpu: i32| {
-        json!({
-            "ApplyCpuLimits": false,
-            "CpuPl1Watts": pl1,
-            "CpuPl2Watts": pl2,
-            "CpuTurboTimeLimitSeconds": tau,
-            "CpuBoostMode": 2,
-            "CpuBoost": true,
-            "GpuNominalPowerWatts": nom_gpu,
-            "WindowsPowerMode": "Balanced",
-            "ApplyCpuBoost": false,
-            "ApplyCpuProcessorPolicy": false,
-            "CpuPCoreMaxFrequencyMhz": null,
-            "CpuECoreMaxFrequencyMhz": null,
-            "ApplyGpuLimits": false,
-            "ApplyWindowsPowerMode": true,
-            "GpuPowerCapWatts": null
-        })
-    };
-
-    let doc = json!({
-        "SchemaVersion": 4,
-        "FutureRootFlag": { "nested": 42 },
-        "General": {
-            "Language": "fr-FR",
-            "TemperatureUnit": 0,
-            "Theme": "Graphite",
-            "AccentMode": 0,
-            "CustomAccentColor": "#00AEC7",
-            "CustomTheme": null,
-            "Hotkeys": {
-                "Dashboard": "Ctrl+Alt+D",
-                "Games": null,
-                "Overlay": "Ctrl+Alt+O",
-                "Eco": null,
-                "Quiet": null,
-                "Balanced": null,
-                "Performance": null,
-                "Turbo": null,
-                "ModeKey": null,
-                "PredatorKeys": {
-                    "Games": 71,
-                    "Overlay": 82,
-                    "Eco": 49,
-                    "Quiet": 50,
-                    "Balanced": 51,
-                    "Performance": 52,
-                    "Turbo": 53
-                }
-            },
-            "ModeKeyBehavior": 0,
-            "UpdateCheckFrequency": "Daily",
-            "HardwareTuningEnabled": true,
-            "DebugLogging": false,
-            "LastUpdateCheckUtc": null,
-            "LastUpdateCheckVersion": null,
-            "SkippedUpdateVersion": "3.4.9"
-        },
-        "Display": {
-            "AutoRefreshRate": true,
-            "LcdOverdriveSupported": null,
-            "LcdOverdriveEnabled": false
-        },
-        "Battery": {
-            "UsbPowerOffChargingCutoffPercent": 0,
-            "ChargeLimitEnabled": true,
-            "LastCalibratedUtc": "2026-10-01T12:00:00Z",
-            "CalibrationInProgress": false
-        },
-        "Session": {
-            "ActivePowerMode": 4,
-            "AcPowerMode": 4,
-            "BatteryPowerMode": 6,
-            "GpuModePreference": 1
-        },
-        "Tuning": {
-            "FutureTuningKey": "keep-me",
-            "Quiet": default_mode_tuning(45, 75, 28, 60),
-            "Eco": default_mode_tuning(35, 55, 0, 50),
-            "Balanced": {
-                "ApplyCpuLimits": true,
-                "CpuPl1Watts": 85,
-                "CpuPl2Watts": 300,
-                "CpuTurboTimeLimitSeconds": 56,
-                "CpuBoostMode": 4,
-                "CpuBoost": true,
-                "GpuNominalPowerWatts": 115,
-                "WindowsPowerMode": "Balanced",
-                "ApplyCpuBoost": true,
-                "ApplyCpuProcessorPolicy": false,
-                "CpuPCoreMaxFrequencyMhz": 0,
-                "CpuECoreMaxFrequencyMhz": null,
-                "ApplyGpuLimits": true,
-                "ApplyWindowsPowerMode": true,
-                "GpuPowerCapWatts": 3,
-                "UnknownModeSetting": true
-            },
-            "Performance": default_mode_tuning(110, 145, 56, 140),
-            "Turbo": default_mode_tuning(135, 175, 449, 175),
-            "GpuBasePowerWatts": 150,
-            "Erm4GpuProfilesSupported": true,
-            "FactoryStaticCpuPl1Watts": 140,
-            "FactoryStaticCpuPl2Watts": 280,
-            "FactoryDefaults": {
-                "Quiet": { "ApplyCpuLimits": false, "CpuPl1Watts": 45, "CpuPl2Watts": 80, "CpuTurboTimeLimitSeconds": 28, "GpuNominalPowerWatts": 60, "UnknownFactory": 9 },
-                "Eco": { "ApplyCpuLimits": false, "CpuPl1Watts": 35, "CpuPl2Watts": 55, "CpuTurboTimeLimitSeconds": 28, "GpuNominalPowerWatts": 50 },
-                "Balanced": { "ApplyCpuLimits": false, "CpuPl1Watts": 75, "CpuPl2Watts": 115, "CpuTurboTimeLimitSeconds": 56, "GpuNominalPowerWatts": 115 },
-                "Performance": { "ApplyCpuLimits": false, "CpuPl1Watts": 115, "CpuPl2Watts": 160, "CpuTurboTimeLimitSeconds": 56, "GpuNominalPowerWatts": 140 },
-                "Turbo": { "ApplyCpuLimits": false, "CpuPl1Watts": 140, "CpuPl2Watts": 280, "CpuTurboTimeLimitSeconds": 56, "GpuNominalPowerWatts": 175 }
-            },
-            "AdapterPowerLimitWatts": 330,
-            "AdapterPowerPresetVersion": 0,
-            "AdapterPowerLimitConfirmedWatts": null
-        },
-        "Fans": {
-            "CustomMethod": 0,
-            "InterpolationMode": 1,
-            "HysteresisCelsius": 3,
-            "DecreaseDelaySeconds": 4,
-            "SoftwareResponseMode": 1,
-            "CoolBoostEnabled": true,
-            "FirmwareLinkedTargets": false,
-            "Calibration": {
-                "CpuMeasuredMaxRpm": 5800,
-                "GpuMeasuredMaxRpm": 5600,
-                "Model": "PHN16S-71-SYNTH",
-                "BiosVersion": "V1.26",
-                "EcVersion": "1.08",
-                "MeasuredAtUtc": "2026-09-15T08:30:00Z"
-            },
-            "Quiet": { "ControlMode": 0, "WmiCpuBoostPercent": null, "WmiGpuBoostPercent": null, "SoftwareCoolingPoints": make_curve(1600), "NativeLeadInPercent": 0, "NativeHysteresisCelsius": 3, "NativeTransitionCounter": 255, "NativeFilterEnabled": true, "NativeStages": make_native_stages(1600), "NativeCustomCpuCeilingRpm": 5400, "NativeCustomGpuCeilingRpm": 5200 },
-            "Eco": { "ControlMode": 0, "WmiCpuBoostPercent": null, "WmiGpuBoostPercent": null, "SoftwareCoolingPoints": make_curve(1400), "NativeLeadInPercent": 0, "NativeHysteresisCelsius": 3, "NativeTransitionCounter": 255, "NativeFilterEnabled": true, "NativeStages": make_native_stages(1400) },
-            "Balanced": { "ControlMode": 2, "WmiCpuBoostPercent": 0, "WmiGpuBoostPercent": 45, "SoftwareCoolingPoints": make_curve(2000), "NativeLeadInPercent": 0, "NativeHysteresisCelsius": 3, "NativeTransitionCounter": 255, "NativeFilterEnabled": true, "NativeStages": make_native_stages(2000) },
-            "Performance": { "ControlMode": 2, "WmiCpuBoostPercent": null, "WmiGpuBoostPercent": null, "SoftwareCoolingPoints": make_curve(2400), "NativeLeadInPercent": 0, "NativeHysteresisCelsius": 3, "NativeTransitionCounter": 255, "NativeFilterEnabled": true, "NativeStages": make_native_stages(2400) },
-            "Turbo": { "ControlMode": 1, "WmiCpuBoostPercent": null, "WmiGpuBoostPercent": null, "SoftwareCoolingPoints": make_curve(2800), "NativeLeadInPercent": 0, "NativeHysteresisCelsius": 3, "NativeTransitionCounter": 255, "NativeFilterEnabled": true, "NativeStages": make_native_stages(2800) }
-        },
-        "Lighting": {
-            "ModeBrightness": 80,
-            "PowerModeColors": { "06": "#10FF10", "01": "#22CCAA" },
-            "Keyboard": {
-                "Enabled": true,
-                "Brightness": 100,
-                "Speed": 50,
-                "BacklightTimeoutSeconds": 30,
-                "SelectedColorHex": "#00AEC7",
-                "SelectedZone": 1,
-                "SyncZones": false,
-                "Zone1ColorHex": "#00AEC7",
-                "Zone2ColorHex": "#00AEC7",
-                "Zone3ColorHex": "#00E5FF",
-                "Zone4ColorHex": "#00E5FF",
-                "EffectTag": "MODE",
-                "PresetTheme": "Mode",
-                "SecondaryColorHex": "#FF0080",
-                "ThirdColorHex": "#8C00FF",
-                "FourthColorHex": "#00FF3C",
-                "AutoColor": false,
-                "OverlayColorHex": "#FF0080",
-                "OverlaySecondaryColorHex": "#00AEC7",
-                "OverlayThirdColorHex": "#8C00FF",
-                "OverlayFourthColorHex": "#00FF3C",
-                "OverlayAutoColor": false,
-                "PowerModeColors": { "05": "#FF3366" }
-            },
-            "Cover": {
-                "Enabled": true,
-                "Mode": 4,
-                "ColorHex": "#00AEC7",
-                "Brightness": 100,
-                "Speed": 50,
-                "SyncWithKeyboard": false
-            },
-            "Devices": {}
-        },
-        "Overlay": {
-            "Theme": "NotARealOverlayTheme",
-            "Enabled": false,
-            "ShowFps": true,
-            "ScalePercent": 100,
-            "BackgroundOpacityPercent": 100,
-            "TextOpacityPercent": 100,
-            "BackgroundColorHex": "#000000",
-            "CpuTextColorHex": "#F5F5F7",
-            "GpuTextColorHex": "#F5F5F7",
-            "CornerRadiusPixels": 6,
-            "ShowBackgroundShading": false,
-            "PositionHorizontal": "Left",
-            "PositionVertical": "Top",
-            "Anchor": -1,
-            "OffsetX": 10,
-            "OffsetY": 10,
-            "Orientation": "Horizontal",
-            "Columns": 6,
-            "Rows": 2,
-            "ShowHeaders": true,
-            "ShowLabels": true,
-            "ShowCpuMetrics": true,
-            "ShowGpuMetrics": true,
-            "EntryGapPixels": 6,
-            "Slots": [
-                { "Row": 0, "Column": 0, "CpuMetric": "Usage", "GpuMetric": "Usage", "ShowGraph": false },
-                { "Row": 0, "Column": 1, "CpuMetric": "Temperature", "GpuMetric": "Temperature", "ShowGraph": false },
-                { "Row": 0, "Column": 2, "CpuMetric": "Effective Clock", "GpuMetric": "Clock", "ShowGraph": false },
-                { "Row": 0, "Column": 3, "CpuMetric": "Voltage", "GpuMetric": "Voltage", "ShowGraph": false },
-                { "Row": 0, "Column": 4, "CpuMetric": "Power", "GpuMetric": "Power", "ShowGraph": false },
-                { "Row": 0, "Column": 5, "CpuMetric": "Fan Speed", "GpuMetric": "Fan Speed", "ShowGraph": false }
-            ]
-        },
-        "Games": {
-            "Enabled": true,
-            "ShowPerformanceModeControl": true,
-            "ShowCpuBoostControl": true,
-            "ShowCpuPowerLimitControl": true,
-            "ShowGpuPowerLimitControl": true,
-            "ScanDirectories": ["C:\\SyntheticGames"],
-            "ArtworkCacheEnabled": true,
-            "SteamGridDbApiKey": "synthetic-plaintext-api-key-123",
-            "SteamGridDbApiKeyProtected": null,
-            "Profiles": [
-                {
-                    "Id": "00000000-0000-4000-8000-000000000001",
-                    "ExecutablePath": "C:\\SyntheticGames\\Demo\\demo.exe",
-                    "DisplayName": "Synthetic Demo",
-                    "PowerMode": 5,
-                    "Enabled": true,
-                    "IsFavorite": true,
-                    "ApplyFanOverride": false,
-                    "FanMode": 0,
-                    "ApplyCpuLimits": true,
-                    "CpuPl1Watts": 120,
-                    "CpuPl2Watts": 275,
-                    "TauSeconds": 0,
-                    "Store": 3,
-                    "StoreId": "123456",
-                    "CustomGameMeta": "retain"
-                }
-            ]
-        }
-    });
-
-    let mut formatted = serde_json::to_string_pretty(&doc).expect("format synthetic v4");
-    formatted.push('\n');
-    formatted
-}
-
-#[test]
-fn sparse_default_v5_omits_defaults_and_has_no_telemetry() {
-    let cfg = PreySenseConfigV5::default();
-    let json = cfg.to_pretty_json().expect("serialize default v5");
-    let val: Value = serde_json::from_str(&json).expect("parse v5");
-    let obj = val.as_object().expect("root object");
-    assert_eq!(obj.len(), 1);
-    assert_eq!(obj["SchemaVersion"], CONFIG_SCHEMA_VERSION);
-}
-
-#[test]
-fn absent_null_zero_disabled_and_value_states_round_trip() {
-    let mut cfg = PreySenseConfigV5::default();
-    cfg.display.lcd_overdrive_supported = SparseField::Null;
-    let balanced = &mut cfg.profiles.balanced.tuning;
-    balanced.cpu_pl1_watts = SparseOverride::Inherit;
-    balanced.cpu_pl2_watts = SparseOverride::ExplicitNull;
-    balanced.tau_seconds = SparseOverride::Value(0);
-    balanced.cpu_p_core_max_frequency_mhz = SparseOverride::Value(0);
-    balanced.cpu_boost_mode = SparseOverride::Disabled;
-    balanced.gpu_power_cap_watts = SparseOverride::Value(140);
-
-    let json = cfg.to_pretty_json().expect("serialize");
-    assert!(!json.contains("\"CpuPl1Watts\""), "Inherit must be omitted");
-    assert!(
-        json.contains("\"CpuPl2Watts\": null"),
-        "ExplicitNull must remain null"
-    );
-    assert!(
-        json.contains("\"TauSeconds\": 0"),
-        "Explicit zero must remain 0"
-    );
-    assert!(
-        json.contains("\"CpuBoostMode\": \"disabled\""),
-        "Disabled must serialize as \"disabled\""
-    );
-    assert!(
-        json.contains("\"GpuPowerCapWatts\": 140"),
-        "Value must serialize directly"
-    );
-    assert!(
-        json.contains("\"LcdOverdriveSupported\": null"),
-        "SparseField::Null must persist as null"
-    );
-
-    let (parsed, report) = parse_config_str(&json).expect("re-parse v5");
-    assert!(report.is_none());
-    assert_eq!(parsed.display.lcd_overdrive_supported, SparseField::Null);
-    let t = &parsed.profiles.balanced.tuning;
-    assert_eq!(t.cpu_pl1_watts, SparseOverride::Inherit);
-    assert_eq!(t.cpu_pl2_watts, SparseOverride::ExplicitNull);
-    assert_eq!(t.tau_seconds, SparseOverride::Value(0));
-    assert_eq!(t.cpu_p_core_max_frequency_mhz, SparseOverride::Value(0));
-    assert_eq!(t.cpu_boost_mode, SparseOverride::Disabled);
-    assert_eq!(t.gpu_power_cap_watts, SparseOverride::Value(140));
-
-    assert_eq!(
-        t.cpu_pl1_watts.to_policy_override(),
-        PolicyOverride::Inherit
-    );
-    assert_eq!(
-        t.cpu_pl2_watts.to_policy_override(),
-        PolicyOverride::Inherit
-    );
-    assert_eq!(
-        t.cpu_boost_mode.to_policy_override(),
-        PolicyOverride::Disabled
-    );
-    assert_eq!(t.tau_seconds.to_policy_override(), PolicyOverride::Value(0));
-    assert_eq!(
-        SparseOverride::from_policy_override(PolicyOverride::Value(99)),
-        SparseOverride::Value(99)
-    );
-}
-
-#[test]
-fn compact_fan_and_native_stage_tables_round_trip_losslessly() {
-    let rpm_pts = vec![
-        V4SoftwareCoolingPoint {
-            cpu_temp_c: 45,
-            gpu_temp_c: 40,
-            cooling_percent: 0,
-            gpu_cooling_percent: None,
-            cpu_target_rpm: Some(0),
-            gpu_target_rpm: Some(0),
-        },
-        V4SoftwareCoolingPoint {
-            cpu_temp_c: 65,
-            gpu_temp_c: 60,
-            cooling_percent: 0,
-            gpu_cooling_percent: None,
-            cpu_target_rpm: Some(3200),
-            gpu_target_rpm: Some(3400),
-        },
-    ];
-    let packed_rpm = pack_software_curve(&rpm_pts).expect("pack rpm");
-    assert_eq!(packed_rpm.unit, FanTargetUnit::Rpm);
-    assert_eq!(
-        unpack_software_curve(&packed_rpm).expect("unpack rpm"),
-        rpm_pts
-    );
-
-    let pct_pts = vec![
-        V4SoftwareCoolingPoint {
-            cpu_temp_c: 50,
-            gpu_temp_c: 48,
-            cooling_percent: 25,
-            gpu_cooling_percent: None,
-            cpu_target_rpm: None,
-            gpu_target_rpm: None,
-        },
-        V4SoftwareCoolingPoint {
-            cpu_temp_c: 75,
-            gpu_temp_c: 72,
-            cooling_percent: 60,
-            gpu_cooling_percent: Some(80),
-            cpu_target_rpm: None,
-            gpu_target_rpm: None,
-        },
-    ];
-    let packed_pct = pack_software_curve(&pct_pts).expect("pack pct");
-    assert_eq!(packed_pct.unit, FanTargetUnit::BoostPercent);
-    assert_eq!(
-        unpack_software_curve(&packed_pct).expect("unpack pct"),
-        pct_pts
-    );
-
-    let stages = vec![
-        V4NativeEcStage {
-            cpu_rise_c: 50,
-            cpu_fall_c: 0,
-            gpu_rise_c: 48,
-            gpu_fall_c: 0,
-            cpu_target_rpm: 0,
-            gpu_target_rpm: 0,
-            transition_counter: 3,
-            filter_enabled: true,
-        },
-        V4NativeEcStage {
-            cpu_rise_c: 127,
-            cpu_fall_c: 85,
-            gpu_rise_c: 127,
-            gpu_fall_c: 80,
-            cpu_target_rpm: 5600,
-            gpu_target_rpm: 5400,
-            transition_counter: 255,
-            filter_enabled: false,
-        },
-    ];
-    let packed_stages = pack_native_stages(&stages, Some(5200), Some(5000));
-    let unpacked = unpack_native_stages(&packed_stages).expect("unpack stages");
-    assert_eq!(unpacked.stages, stages);
-    assert_eq!(unpacked.cpu_ceiling_rpm, Some(5200));
-    assert_eq!(unpacked.gpu_ceiling_rpm, Some(5000));
-}
-
-#[test]
-fn v4_to_v5_migration_backup_size_reduction_and_v4_rollback_export() {
-    let dir = TempDir::new("migrate-v4");
-    let cfg_path = dir.path().join(CONFIG_FILE_NAME);
-    let original_v4 = build_synthetic_full_v4_json();
-    let v4_bytes = original_v4.len();
-    fs::write(&cfg_path, &original_v4).expect("write v4");
-
-    let (v5, report) = load_or_migrate_file(&cfg_path).expect("migrate v4 -> v5");
-    let report = report.expect("migration report must be emitted");
-    assert_eq!(report.from_version, 4);
-    assert_eq!(report.to_version, CONFIG_SCHEMA_VERSION);
-    assert!(report.preserved_unknown_fields >= 5);
-    assert!(report.preserved_calibrations >= 7);
-
-    // Untouched byte-for-byte backup must exist and match original v4 exactly.
-    let backup_path = PathBuf::from(report.backup_path.expect("backup path"));
-    assert!(backup_path.is_file());
-    assert_eq!(
-        fs::read_to_string(&backup_path).expect("read backup"),
-        original_v4
-    );
-
-    // Verify migrated v5 file size reduction and zero plaintext secret leak.
-    let v5_json = fs::read_to_string(&cfg_path).expect("read migrated v5");
-    let v5_bytes = v5_json.len();
-    let v4_compact_bytes =
-        serde_json::to_string(&serde_json::from_str::<Value>(&original_v4).unwrap())
-            .unwrap()
-            .len();
-    let v5_compact_bytes = serde_json::to_string(&serde_json::from_str::<Value>(&v5_json).unwrap())
-        .unwrap()
-        .len();
-    let reduction_pct = (1.0 - (v5_bytes as f64 / v4_bytes as f64)) * 100.0;
-    let compact_reduction_pct = (1.0 - (v5_compact_bytes as f64 / v4_compact_bytes as f64)) * 100.0;
-    println!(
-        "SYNTHETIC_V4_TO_V5_BYTES: pretty {v4_bytes} -> {v5_bytes} ({reduction_pct:.1}%), compact {v4_compact_bytes} -> {v5_compact_bytes} ({compact_reduction_pct:.1}%)"
-    );
-    assert!(
-        v5_bytes < v4_bytes,
-        "Expected sparse v5 ({v5_bytes} B) to be significantly smaller than v4 ({v4_bytes} B)"
-    );
-    assert!(
-        !v5_json.contains("synthetic-plaintext-api-key-123"),
-        "Plaintext API key must NEVER be persisted in v5 JSON"
-    );
-    assert!(v5.games.steam_grid_db_api_key_protected.is_some());
-
-    // Verify DPAPI round-trip via ConfigurationStore.
-    let (store, reopen_report) = ConfigurationStore::open(&cfg_path).expect("reopen v5");
-    assert!(reopen_report.is_none());
-    assert_eq!(
-        store
-            .read_steam_grid_db_api_key()
-            .expect("decrypt key")
-            .as_deref(),
-        Some("synthetic-plaintext-api-key-123")
-    );
-
-    // Verify normalizations and safety invariants.
-    assert_eq!(
-        v5.profiles.balanced.tuning.cpu_pl2_watts,
-        SparseOverride::Value(USER_POWER_LIMIT_MAX_WATTS)
-    );
-    assert_eq!(
-        v5.profiles.balanced.tuning.gpu_power_cap_watts,
-        SparseOverride::Value(5)
-    );
-    assert_eq!(
-        v5.profiles.balanced.fan.wmi_cpu_boost_percent,
-        SparseOverride::Value(0)
-    );
-    assert!(
-        !v5.profiles
-            .extra
-            .keys()
-            .any(|k| k.eq_ignore_ascii_case("DecreaseDelaySeconds"))
-    );
-    assert_eq!(v5.profiles.adapter_power_preset_version, 1);
-    assert_eq!(v5.profiles.adapter_power_limit_watts, SparseField::Absent);
-    assert_eq!(v5.overlay.theme, OverlayTheme::MatchApplication);
-    assert_eq!(
-        v5.games.profiles[0].cpu_pl2_watts,
-        Some(USER_POWER_LIMIT_MAX_WATTS)
-    );
-    assert_eq!(v5.games.profiles[0].store, Some(GameStorePlatform::Steam));
-
-    // Verify Calibration provenance & >250 W factory measurements are NEVER dropped or clamped.
-    assert_eq!(v5.calibration.factory_static_cpu_pl2_watts, Some(280));
-    assert_eq!(
-        v5.calibration.factory_defaults["Turbo"].cpu_pl2_watts,
-        Some(280)
-    );
-    assert_eq!(
-        v5.calibration.provenance.model.as_deref(),
-        Some("PHN16S-71-SYNTH")
-    );
-    assert_eq!(
-        v5.calibration.provenance.ec_version.as_deref(),
-        Some("1.08")
-    );
-    assert_eq!(
-        v5.calibration
-            .fan_max_rpm
-            .as_ref()
-            .and_then(|c| c.cpu_measured_max_rpm),
-        Some(5800)
-    );
-
-    // Verify Lighting PowerModeColors merged (default 06 stripped, custom 01 & 05 kept).
-    assert!(!v5.lighting.power_mode_colors.contains_key("06"));
-    assert_eq!(
-        v5.lighting.power_mode_colors.get("01").map(String::as_str),
-        Some("#22CCAA")
-    );
-    assert_eq!(
-        v5.lighting.power_mode_colors.get("05").map(String::as_str),
-        Some("#FF3366")
-    );
-
-    // Verify unknown fields survived across levels.
-    assert_eq!(v5.extra["FutureRootFlag"]["nested"], 42);
-    assert_eq!(v5.profiles.extra["FutureTuningKey"], "keep-me");
-    assert_eq!(
-        v5.profiles.balanced.tuning.extra["UnknownModeSetting"],
-        true
-    );
-    assert_eq!(
-        v5.calibration.factory_defaults["Quiet"].extra["UnknownFactory"],
-        9
-    );
-    assert_eq!(v5.games.profiles[0].extra["CustomGameMeta"], "retain");
-
-    // Verify v5 -> v4 rollback export path.
-    let v4_export_path = dir.path().join("rollback-v4.json");
-    let export_outcome = v5.export_to_v4_file(&v4_export_path).expect("export v4");
-    assert_eq!(export_outcome, AtomicWriteOutcome::Written);
-    let exported_v4 = fs::read_to_string(&v4_export_path).expect("read exported v4");
-    assert!(
-        !exported_v4.contains("synthetic-plaintext-api-key-123"),
-        "v4 rollback export must never leak plaintext API key"
-    );
-    let exported_json: Value = serde_json::from_str(&exported_v4).expect("parse v4 export");
-    assert_eq!(exported_json["SchemaVersion"], 4);
-    assert_eq!(
-        exported_json["General"]["Hotkeys"]["Dashboard"],
-        "Ctrl+Alt+D"
-    );
-    assert_eq!(
-        exported_json["Tuning"]["FactoryDefaults"]["Turbo"]["CpuPl2Watts"],
-        280
-    );
-    assert_eq!(
-        exported_json["Fans"]["Quiet"]["NativeCustomCpuCeilingRpm"],
-        5400
-    );
-    assert_eq!(
-        exported_json["Fans"]["Balanced"]["SoftwareCoolingPoints"]
-            .as_array()
-            .unwrap()
-            .len(),
-        10
-    );
-
-    // Re-importing exported v4 recovers identical domain data.
-    let (reimported, re_report) = parse_config_str(&exported_v4).expect("reimport exported v4");
-    assert!(re_report.is_some());
-    assert_eq!(reimported.calibration, v5.calibration);
-    assert_eq!(reimported.hotkeys, v5.hotkeys);
-    assert_eq!(reimported.profiles.balanced.fan, v5.profiles.balanced.fan);
-    assert_eq!(reimported.extra, v5.extra);
-}
-
 #[test]
 fn rejected_schemas_and_malformed_json_never_modify_file() {
     let dir = TempDir::new("reject-invalid");
@@ -685,6 +81,7 @@ fn rejected_schemas_and_malformed_json_never_modify_file() {
             "duplicate-version",
             r#"{"SchemaVersion":4,"schemaVersion":5,"Future":true}"#,
         ),
+        ("older-v4", r#"{"SchemaVersion":4}"#),
         ("older-v3", r#"{"SchemaVersion":3}"#),
         ("older-v0", r#"{"SchemaVersion":0}"#),
         ("future-v6", r#"{"SchemaVersion":6}"#),
@@ -925,7 +322,7 @@ fn all_14_builtin_themes_custom_fallback_and_overlay_palettes() {
         application_palette(DEFAULT_APPLICATION_THEME, None)
     );
 
-    // Invalid Custom theme during v4 migration falls back to the default theme (Glass).
+    // Invalid Custom theme falls back to the default theme (Glass).
     let mut cfg = PreySenseConfigV5::default();
     cfg.general.theme = ApplicationTheme::Custom;
     cfg.general.custom_theme = Some(bad_custom);
@@ -1061,69 +458,6 @@ fn bounded_logger_lazy_thread_trimming_fallback_and_redaction() {
 }
 
 #[test]
-fn migration_never_overwrites_different_existing_backup_and_preserves_confirmed_330w() {
-    let dir = TempDir::new("backup-collision");
-    let cfg_path = dir.path().join(CONFIG_FILE_NAME);
-    let prior_backup = dir.path().join("preysense.v4.bak.json");
-    fs::write(&prior_backup, r#"{"SchemaVersion":4,"Prior":true}"#).expect("seed prior backup");
-
-    let doc = json!({
-        "SchemaVersion": 4,
-        "General": {
-            "Theme": "Custom",
-            "CustomTheme": {
-                "Background": "#111111",
-                "Surface": "#111111",
-                "Control": "#111111",
-                "Text": "#121212",
-                "Secondary": "#131313",
-                "Border": "#222222",
-                "Accent": "#00AEC7"
-            },
-            "Hotkeys": {
-                "PredatorEco": 5,
-                "PredatorQuiet": 4,
-                "PredatorBalanced": 3,
-                "PredatorPerformance": 2,
-                "PredatorTurbo": 1
-            }
-        },
-        "Tuning": {
-            "AdapterPowerLimitWatts": 330,
-            "AdapterPowerPresetVersion": 0,
-            "AdapterPowerLimitConfirmedWatts": 330
-        }
-    });
-    let original = serde_json::to_string_pretty(&doc).expect("serialize");
-    fs::write(&cfg_path, &original).expect("write v4");
-
-    let (v5, report) = load_or_migrate_file(&cfg_path).expect("migrate");
-    let report = report.expect("report");
-    let backup_path = PathBuf::from(report.backup_path.expect("backup path"));
-    assert_ne!(
-        backup_path, prior_backup,
-        "must not overwrite distinct prior backup"
-    );
-    assert_eq!(
-        fs::read_to_string(&backup_path).expect("read new backup"),
-        original
-    );
-    assert_eq!(
-        fs::read_to_string(&prior_backup).expect("read prior backup"),
-        r#"{"SchemaVersion":4,"Prior":true}"#
-    );
-    assert_eq!(v5.general.theme, ApplicationTheme::Glass);
-    assert!(v5.general.custom_theme.is_none());
-    assert_eq!(
-        v5.profiles.adapter_power_limit_watts,
-        SparseField::Value(330)
-    );
-    assert_eq!(v5.profiles.adapter_power_preset_version, 1);
-    assert_eq!(v5.hotkeys.predator_keys.eco, u32::from(b'5'));
-    assert_eq!(v5.hotkeys.predator_keys.turbo, u32::from(b'1'));
-}
-
-#[test]
 fn compact_curve_validation_and_lighting_import_limits() {
     let bad_pts = vec![V4SoftwareCoolingPoint {
         cpu_temp_c: 60,
@@ -1214,95 +548,27 @@ fn sanitize_log_message_handles_turkish_dotted_capital_i_and_unicode_paths() {
 }
 
 #[test]
-fn v5_plaintext_api_key_in_extra_is_stripped_and_sealed_never_persisted() {
-    let dir = TempDir::new("v5-extra-secret");
+fn v5_unknown_keys_ignored_on_load_and_omitted_on_save() {
+    let dir = TempDir::new("v5-unknown-ignored");
     let cfg_path = dir.path().join(CONFIG_FILE_NAME);
     let raw = r#"{
   "SchemaVersion": 5,
+  "ExtraRoot": true,
   "Games": {
-    "SteamGridDbApiKey": "v5-leak-test-key-xyz"
-  }
-}"#;
-    fs::write(&cfg_path, raw).expect("write v5 with leaked key");
-
-    let (cfg, report) = load_or_migrate_file(&cfg_path).expect("load v5");
-    assert!(report.is_none());
-    assert!(cfg.games.extra.is_empty());
-    assert!(cfg.games.steam_grid_db_api_key_protected.is_some());
-
-    let persisted = fs::read_to_string(&cfg_path).expect("read rewritten v5");
-    assert!(
-        !persisted.contains("v5-leak-test-key-xyz"),
-        "plaintext key must never survive in v5 file: {persisted}"
-    );
-
-    let (store, _) = ConfigurationStore::open(&cfg_path).expect("reopen v5");
-    assert_eq!(
-        store
-            .read_steam_grid_db_api_key()
-            .expect("decrypt")
-            .as_deref(),
-        Some("v5-leak-test-key-xyz")
-    );
-
-    // Even without normalize_and_validate(), export_to_v4_json must drop case-insensitive key in extra.
-    let mut unnormalized = PreySenseConfigV5::default();
-    unnormalized.games.extra.insert(
-        "steamGridDbApiKey".to_owned(),
-        Value::from("unnormalized-secret-abc"),
-    );
-    let exported = unnormalized.export_to_v4_json().expect("export v4");
-    assert!(!exported.contains("unnormalized-secret-abc"));
-}
-
-#[test]
-fn v5_removed_decrease_delay_is_dropped_on_load() {
-    let dir = TempDir::new("v5-decrease-delay");
-    let cfg_path = dir.path().join(CONFIG_FILE_NAME);
-    let raw = r#"{
-  "SchemaVersion": 5,
+    "SteamGridDbApiKey": "ignored-key-xyz"
+  },
   "Profiles": {
     "DecreaseDelaySeconds": 4
   }
 }"#;
-    fs::write(&cfg_path, raw).expect("write v5 with removed delay");
+    fs::write(&cfg_path, raw).expect("write v5 with unknown keys");
 
-    let (cfg, _) = load_or_migrate_file(&cfg_path).expect("load v5");
-    assert!(cfg.profiles.extra.is_empty());
-    let exported = cfg.export_to_v4_json().expect("export v4");
-    assert!(!exported.contains("DecreaseDelaySeconds"));
-}
-
-#[test]
-fn v4_rollback_export_preserves_all_factory_mode_fields() {
-    let mut v5 = PreySenseConfigV5::default();
-    let rec = preysense_config::schema::FactoryModeRecord {
-        apply_cpu_limits: true,
-        cpu_pl1_watts: Some(110),
-        cpu_pl2_watts: Some(280),
-        tau_seconds: Some(56),
-        cpu_boost_mode: Some(2),
-        legacy_cpu_boost: Some(true),
-        gpu_nominal_power_watts: Some(140),
-        gpu_power_cap_watts: Some(140),
-        apply_windows_power_mode: true,
-        windows_power_mode: Some(preysense_config::schema::WindowsPowerMode::Performance),
-        apply_cpu_boost: Some(true),
-        apply_cpu_processor_policy: Some(true),
-        cpu_p_core_max_frequency_mhz: Some(4800),
-        cpu_e_core_max_frequency_mhz: Some(3600),
-        apply_gpu_limits: Some(true),
-        extra: serde_json::Map::new(),
-    };
-    for core in ["Quiet", "Balanced", "Performance", "Turbo"] {
-        v5.calibration
-            .factory_defaults
-            .insert(core.to_owned(), rec.clone());
-    }
-    let exported = v5.export_to_v4_json().expect("export v4");
-    let (reimported, report) = parse_config_str(&exported).expect("reimport v4");
-    assert!(report.is_some());
-    assert_eq!(reimported.calibration.factory_defaults["Turbo"], rec);
+    let cfg = load_or_migrate_file(&cfg_path).expect("load v5");
+    let saved = cfg.to_pretty_json().expect("serialize");
+    assert!(!saved.contains("ExtraRoot"));
+    assert!(!saved.contains("ignored-key-xyz"));
+    assert!(!saved.contains("SteamGridDbApiKey"));
+    assert!(!saved.contains("DecreaseDelaySeconds"));
 }
 
 #[test]
@@ -1359,8 +625,8 @@ fn v5_json_schema_file_matches_generator_byte_for_byte_and_enforces_contracts() 
         "case-insensitive SteamGridDbApiKey pattern must be forbidden"
     );
 
-    // Every struct WITH #[serde(flatten)] pub extra allows additionalProperties;
-    // every struct WITHOUT it forbids additionalProperties.
+    // These sections allow extensions in the authoring schema, while closed
+    // definitions constrain their properties.
     let defs = schema["$defs"].as_object().expect("$defs object");
     for open_def in [
         "GeneralPreferences",
@@ -1384,7 +650,7 @@ fn v5_json_schema_file_matches_generator_byte_for_byte_and_enforces_contracts() 
     ] {
         assert_eq!(
             defs[open_def]["additionalProperties"], true,
-            "{open_def} has serde(flatten) extra and must allow additionalProperties"
+            "{open_def} must allow additionalProperties"
         );
     }
     for closed_def in [
@@ -1407,7 +673,7 @@ fn v5_json_schema_file_matches_generator_byte_for_byte_and_enforces_contracts() 
     ] {
         assert_eq!(
             defs[closed_def]["additionalProperties"], false,
-            "{closed_def} has no serde(flatten) extra and must forbid additionalProperties"
+            "{closed_def} must forbid additionalProperties"
         );
     }
 
@@ -1455,7 +721,7 @@ fn v5_json_schema_file_matches_generator_byte_for_byte_and_enforces_contracts() 
 }
 
 #[test]
-fn validate_v5_document_accepts_default_customized_and_migrated_v4_docs() {
+fn validate_v5_document_accepts_default_and_customized_docs() {
     // 1. Default sparse v5 document.
     let default_val: Value =
         serde_json::from_str(&PreySenseConfigV5::default().to_pretty_json().unwrap()).unwrap();
@@ -1465,8 +731,6 @@ fn validate_v5_document_accepts_default_customized_and_migrated_v4_docs() {
     // 2. Customized sparse v5 document covering all sections, compact tables,
     //    SparseOverride states, >250 W factory calibrations, and extension fields.
     let mut cfg = PreySenseConfigV5::default();
-    cfg.extra
-        .insert("CustomRootExtension".to_owned(), json!({ "enabled": true }));
     cfg.general.language = "tr-TR".to_owned();
     cfg.general.theme = ApplicationTheme::Nord;
     cfg.general.custom_theme = Some(application_palette(ApplicationTheme::Nord, None));
@@ -1597,7 +861,6 @@ fn validate_v5_document_accepts_default_customized_and_migrated_v4_docs() {
             custom_artwork_path: None,
             cached_artwork_path: None,
             cached_landscape_artwork_path: None,
-            extra: serde_json::Map::new(),
         });
     cfg.lighting
         .power_mode_colors
@@ -1617,18 +880,6 @@ fn validate_v5_document_accepts_default_customized_and_migrated_v4_docs() {
     let custom_val: Value = serde_json::from_str(&cfg.to_pretty_json().unwrap()).unwrap();
     let errs = validate_v5_document(&custom_val);
     assert!(errs.is_empty(), "customized v5 errors: {errs:?}");
-
-    // 3. v4-migrated sparse v5 document.
-    let dir = TempDir::new("validate-migrated-v5");
-    let cfg_path = dir.path().join(CONFIG_FILE_NAME);
-    fs::write(&cfg_path, build_synthetic_full_v4_json()).expect("write synthetic v4");
-    let (migrated, report) = load_or_migrate_file(&cfg_path).expect("migrate v4");
-    assert!(report.is_some());
-    let migrated_val: Value =
-        serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
-    let errs = validate_v5_document(&migrated_val);
-    assert!(errs.is_empty(), "migrated v5 errors: {errs:?}");
-    assert_eq!(migrated.calibration.factory_static_cpu_pl2_watts, Some(280));
 }
 
 #[test]
@@ -1740,13 +991,11 @@ fn validate_v5_document_rejects_violations() {
     for needle in [
         "Display: must be a JSON object",
         "General.Theme",
-        "General.CustomTheme.Extra",
         "Profiles.CustomMethod",
         "Profiles.Balanced.Tuning.CpuPl1Watts",
         "Profiles.Balanced.Tuning.CpuPl2Watts",
         "Profiles.Balanced.Tuning.WindowsPowerMode",
         "Profiles.Balanced.Fan.ControlMode",
-        "SoftwareCurve.extra",
         "SoftwareCurve.columns",
         "SoftwareCurve.rows[0]: target values",
         "UnifiedNativePoints.Columns",
@@ -1840,20 +1089,6 @@ fn advanced_cpu_tuning_is_json_only_omitted_by_default_and_strictly_validated() 
     let null_cfg: PreySenseConfigV5 = serde_json::from_value(null_doc).unwrap();
     assert!(null_cfg.parse_advanced_cpu_tuning().unwrap().is_none());
 
-    // Unknown nested fields (e.g. ThermalVelocityBoost) are rejected strictly without
-    // preventing the rest of preysense.json from loading.
-    let unknown_doc = json!({
-        "SchemaVersion": 5,
-        "AdvancedCpuTuning": {
-            "PCores": {
-                "7": { "MaxRatio": 48, "ThermalVelocityBoost": { "Temperature1": 65 } }
-            }
-        }
-    });
-    let unknown_cfg: PreySenseConfigV5 = serde_json::from_value(unknown_doc.clone()).unwrap();
-    assert!(unknown_cfg.parse_advanced_cpu_tuning().is_err());
-    assert!(!validate_v5_document(&unknown_doc).is_empty());
-
     // Invalid ordinals, empty PCores, missing/out-of-range MaxRatio are rejected.
     for bad in [
         json!({ "SchemaVersion": 5, "AdvancedCpuTuning": { "PCores": {} } }),
@@ -1867,23 +1102,438 @@ fn advanced_cpu_tuning_is_json_only_omitted_by_default_and_strictly_validated() 
         assert!(!validate_v5_document(&bad).is_empty(), "expected schema error for {bad}");
     }
 
-    // SchemaVersion 4 -> 5 migration preserves AdvancedCpuTuning untouched.
+    // SchemaVersion 4 is rejected untouched.
     let v4 = r#"{"SchemaVersion":4,"AdvancedCpuTuning":{"PCores":{"7":{"MaxRatio":48}}}}"#;
-    let tmp = TempDir::new("adv-cpu-migrate");
-    fs::write(tmp.path().join("preysense.json"), v4).unwrap();
-    let (store, report) = ConfigurationStore::open(tmp.path().join("preysense.json")).unwrap();
-    assert!(report.is_some());
-    let migrated = store.snapshot();
+    let tmp = TempDir::new("adv-cpu-reject-v4");
+    let v4_path = tmp.path().join("preysense.json");
+    fs::write(&v4_path, v4).unwrap();
+    assert!(ConfigurationStore::open(&v4_path).is_err());
+    assert_eq!(fs::read_to_string(&v4_path).unwrap(), v4);
+}
+
+#[test]
+fn closed_pcore_authoring_schema_rejects_keys_that_runtime_ignores() {
+    let schema = generate_v5_json_schema();
+    let defs = &schema["$defs"];
+    let cores = &defs["AdvancedCpuTuningSettings"]["properties"]["PCores"];
+    assert_eq!(cores["additionalProperties"], false);
     assert_eq!(
-        migrated
-            .parse_advanced_cpu_tuning()
-            .unwrap()
-            .unwrap()
-            .p_cores
-            .unwrap()["7"]
-            .as_ref()
-            .unwrap()
-            .max_ratio,
+        cores["patternProperties"]["^([0-9]|1[0-5])$"]["$ref"],
+        "#/$defs/CoreRatioSettings"
+    );
+    assert_eq!(defs["CoreRatioSettings"]["additionalProperties"], false);
+    assert!(
+        defs["CoreRatioSettings"]["properties"]
+            .get("FutureOption")
+            .is_none()
+    );
+
+    let mut doc = json!({
+        "SchemaVersion": 5,
+        "AdvancedCpuTuning": { "PCores": { "7": { "MaxRatio": 48 } } }
+    });
+    assert!(validate_v5_document(&doc).is_empty());
+    doc["AdvancedCpuTuning"]["PCores"]["7"]["FutureOption"] = json!(true);
+    assert_eq!(
+        validate_v5_document(&doc),
+        ["AdvancedCpuTuning.PCores.7.FutureOption: unknown property is not allowed"]
+    );
+    let config = parse_config_str(&doc.to_string()).unwrap();
+    let tuning = config.parse_advanced_cpu_tuning().unwrap().unwrap();
+    assert_eq!(
+        tuning.p_cores.unwrap()["7"].as_ref().unwrap().max_ratio,
         Some(48)
     );
+}
+
+#[test]
+fn synchronous_update_persists_an_identical_pending_edit() {
+    let dir = TempDir::new("persist-pending");
+    let path = dir.path().join(CONFIG_FILE_NAME);
+    let store = ConfigurationStore::open(&path).unwrap();
+    store.update(|cfg| cfg.overlay.enabled = true).unwrap();
+    store
+        .mark_dirty_update(Instant::now(), |cfg| cfg.overlay.scale_percent = 120)
+        .unwrap();
+
+    assert_eq!(
+        store.update(|cfg| cfg.overlay.scale_percent = 120).unwrap(),
+        AtomicWriteOutcome::Written
+    );
+    let saved = load_or_migrate_file(&path).unwrap();
+    assert_eq!(saved.overlay.scale_percent, 120);
+    assert_eq!(store.persisted_revision(), store.revision());
+    assert_eq!(store.next_flush_deadline(), None);
+}
+
+#[test]
+fn invalid_dirty_merge_preserves_the_concurrent_edit_without_replaying_the_mutator() {
+    let dir = TempDir::new("invalid-dirty-merge");
+    let path = dir.path().join(CONFIG_FILE_NAME);
+    let store = ConfigurationStore::open(&path).unwrap();
+    store
+        .update(|cfg| {
+            cfg.calibration.factory_static_cpu_pl1_watts = Some(45);
+            cfg.calibration.factory_static_cpu_pl2_watts = Some(65);
+        })
+        .unwrap();
+
+    let now = Instant::now();
+    let result = store.mark_dirty_update(now, |draft| {
+        // Update one limit after the outer edit has taken its snapshot.
+        store
+            .mark_dirty_update(now, |cfg| {
+                cfg.calibration.factory_static_cpu_pl2_watts = Some(75);
+            })
+            .unwrap();
+        draft.calibration.factory_static_cpu_pl1_watts = None;
+        draft.calibration.factory_static_cpu_pl2_watts = None;
+    });
+    assert!(matches!(
+        result,
+        Err(ConfigError::Validation { field: "config", .. })
+    ));
+    store.flush().unwrap();
+    let saved = load_or_migrate_file(&path).unwrap();
+    assert_eq!(saved.calibration.factory_static_cpu_pl1_watts, Some(45));
+    assert_eq!(saved.calibration.factory_static_cpu_pl2_watts, Some(75));
+}
+
+#[test]
+fn secret_equality_matches_contents_and_wiping_clears_every_byte() {
+    let mut bytes = *b"synthetic secret";
+    wipe_bytes(&mut bytes);
+    assert_eq!(bytes, [0; b"synthetic secret".len()]);
+
+    let first = SecretString::new("synthetic a".to_owned());
+    assert_eq!(first, first.clone());
+    assert_ne!(first, SecretString::new("synthetic b".to_owned()));
+}
+
+#[test]
+fn lighting_frames_default_to_half_second_and_exports_preserve_regular_names() {
+    let frame: LightingAnimationFrame = serde_json::from_str("{}").unwrap();
+    assert_eq!(frame.hold, 0.5);
+
+    let dir = std::path::Path::new("profiles");
+    for name in ["COM0", "LPT10", "AB12", "Regular profile"] {
+        assert_eq!(safe_json_path(name, dir), dir.join(format!("{name}.json")));
+    }
+    for name in ["CON.txt", "COM1", "LPT9"] {
+        assert_eq!(safe_json_path(name, dir), dir.join(format!("_{name}.json")));
+    }
+}
+
+#[test]
+fn atomic_replace_error_paths_orphan_cleanup_and_coalescer_bounds() {
+    let dir = TempDir::new("atomic-edges");
+
+    // Validation errors before touching disk.
+    assert!(matches!(
+        write_atomic(&dir.path().join("a.json"), b"{}", "   "),
+        Err(AtomicWriteError::EmptyPrefix)
+    ));
+    assert!(matches!(
+        write_atomic(std::path::Path::new("bare.json"), b"{}", "preysense.json"),
+        Err(AtomicWriteError::MissingDirectory(_))
+    ));
+
+    // Overwriting existing file with different bytes exercises ReplaceFileW.
+    let target = dir.path().join("nested").join("cfg.json");
+    assert_eq!(
+        write_atomic(&target, b"{\"a\":1}\n", "cfg.json").unwrap(),
+        AtomicWriteOutcome::Written
+    );
+    assert_eq!(
+        write_atomic(&target, b"{\"a\":2}\n", "cfg.json").unwrap(),
+        AtomicWriteOutcome::Written
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"{\"a\":2}\n");
+
+    // Equal-length buffers differing past the 8192-byte read chunk are not skipped.
+    let mut big1 = vec![b'A'; 9000];
+    let mut big2 = vec![b'A'; 9000];
+    big2[8500] = b'B';
+    assert_eq!(
+        write_atomic(&target, &big1, "cfg.json").unwrap(),
+        AtomicWriteOutcome::Written
+    );
+    assert_eq!(
+        write_atomic(&target, &big2, "cfg.json").unwrap(),
+        AtomicWriteOutcome::Written
+    );
+    big1[8500] = b'B';
+    assert_eq!(
+        write_atomic(&target, &big1, "cfg.json").unwrap(),
+        AtomicWriteOutcome::SkippedUnchanged
+    );
+
+    // Locked target (share_mode(0)) triggers Win32Replace failure and TempFileGuard cleans up .tmp files.
+    let locked = dir.path().join("locked.json");
+    fs::write(&locked, b"locked").unwrap();
+    let _exclusive = {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap()
+    };
+    assert!(matches!(
+        write_atomic(&locked, b"new-bytes", "locked.json"),
+        Err(AtomicWriteError::Win32Replace { .. })
+    ));
+    drop(_exclusive);
+    let remaining_tmps: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(remaining_tmps.is_empty(), "temp file leaked on error");
+
+    // cleanup_orphan_temps removes only stale (>=60s) matching .tmp files.
+    let stale_match = dir.path().join("cfg.json.1.1.tmp");
+    let fresh_match = dir.path().join("cfg.json.1.2.tmp");
+    let stale_other = dir.path().join("other.json.1.1.tmp");
+    for p in [&stale_match, &fresh_match, &stale_other] {
+        fs::write(p, b"tmp").unwrap();
+    }
+    let old_time = SystemTime::now() - Duration::from_secs(120);
+    for p in [&stale_match, &stale_other] {
+        let f = fs::OpenOptions::new().write(true).open(p).unwrap();
+        f.set_modified(old_time).unwrap();
+    }
+    cleanup_orphan_temps(dir.path(), "cfg.json");
+    assert!(!stale_match.exists());
+    assert!(fresh_match.exists());
+    assert!(stale_other.exists());
+
+    // CoalescedSaver clamps max_delay < debounce and clears on mark_flushed.
+    let mut saver = CoalescedSaver::new(Duration::from_millis(200), Duration::from_millis(50));
+    assert_eq!(saver.next_deadline(), None);
+    let t0 = Instant::now();
+    saver.mark_dirty(t0);
+    assert_eq!(saver.next_deadline(), Some(t0 + Duration::from_millis(200)));
+    assert!(!saver.is_due(t0 + Duration::from_millis(199)));
+    assert!(saver.is_due(t0 + Duration::from_millis(200)));
+    saver.mark_flushed();
+    assert!(!saver.is_pending());
+    assert_eq!(saver.next_deadline(), None);
+}
+
+#[test]
+fn lighting_names_that_clean_to_empty_do_not_create_a_document() {
+    let dir = TempDir::new("lighting-empty-cleaned-name");
+    let path = dir.path().join("lighting.json");
+    let store = LightingDocumentStore::open(&path);
+    let animation = LightingAnimation {
+        name: "\u{7}".to_owned(),
+        frames: vec![LightingAnimationFrame::default()],
+        music: None,
+    };
+    let doc = LightingDocument {
+        animations: vec![animation.clone()],
+        ..Default::default()
+    };
+
+    assert!(doc.cleaned().is_empty());
+    assert_eq!(
+        store.save(&doc).unwrap(),
+        AtomicWriteOutcome::SkippedUnchanged
+    );
+    assert!(matches!(
+        store.save_animation(&animation),
+        Err(LightingDocError::EmptyName)
+    ));
+    assert!(!path.exists());
+}
+
+#[test]
+fn lighting_doc_crud_truncation_dedup_and_malformed_inputs() {
+    let dir = TempDir::new("lighting-crud");
+    let cfg_path = dir.path().join("preysense.json");
+    let store = LightingDocumentStore::beside_config(&cfg_path);
+    assert_eq!(store.path(), dir.path().join("lighting.json"));
+
+    // Malformed JSON and BOM handling on load.
+    fs::write(store.path(), "{not valid json").unwrap();
+    assert!(matches!(store.load(), Err(LightingDocError::Json(_))));
+    fs::write(
+        store.path(),
+        "\u{FEFF}{\"Favorites\":[\"Glow\",\"glow\",\"  \"],\"Swatches\":[],\"Animations\":[]}",
+    )
+    .unwrap();
+    let loaded = store.load().unwrap().unwrap();
+    assert_eq!(loaded.favorites, vec!["Glow".to_owned()]);
+
+    // save_animation cleans control chars/length, replaces case-insensitively.
+    let long_name = format!("  {}\x07  ", "A".repeat(80));
+    let saved = store
+        .save_animation(&LightingAnimation {
+            name: long_name,
+            frames: vec![LightingAnimationFrame::default(); MAX_ANIMATION_FRAMES + 25],
+            music: Some("invalid-mode".to_owned()),
+        })
+        .unwrap();
+    assert_eq!(saved.name.chars().count(), MAX_ANIMATION_NAME_LEN);
+    assert_eq!(saved.frames.len(), MAX_ANIMATION_FRAMES);
+    assert_eq!(saved.music, None);
+
+    // rename_animation: empty, missing, collision, and success.
+    assert!(matches!(
+        store.rename_animation(&saved.name, "   "),
+        Err(LightingDocError::EmptyName)
+    ));
+    assert!(store.rename_animation("Missing", "NewName").unwrap().is_none());
+    store
+        .save_animation(&LightingAnimation {
+            name: "Second".to_owned(),
+            frames: vec![LightingAnimationFrame::default()],
+            music: None,
+        })
+        .unwrap();
+    assert!(
+        store
+            .rename_animation(&saved.name, "second")
+            .unwrap()
+            .is_none(),
+        "collision must return Ok(None)"
+    );
+    let renamed = store
+        .rename_animation(&saved.name, "First")
+        .unwrap()
+        .expect("rename");
+    assert_eq!(renamed.name, "First");
+
+    // import_animation_json: invalid JSON, empty frames, BOM + fallback name, long stem collision.
+    assert!(matches!(
+        store.import_animation_json("not json", "fallback"),
+        Err(LightingDocError::InvalidAnimation)
+    ));
+    assert!(matches!(
+        store.import_animation_json(r#"{"Name":"Empty","Frames":[]}"#, "fallback"),
+        Err(LightingDocError::InvalidAnimation)
+    ));
+    let bom_import = store
+        .import_animation_json(
+            "\u{FEFF}{\"Name\":\"\",\"Frames\":[{\"Hold\":0.5,\"Fade\":0.0,\"Keys\":{}}]}",
+            "  ",
+        )
+        .unwrap();
+    assert_eq!(bom_import.name, "Animation");
+
+    let max_stem = "X".repeat(MAX_ANIMATION_NAME_LEN);
+    store
+        .save_animation(&LightingAnimation {
+            name: max_stem.clone(),
+            frames: vec![LightingAnimationFrame::default()],
+            music: None,
+        })
+        .unwrap();
+    let collided = store
+        .import_animation_json(
+            &format!(r#"{{"Name":"{max_stem}","Frames":[{{"Hold":0.5}}]}}"#),
+            "fallback",
+        )
+        .unwrap();
+    assert!(collided.name.chars().count() <= MAX_ANIMATION_NAME_LEN);
+    assert!(collided.name.ends_with(" 2"));
+
+    // delete_animation: empty, missing, existing.
+    assert!(!store.delete_animation("   ").unwrap());
+    assert!(!store.delete_animation("NoSuch").unwrap());
+    assert!(store.delete_animation("first").unwrap());
+    assert!(!store.delete_animation("First").unwrap());
+}
+
+#[test]
+fn dpapi_whitespace_and_cache_invalidation_on_mismatch() {
+    assert!(protect_to_base64("   ").is_err());
+    let mut cache = CredentialCache::new();
+    let old_blob = protect_to_base64("old-secret").unwrap();
+    let new_blob = cache
+        .seal_plaintext("new-secret", Some(&old_blob))
+        .expect("re-seal");
+    assert_ne!(new_blob, old_blob);
+    assert_eq!(cache.read(Some(&new_blob)).unwrap(), Some("new-secret"));
+    assert!(cache.seal_plaintext("   ", Some(&new_blob)).is_err());
+    assert_eq!(cache.read(None).unwrap(), None);
+}
+
+#[test]
+fn promoted_v5_fields_and_fan_profile_validation_parity() {
+    let valid_doc = json!({
+        "SchemaVersion": 5,
+        "General": {
+            "StartMinimized": true,
+            "MinimizeToTrayOnClose": false,
+            "BackdropMode": "GlassAcrylic",
+            "ReducedMotion": true
+        },
+        "Overlay": {
+            "StudioPresetJson": "{\"id\":\"minimal\"}",
+            "StudioThemeId": "aurora",
+            "StudioOpacityPercent": 85,
+            "StudioCornerRadiusDip": 12.5
+        },
+        "Profiles": {
+            "Balanced": {
+                "Fan": {
+                    "UnifiedNativePoints": {
+                        "Columns": ["TempC", "BoostPct", "TargetRpm"],
+                        "Rows": [[40, 30, 1800], [80, 100, -1]]
+                    },
+                    "NativeLeadInPercent": 25,
+                    "NativeHysteresisCelsius": 3,
+                    "NativeTransitionCounter": 200,
+                    "SoftwareCurveAnchors": [true, [40, 60, 80]]
+                }
+            }
+        }
+    });
+    assert!(
+        validate_v5_document(&valid_doc).is_empty(),
+        "unexpected errors: {:?}",
+        validate_v5_document(&valid_doc)
+    );
+    let parsed: PreySenseConfigV5 = serde_json::from_value(valid_doc.clone()).unwrap();
+    parsed.validate().expect("valid promoted fields");
+    let round_trip = serde_json::to_value(&parsed).unwrap();
+    assert_eq!(round_trip["General"]["BackdropMode"], "GlassAcrylic");
+    assert_eq!(round_trip["Overlay"]["StudioOpacityPercent"], 85);
+    assert_eq!(round_trip["Overlay"]["StudioCornerRadiusDip"], 12.5);
+
+    // Invalid promoted/fan fields are rejected by both validate_v5_document and PreySenseConfigV5::validate.
+    for bad in [
+        json!({ "SchemaVersion": 5, "General": { "BackdropMode": "MicaInvalid" } }),
+        json!({ "SchemaVersion": 5, "Overlay": { "StudioThemeId": "   " } }),
+        json!({ "SchemaVersion": 5, "Overlay": { "StudioOpacityPercent": 101 } }),
+        json!({ "SchemaVersion": 5, "Overlay": { "StudioCornerRadiusDip": 65.0 } }),
+        json!({ "SchemaVersion": 5, "Profiles": { "Balanced": { "Fan": { "SoftwareCurveAnchors": ["not-bool", [40]] } } } }),
+    ] {
+        assert!(
+            !validate_v5_document(&bad).is_empty(),
+            "schema validator must reject {bad}"
+        );
+        let cfg: PreySenseConfigV5 = serde_json::from_value(bad.clone()).unwrap();
+        assert!(cfg.validate().is_err(), "struct validator must reject {bad}");
+    }
+
+    // SparseField null vs absent + UnifiedNativePoints / NaN validation in Rust structs.
+    let mut cfg = PreySenseConfigV5::default();
+    cfg.general.last_update_check_version = SparseField::Null;
+    let json_str = cfg.to_pretty_json().unwrap();
+    assert!(json_str.contains("\"LastUpdateCheckVersion\": null"));
+
+    let mut bad_nan = PreySenseConfigV5::default();
+    bad_nan.overlay.studio_corner_radius_dip = Some(f64::NAN);
+    assert!(bad_nan.validate().is_err());
+
+    let mut bad_points = PreySenseConfigV5::default();
+    bad_points.profiles.balanced.fan.unified_native_points = Some(CompactFanPointTable {
+        columns: ["TempC".into(), "BoostPct".into(), "TargetRpm".into()],
+        rows: vec![[130, 50, 2000]],
+    });
+    assert!(bad_points.validate().is_err());
 }

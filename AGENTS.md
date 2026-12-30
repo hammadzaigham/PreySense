@@ -9,6 +9,24 @@
 - Consult `docs/engineering-references.md` before repeating prior research. Inspect branch/worktree before editing; keep shared-file ownership single-writer and preserve other agents' work.
 - Remove obsolete code and dev-only compatibility. Commit with the owner's Git identity; never add AI branding or `Co-authored-by` trailers.
 
+### Subagent execution policy — Investigate and fix in the same pass
+
+- Do not delegate read-only audits, review-only assignments, or tasks that merely produce lists of potential improvements.
+- Every implementation subagent must:
+  1. Investigate its assigned scope.
+  2. Identify and reproduce bugs, inefficiencies, unnecessary complexity, and UX deficiencies.
+  3. Establish the root cause.
+  4. Directly implement appropriate fixes and improvements.
+  5. Run relevant tests and runtime verification.
+  6. Review its own changes and resolve regressions.
+  7. Return the implemented changes, evidence, and any remaining blockers.
+- Grant subagents write access within disjoint assigned scopes. They should proactively fix additional confirmed issues encountered within those scopes rather than merely reporting them.
+- Do not waste quota by assigning one agent to discover an issue and another to implement a straightforward fix the original agent could have completed.
+- Use independent review agents for final verification. If a reviewer identifies a confirmed defect, authorize it to fix and verify the defect directly within an isolated scope.
+- The orchestrator coordinates file ownership, prevents conflicting edits, integrates changes, and performs final verification.
+- Default assignment: `investigate -> implement -> test -> verify -> deliver`.
+- Read-only investigation is reserved for genuinely unsafe operations, hardware-sensitive checks, or situations blocked by missing information or authorization.
+
 ## Architecture & Performance
 
 - **Layering:** Core owns hardware, telemetry, capability contracts, fan orchestration, and config. App/UI (`preysense-app`, `preysense-ui`) own native Direct2D views, controls, and coordination. Overlay (`preysense-overlay`) owns native click-through metrics rendering. Preserve game-session restoration and capability checks.
@@ -25,7 +43,7 @@
 
 ## Configuration & Logging
 
-- **Config:** Use `ConfigurationStore` and one `preysense.json` beside `PreySense.exe` (atomic writes, coalesced updates, DPAPI-protected credentials, no extra DBs/secrets/theme files). Current native schema is **SchemaVersion 5** (with strict v4 import/export support); reject missing/older/future schemas without modifying them.
+- **Config:** Use `ConfigurationStore` and one `preysense.json` beside `PreySense.exe` (atomic writes, coalesced updates, DPAPI-protected credentials, no extra DBs/secrets/theme files). Current native schema is **SchemaVersion 5** (reject missing/older/future schemas without modifying them; silently ignore unknown keys).
 - **Limits:** User PL1/PL2 are independently configurable 5–250 W (normalize >250 W on load; never clamp measured/factory values). Unknown overlay themes fall back to `MatchApplication`. Editable app palette lives in `General.CustomTheme`. See `docs/configuration_json.md`.
 - **Battery Calibration:** `SetBatteryHealthControl(1, 2, 1/0, [0,0,0,0,0])`, gated by `uFunctionList & 0x02` and AC power, serialized with `BatteryControl`, without mutating `Battery.ChargeLimitEnabled`.
 - **Logging:** Single bounded `preysense.log` beside `PreySense.exe` (LocalAppData fallback only if unwritable; 20 MB cap trimmed to ~10 MB, no rotations or `logs/` dir). Use `AppLogger` for meaningful events only—never polls/ticks/raw input/frames. Gate `Debug` formatting behind `IsDebugEnabled` or `Func<string>`. Never log secrets, tokens, serials, device IDs, or personal paths.
@@ -44,7 +62,7 @@
 
 ## Validation, Screenshots & Release
 
-- **Build wrapper:** On Windows PowerShell, run Cargo via `powershell -ExecutionPolicy Bypass -File .\scripts\Invoke-Cargo.ps1 -ArgsLine "<args>"` (loads MSVC x64 env automatically).
+- **Build wrapper & PowerShell:** On Windows PowerShell, run Cargo via `powershell -ExecutionPolicy Bypass -File .\scripts\Invoke-Cargo.ps1 -ArgsLine "<args>"` (loads MSVC x64 env automatically). PowerShell 5.1 does not support `&&` / `||` (use `;` and check `$LASTEXITCODE`). When launching unsigned local `target\release\PreySense.exe` via `Start-Process` or `Measure-PreySensePerf.ps1`, set `$env:SEE_MASK_NOZONECHECKS = "1"` (and `Unblock-File -Path <exe>`) first so Windows does not stall on the "Open File - Security Warning" dialog.
 - **Proportional validation:** Cosmetic → Release build; Functional → targeted crate/test filter; Hardware → hardware validation; Major → `cargo clippy --workspace --locked --all-targets -- -D warnings` + `cargo test --workspace --locked` + `--selftest --simulate=phn16s-71` smoke test; Docs → no rebuild. Never claim unrun tests passed.
 - **Artifacts & screenshots:** Put transient work in ignored `.artifacts/dev/`. Screenshots must be genuine PNG captures from the current build using a disposable config (no dummy launches, no personal data/paths, restore original running app). Inspect every PNG before updating READMEs; preserve historical `pics/` and tags.
 - **Releases:** Use `preysense-release-writing` skill. Bump `APP_VERSION` / `APP_FILE_VERSION` in `crates/preysense-defs/src/lib.rs` (3-part regular, nonzero 4th part hotfix; 4-part Win32 metadata). Heading `# PreySense v{version} - {Key Improvements}` as release title (omitted from body). Build Release with `PREYSENSE_GIT_SHA=<full-40-char-sha>` and publish `PreySense.exe` only via `tools/Publish-Release.ps1`. Diagnostics/Probe belong in `Acer-Firmware-Archive` (`docs/diagnostic-distribution.md`). Never publish or tag without explicit authorization.

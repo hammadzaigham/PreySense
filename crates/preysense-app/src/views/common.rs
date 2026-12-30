@@ -83,7 +83,6 @@ pub enum ViewAction {
     SetBatteryDefaultMode(PowerMode),
     SetAdapterPowerLimitPreset(usize),
     SetDebugLogging(bool),
-    ExportConfigV4,
     ResetConfigToDefaults,
     CheckForUpdates,
 

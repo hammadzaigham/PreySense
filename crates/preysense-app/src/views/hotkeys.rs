@@ -221,6 +221,13 @@ impl HotkeysView {
             .collect()
     }
 
+    fn mode_key_selected_index(&self) -> usize {
+        self.mode_key_behaviors()
+            .iter()
+            .position(|&b| b == self.snapshot.mode_key_behavior)
+            .unwrap_or(0)
+    }
+
     fn mode_key_popup(&self, l: &HotkeysLayout, win_size: DipSize, scroll_y: f32) -> DropdownPopup {
         let combo_w = 180.0_f32.min((l.mode_key_row.width * 0.55).max(110.0));
         let anchor = DipRect::new(
@@ -234,7 +241,7 @@ impl HotkeysView {
             DipRect::new(0.0, 0.0, win_size.width, win_size.height),
             SpacingTokens::TITLE_BAR_HEIGHT,
             180.0,
-            3,
+            self.mode_key_behaviors().len(),
             scroll_y,
         )
     }
@@ -794,7 +801,7 @@ impl NativeView for HotkeysView {
             state_text: String::new(),
             is_overridden: false,
             items: mode_items.clone(),
-            selected_index: self.snapshot.mode_key_behavior as usize,
+            selected_index: self.mode_key_selected_index(),
             min_dropdown_width: 180.0,
             popup_open: self.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY),
             can_reset: false,
@@ -829,7 +836,7 @@ impl NativeView for HotkeysView {
                 &ctx.theme,
                 ctx.locale.code(),
                 &mode_items,
-                Some(self.snapshot.mode_key_behavior as usize),
+                Some(self.mode_key_selected_index()),
                 self.popup.hovered_index,
                 progress,
             )?;
@@ -1232,5 +1239,23 @@ mod tests {
         assert_eq!(view.on_focus_lost(), Some(ViewAction::CancelHotkeyCapture));
         assert!(!view.is_recording());
         assert_eq!(view.on_hidden(), None);
+    }
+
+    #[test]
+    fn mode_key_popup_uses_filtered_item_count_and_selected_index() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Hotkeys,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = HotkeysView::default();
+        view.snapshot.turbo_supported = false;
+        view.snapshot.performance_supported = true;
+        view.snapshot.mode_key_behavior = ModeKeyBehavior::TogglePerformance;
+        assert_eq!(view.mode_key_behaviors().len(), 2);
+        assert_eq!(view.mode_key_selected_index(), 1);
+        let (win_size, l) = view.compute_layout(&ctx, 900.0);
+        let popup = view.mode_key_popup(&l, win_size, 0.0);
+        assert_eq!(popup.count, 2);
     }
 }

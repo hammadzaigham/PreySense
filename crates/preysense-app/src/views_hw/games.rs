@@ -1673,7 +1673,7 @@ impl HwViewSurface for GamesLibraryView {
                 store,
                 root_id,
                 &mut children,
-                1707,
+                1710,
                 "Games.ClearCache",
                 ctx.tr(StringKey::Clear_Cache),
                 UiaControlKind::Button,
@@ -1846,7 +1846,11 @@ impl HwViewSurface for GamesLibraryView {
             )
             .with_align(TextAlign::Center, VerticalAlign::Center);
             canvas.draw_text(
-                ctx.tr(StringKey::No_games_in_your_library),
+                ctx.tr(if self.all_games.is_empty() {
+                    StringKey::No_games_in_your_library
+                } else {
+                    StringKey::No_games_found
+                }),
                 DipRect::new(
                     bounds.x + 40.0,
                     badge.bottom() + Layout::EMPTY_ICON_TO_TITLE_GAP,
@@ -2463,5 +2467,27 @@ mod tests {
         view.steam_grid_db_key_box.focus_for_typing();
         view.toggle_settings_popover();
         assert!(view.pending_actions.is_empty());
+    }
+
+    #[test]
+    fn settings_popover_uia_has_unique_ids_and_valid_integrity() {
+        let mut view = GamesLibraryView::new();
+        view.set_games(sample_games(4));
+        view.settings_popover_open = true;
+        let ctx = HwViewContext::default();
+        let origin = PxRect::new(0, 0, 920, 666);
+        let mut store = UiaTreeStore::new(Default::default(), 1701);
+        view.register_uia(&mut store, &ctx, origin);
+        store
+            .validate_integrity()
+            .expect("Games UIA tree must have unique child IDs with settings popover open");
+        assert_eq!(
+            store.get(1707).map(|n| n.automation_id.as_str()),
+            Some("Games.AddToolbar")
+        );
+        assert_eq!(
+            store.get(1710).map(|n| n.automation_id.as_str()),
+            Some("Games.ClearCache")
+        );
     }
 }

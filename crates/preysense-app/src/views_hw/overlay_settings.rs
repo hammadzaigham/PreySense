@@ -1484,17 +1484,17 @@ impl OverlaySettingsView {
     fn sync_switch_motions(&mut self, bounds: DipRect, ctx: &HwViewContext) {
         let now = Instant::now();
         let layout = Layout::new(self, bounds);
-        let tab_selected = match self.tab {
-            Tab::Design => 0,
-            Tab::Appearance => 1,
-            Tab::Metrics => 2,
-        };
-        let tab_states = [Tab::Design, Tab::Appearance, Tab::Metrics].map(|t| InteractionState {
-            hovered: self.hover == Some(Target::Tab(t)),
-            pressed: self.pressed == Some(Target::Tab(t)),
-            disabled: false,
-            keyboard_focused: false,
-        });
+        let visible_tabs = self.visible_tabs();
+        let tab_selected = visible_tabs.iter().position(|&t| t == self.tab).unwrap_or(0);
+        let tab_states: Vec<InteractionState> = visible_tabs
+            .iter()
+            .map(|&t| InteractionState {
+                hovered: self.hover == Some(Target::Tab(t)),
+                pressed: self.pressed == Some(Target::Tab(t)),
+                disabled: false,
+                keyboard_focused: false,
+            })
+            .collect();
         SegmentedTabs::sync_motion_states(
             &mut self.popup_motion,
             layout.tabs,
@@ -4361,11 +4361,9 @@ mod tests {
         let mut view = OverlaySettingsView::new();
         let mut prefs = OverlayPreferences {
             active_preset: Some("studio:06-dual-grid".to_owned()),
+            studio_theme_id: Some("aurora".to_owned()),
             ..Default::default()
         };
-        prefs
-            .extra
-            .insert("StudioThemeId".to_owned(), serde_json::json!("aurora"));
         view.sync_presets(&prefs);
         assert!(view.is_studio_mode());
         assert_eq!(
@@ -4597,5 +4595,41 @@ mod tests {
         view.activate(Target::RemoveSlot(0));
         assert_eq!(view.slots.len(), 1);
         assert!(view.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn studio_mode_tab_motion_sync_uses_visible_two_tab_slice() {
+        let ctx = HwViewContext::default();
+        let mut view = OverlaySettingsView::new();
+        view.popup_motion.set_animations_allowed(true);
+        view.studio_preset_id = Some(builtin_studio_presets()[0].id.to_string());
+        assert!(view.is_studio_mode());
+        let bounds = DipRect::new(0.0, 0.0, 560.0, 820.0);
+        assert_eq!(view.visible_tabs().len(), 2);
+
+        view.tab = Tab::Design;
+        view.sync_switch_motions(bounds, &ctx);
+        view.tab = Tab::Appearance;
+        view.sync_switch_motions(bounds, &ctx);
+        let _ = view
+            .popup_motion
+            .tick(Instant::now() + std::time::Duration::from_millis(120));
+
+        let layout = Layout::new(&view, bounds);
+        let two_tab_x = SegmentedTabs::new(vec![String::new(); 2])
+            .underline_x_for(layout.tabs, 1)
+            .expect("2-tab underline x");
+        let three_tab_x = SegmentedTabs::new(vec![String::new(); 3])
+            .underline_x_for(layout.tabs, 1)
+            .expect("3-tab underline x");
+        assert!(two_tab_x > three_tab_x);
+        let actual_x = view
+            .popup_motion
+            .indicator_x(0x3800)
+            .expect("in-flight tab underline slide");
+        assert!(
+            actual_x > three_tab_x && actual_x <= two_tab_x,
+            "expected 2-tab indicator x in ({three_tab_x}, {two_tab_x}], got {actual_x}"
+        );
     }
 }

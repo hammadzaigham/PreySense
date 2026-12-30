@@ -198,7 +198,6 @@ version = "4.0.0"
 dependencies = [
  "preysense-config",
  "preysense-contracts",
- "preysense-defs",
  "preysense-platform",
  "serde",
  "serde_json",

@@ -1239,13 +1239,24 @@ impl CpuPowerLimitController {
         orig1: u32,
         orig2: u32,
     ) -> bool {
-        if !backend.write_physical_dword(mchbar_base + MMIO_PL1_OFFSET, orig1)
-            || !backend.write_physical_dword(mchbar_base + MMIO_PL2_OFFSET, orig2)
-        {
-            return false;
-        }
-        backend.read_physical_dword(mchbar_base + MMIO_PL1_OFFSET) == Some(orig1)
-            && backend.read_physical_dword(mchbar_base + MMIO_PL2_OFFSET) == Some(orig2)
+        Self::rollback_mmio_fields(backend, mchbar_base, Some(orig1), Some(orig2)) == (true, true)
+    }
+
+    /// Roll back every attempted register independently, even if another rollback fails.
+    /// An omitted register was never written and needs no recovery.
+    pub fn rollback_mmio_fields(
+        backend: &dyn CpuDriverBackend,
+        mchbar_base: u64,
+        orig1: Option<u32>,
+        orig2: Option<u32>,
+    ) -> (bool, bool) {
+        let restore = |offset, value| {
+            Self::write_dword_verified(backend, mchbar_base + offset, value, u32::MAX)
+        };
+        (
+            orig1.is_none_or(|v| restore(MMIO_PL1_OFFSET, v)),
+            orig2.is_none_or(|v| restore(MMIO_PL2_OFFSET, v)),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1467,8 +1478,9 @@ impl CpuPowerLimitController {
                 new2 |= MMIO_ENABLE_BIT;
             }
 
-            let wrote = backend.write_physical_dword(mchbar_base + MMIO_PL1_OFFSET, new1)
-                && backend.write_physical_dword(mchbar_base + MMIO_PL2_OFFSET, new2);
+            let wrote_first = backend.write_physical_dword(mchbar_base + MMIO_PL1_OFFSET, new1);
+            let wrote =
+                wrote_first && backend.write_physical_dword(mchbar_base + MMIO_PL2_OFFSET, new2);
             let verified = wrote
                 && match (
                     backend.read_physical_dword(mchbar_base + MMIO_PL1_OFFSET),
@@ -1487,7 +1499,13 @@ impl CpuPowerLimitController {
                     _ => false,
                 };
             if !verified {
-                let mmio_rb = Self::rollback_mmio_verified(backend, mchbar_base, orig1, orig2);
+                let (reg1_rb, reg2_rb) = Self::rollback_mmio_fields(
+                    backend,
+                    mchbar_base,
+                    Some(orig1),
+                    wrote_first.then_some(orig2),
+                );
+                let mmio_rb = reg1_rb && reg2_rb;
                 let msr_rb = skip_msr || Self::rollback_msr_verified(backend, orig_msr);
                 return CombinedTransactionResult {
                     success: false,
@@ -1693,14 +1711,19 @@ impl CpuPowerLimitController {
     pub fn apply_masked_plan(
         backend: &dyn CpuDriverBackend,
         mchbar_base: u64,
-        plan: MaskedPowerLimitPlan,
+        mut plan: MaskedPowerLimitPlan,
     ) -> CombinedTransactionResult {
-        let MaskedPowerLimitPlan {
-            orig_msr,
-            mmio,
-            request,
-            ..
-        } = plan;
+        Self::apply_masked_plan_tracked(backend, mchbar_base, &mut plan)
+    }
+
+    /// On incomplete rollback, retain only registers whose restoration is unconfirmed.
+    /// The caller can then track ownership without claiming untouched firmware fields.
+    pub fn apply_masked_plan_tracked(
+        backend: &dyn CpuDriverBackend,
+        mchbar_base: u64,
+        plan: &mut MaskedPowerLimitPlan,
+    ) -> CombinedTransactionResult {
+        let (orig_msr, mmio, request) = (plan.orig_msr, plan.mmio, plan.request);
         let fail = |status| CombinedTransactionResult {
             success: false,
             msr_updated: false,
@@ -1744,6 +1767,11 @@ impl CpuPowerLimitController {
                 });
             if !matched {
                 let rb_ok = Self::rollback_msr_verified(backend, orig_msr);
+                plan.mmio_reg1 = None;
+                plan.mmio_reg2 = None;
+                if rb_ok {
+                    plan.msr = None;
+                }
                 return CombinedTransactionResult {
                     success: false,
                     msr_updated: false,
@@ -1779,11 +1807,22 @@ impl CpuPowerLimitController {
                     Self::write_dword_verified(backend, reg2_addr, new2, MMIO_REG2_VERIFY_MASK);
             }
             if !verified {
-                let reg1_rb =
-                    !attempted1 || Self::write_dword_verified(backend, reg1_addr, orig1, u32::MAX);
-                let reg2_rb =
-                    !attempted2 || Self::write_dword_verified(backend, reg2_addr, orig2, u32::MAX);
+                let (reg1_rb, reg2_rb) = Self::rollback_mmio_fields(
+                    backend,
+                    mchbar_base,
+                    attempted1.then_some(orig1),
+                    attempted2.then_some(orig2),
+                );
                 let msr_rb = plan.msr.is_none() || Self::rollback_msr_verified(backend, orig_msr);
+                if reg1_rb {
+                    plan.mmio_reg1 = None;
+                }
+                if reg2_rb {
+                    plan.mmio_reg2 = None;
+                }
+                if msr_rb {
+                    plan.msr = None;
+                }
                 let rb_ok = reg1_rb && reg2_rb && msr_rb;
                 return CombinedTransactionResult {
                     success: false,
@@ -2541,6 +2580,7 @@ mod tests {
         fail_first_msr_write_after_mut: bool,
         dword_writes: std::cell::RefCell<Vec<u64>>,
         stuck_dwords: Vec<u64>,
+        reject_dword_write: Option<u64>,
     }
 
     impl FakeCpuBackend {
@@ -2554,6 +2594,7 @@ mod tests {
                 fail_first_msr_write_after_mut: false,
                 dword_writes: std::cell::RefCell::new(Vec::new()),
                 stuck_dwords: Vec::new(),
+                reject_dword_write: None,
             }
         }
     }
@@ -2576,6 +2617,9 @@ mod tests {
         }
         fn write_physical_dword(&self, addr: u64, value: u32) -> bool {
             self.dword_writes.borrow_mut().push(addr);
+            if self.reject_dword_write == Some(addr) {
+                return false;
+            }
             if !self.stuck_dwords.contains(&addr) {
                 self.dwords.borrow_mut().insert(addr, value);
             }
@@ -3013,6 +3057,50 @@ mod tests {
         assert!(!res.success && !res.rollback_attempted);
         assert_eq!(locked.write_msr_count.get(), 0);
         assert!(locked.dword_writes.borrow().is_empty());
+    }
+
+    #[test]
+    fn failed_pl1_rollback_still_restores_pl2() {
+        let mut backend = phn16s_power_limits();
+        backend.reject_dword_write = Some(SPARSE_REG1);
+        backend
+            .dwords
+            .borrow_mut()
+            .insert(SPARSE_REG1, PHN_REG1 ^ 1);
+        backend
+            .dwords
+            .borrow_mut()
+            .insert(SPARSE_REG2, PHN_REG2 ^ 1);
+        assert!(!CpuPowerLimitController::rollback_mmio_verified(
+            &backend,
+            SPARSE_BASE,
+            PHN_REG1,
+            PHN_REG2,
+        ));
+        assert_eq!(dword(&backend, SPARSE_REG2), PHN_REG2);
+    }
+
+    #[test]
+    fn masked_incomplete_rollback_retains_only_unconfirmed_registers() {
+        let mut backend = phn16s_power_limits();
+        backend.reject_dword_write = Some(SPARSE_REG2);
+        let mut plan = CpuPowerLimitController::plan_masked_power_limits(
+            make_units(3, 10),
+            PHN_MSR,
+            Some((PHN_REG1, PHN_REG2)),
+            sparse_request(Some(95), Some(120), None),
+            Some(85),
+            Some(115),
+        )
+        .unwrap();
+        let reg2 = plan.mmio_targets().1.unwrap();
+        let result =
+            CpuPowerLimitController::apply_masked_plan_tracked(&backend, SPARSE_BASE, &mut plan);
+        assert!(!result.success && result.rollback_attempted && !result.rollback_succeeded);
+        assert_eq!(plan.msr_target(), None);
+        assert_eq!(plan.mmio_targets(), (None, Some(reg2)));
+        assert_eq!(msr_610(&backend), PHN_MSR);
+        assert_eq!(dword(&backend, SPARSE_REG1), PHN_REG1);
     }
 
     #[test]

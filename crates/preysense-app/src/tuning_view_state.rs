@@ -67,6 +67,7 @@ pub struct ThermalLimitUiState {
 pub struct CpuThermalLimitEditor {
     status: CpuThermalLimitStatus,
     toggle_checked: bool,
+    initial_target_c: i32,
     draft_target_c: i32,
     busy: bool,
 }
@@ -85,6 +86,7 @@ impl CpuThermalLimitEditor {
         Self {
             status,
             toggle_checked: status.enabled,
+            initial_target_c: initial_target,
             draft_target_c: initial_target,
             busy: false,
         }
@@ -100,20 +102,14 @@ impl CpuThermalLimitEditor {
 
     pub fn has_draft(&self) -> bool {
         self.toggle_checked != self.status.enabled
-            || (self.toggle_checked
-                && self.draft_target_c
-                    != self
-                        .status
-                        .target_celsius
-                        .or(self.status.factory_celsius)
-                        .unwrap_or(self.draft_target_c))
+            || (self.toggle_checked && self.draft_target_c != self.initial_target_c)
     }
 
     pub fn set_target_draft(&mut self, celsius: i32) {
         let max_c = self
             .status
             .tj_max_celsius
-            .unwrap_or(105)
+            .unwrap_or(PROCHOT_FALLBACK_MAX_CELSIUS)
             .max(self.status.minimum_celsius);
         self.draft_target_c = celsius.clamp(self.status.minimum_celsius, max_c);
     }
@@ -187,5 +183,79 @@ mod tests {
         assert!(!editor.ui_state().details_expanded);
         editor.revert_failed_disable();
         assert!(editor.ui_state().toggle_checked);
+    }
+
+    #[test]
+    fn tuning_view_state_boundary_conditions() {
+        assert_eq!(
+            snap_user_power_limit_drag(f64::NEG_INFINITY),
+            USER_PL_MIN_WATTS
+        );
+        assert_eq!(snap_user_power_limit_drag(-25.0), USER_PL_MIN_WATTS);
+        assert_eq!(format_nullable_watts(Some(65)), "65 W");
+
+        // Missing or sub-minimum TjMax disables writes and toggle-off restore.
+        let mut no_tjmax = CpuThermalLimitEditor::new(CpuThermalLimitStatus {
+            can_write: true,
+            enabled: true,
+            tj_max_celsius: None,
+            factory_celsius: Some(95),
+            target_celsius: Some(90),
+            minimum_celsius: 70,
+            requires_reset: false,
+        });
+        assert!(!no_tjmax.can_set());
+        assert!(!no_tjmax.ui_state().save_enabled);
+        assert!(!no_tjmax.set_toggle(false));
+
+        let below_min = CpuThermalLimitEditor::new(CpuThermalLimitStatus {
+            can_write: true,
+            enabled: false,
+            tj_max_celsius: Some(69),
+            factory_celsius: None,
+            target_celsius: None,
+            minimum_celsius: 70,
+            requires_reset: false,
+        });
+        assert!(!below_min.can_set());
+
+        // Edits are detected even when both target_celsius and factory_celsius are None.
+        let mut no_baseline = CpuThermalLimitEditor::new(CpuThermalLimitStatus {
+            can_write: true,
+            enabled: true,
+            tj_max_celsius: Some(105),
+            factory_celsius: None,
+            target_celsius: None,
+            minimum_celsius: 70,
+            requires_reset: false,
+        });
+        assert!(!no_baseline.has_draft());
+        no_baseline.set_target_draft(90);
+        assert!(no_baseline.has_draft());
+        assert!(no_baseline.ui_state().save_enabled);
+
+        // Busy state blocks save, reset, and immediate toggle-off restore.
+        no_baseline.set_busy(true);
+        let busy_ui = no_baseline.ui_state();
+        assert!(!busy_ui.save_enabled);
+        assert!(!busy_ui.reset_enabled);
+        assert!(!no_baseline.set_toggle(false));
+
+        // requires_reset enables reset even without draft edits, and apply_status clears busy.
+        no_baseline.apply_status(CpuThermalLimitStatus {
+            can_write: true,
+            enabled: false,
+            tj_max_celsius: Some(105),
+            factory_celsius: Some(100),
+            target_celsius: None,
+            minimum_celsius: 70,
+            requires_reset: true,
+        });
+        let reset_ui = no_baseline.ui_state();
+        assert!(!reset_ui.save_enabled);
+        assert!(reset_ui.reset_enabled);
+        assert!(!no_baseline.set_toggle(false));
+        no_baseline.revert_failed_disable();
+        assert!(!no_baseline.ui_state().toggle_checked);
     }
 }

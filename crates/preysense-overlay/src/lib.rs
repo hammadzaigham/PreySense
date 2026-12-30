@@ -51,8 +51,8 @@ pub use presets::{
 pub use renderer::OverlayRenderer;
 pub use studio::{
     CLASSIC_PRESET_ID, FRAME_BUDGET_60FPS_MS, MAX_STUDIO_CANVAS_DIP, MAX_STUDIO_ELEMENTS,
-    ResolvedStudioConfig, STUDIO_HISTORY_CAPACITY, STUDIO_OPACITY_EXTRA_KEY, STUDIO_PRESET_JSON_EXTRA_KEY,
-    STUDIO_PRESET_PREFIX, STUDIO_PRESET_VERSION, STUDIO_THEME_ACTION_PREFIX, STUDIO_THEME_EXTRA_KEY,
+    ResolvedStudioConfig, STUDIO_HISTORY_CAPACITY, STUDIO_PRESET_PREFIX, STUDIO_PRESET_VERSION,
+    STUDIO_THEME_ACTION_PREFIX,
     StudioAnchor, StudioColorRole, StudioDemand, StudioElement, StudioMetricId, StudioPalette,
     StudioPreset, StudioPresetError, StudioSizeDip, StudioTelemetry, StudioTelemetryHistory,
     StudioTextAlign, StudioTextWeight, StudioThemeId, StudioUnavailablePolicy, builtin_studio_preset,

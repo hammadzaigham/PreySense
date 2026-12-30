@@ -17,7 +17,7 @@ fn with_device(test: impl FnOnce(&mut HardwareRuntime)) {
         now_ns()
     ));
     std::fs::create_dir(&dir).unwrap();
-    let (store, _) = ConfigurationStore::open(dir.join("preysense.json")).unwrap();
+    let store = ConfigurationStore::open(dir.join("preysense.json")).unwrap();
     let (mut runtime, _events) = HardwareBackendSlot::open_production_lazy_with_product(
         Arc::new(store),
         id.product_name.clone(),

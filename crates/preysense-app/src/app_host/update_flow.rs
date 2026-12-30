@@ -1500,7 +1500,7 @@ mod tests {
             ));
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("PreySense.exe"), b"MZ").unwrap();
-            let (store, _) = ConfigurationStore::open(dir.join("preysense.json")).unwrap();
+            let store = ConfigurationStore::open(dir.join("preysense.json")).unwrap();
             let store = Arc::new(store);
             store
                 .mark_dirty_update(Instant::now(), |cfg| {

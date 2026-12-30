@@ -5,10 +5,9 @@
 //! - Separate logical sections: User Preferences (`General`, `Display`, `Battery`, `Hotkeys`,
 //!   `Overlay`), `Profiles`, `Calibration` (full provenance, never dropped), `Session`, `Games`,
 //!   and `Lighting` — zero live runtime telemetry serialized.
-//! - Unknown field retention at root, sections, tuning profiles, and nested objects.
-//! - Complete `SchemaVersion = 4` importer creating an untouched byte-for-byte backup before
-//!   replacement, strict rejection without modifying rejected files, and `SchemaVersion = 4`
-//!   rollback export for returning to the C# application.
+//! - Unknown JSON keys are silently ignored on load and not re-emitted on save.
+//! - Strict `SchemaVersion = 5` check; missing, older, and future schemas are rejected without
+//!   modifying the file on disk.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -19,17 +18,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use preysense_contracts::{
     ApplicationTheme, CalibrationProvenance, CompactFanCurveTable, CompactNativeStageTable,
-    ConfigMigrationReport, FanControlMethod, FanControlMode, FanTargetUnit, OverlayTheme,
+    FanControlMethod, FanControlMode, FanTargetUnit, OverlayTheme,
     PolicyOverride, TemperatureUnit, UpdateCheckFrequency,
 };
 use preysense_defs::{
-    CONFIG_SCHEMA_VERSION, LEGACY_CONFIG_SCHEMA_VERSION, USER_POWER_LIMIT_MAX_WATTS,
-    USER_POWER_LIMIT_MIN_WATTS,
+    CONFIG_SCHEMA_VERSION, USER_POWER_LIMIT_MAX_WATTS, USER_POWER_LIMIT_MIN_WATTS,
 };
 use serde::de::{self, DeserializeOwned, Deserializer};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Number, Value};
+use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::atomic::{self, AtomicWriteError, AtomicWriteOutcome, CoalescedSaver};
@@ -63,7 +61,7 @@ pub const MAX_GAME_PROFILES: usize = 2048;
 
 static FALLBACK_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
-/// Errors raised while parsing, migrating, validating, exporting, or saving configuration.
+/// Errors raised while parsing, validating, or saving configuration.
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error("configuration JSON is malformed: {0}")]
@@ -75,7 +73,7 @@ pub enum ConfigError {
     #[error("SchemaVersion is missing or unsupported; file was not modified")]
     MissingSchemaVersion,
     #[error(
-        "SchemaVersion {0} is older than minimum supported baseline ({LEGACY_CONFIG_SCHEMA_VERSION}); file was not modified"
+        "SchemaVersion {0} is older than supported version ({CONFIG_SCHEMA_VERSION}); file was not modified"
     )]
     UnsupportedOlderSchema(i64),
     #[error(
@@ -319,9 +317,7 @@ pub struct CompactFanPointTable {
 // ---------------------------------------------------------------------------
 
 /// JSON-only per-physical-P-core maximum turbo ratio settings (`AdvancedCpuTuning`).
-/// Unknown properties are rejected strictly to match C# `CpuAdvancedTuning.Settings`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AdvancedCpuTuningSettings {
     #[serde(rename = "PCores")]
     pub p_cores: Option<BTreeMap<String, Option<CoreRatioSettings>>>,
@@ -329,7 +325,6 @@ pub struct AdvancedCpuTuningSettings {
 
 /// JSON-only single P-core ratio cap (`AdvancedCpuTuning.PCores["<ordinal>"]`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CoreRatioSettings {
     #[serde(rename = "MaxRatio")]
     pub max_ratio: Option<i32>,
@@ -362,8 +357,8 @@ pub struct PreySenseConfigV5 {
     pub lighting: LightingSection,
     #[serde(default, skip_serializing_if = "DiscoveryHintsSection::is_empty")]
     pub discovery_hints: DiscoveryHintsSection,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advanced_cpu_tuning: Option<Value>,
 }
 
 impl Default for PreySenseConfigV5 {
@@ -381,7 +376,7 @@ impl Default for PreySenseConfigV5 {
             games: GamesSection::default(),
             lighting: LightingSection::default(),
             discovery_hints: DiscoveryHintsSection::default(),
-            extra: Map::new(),
+            advanced_cpu_tuning: None,
         }
     }
 }
@@ -392,24 +387,6 @@ impl PreySenseConfigV5 {
     pub fn to_pretty_json(&self) -> Result<String, ConfigError> {
         let value = serde_json::to_value(self)?;
         Ok(format_value_with_compact_tables(&value))
-    }
-
-    /// Exports representable settings back to canonical C#-compatible `SchemaVersion = 4` JSON.
-    pub fn export_to_v4_json(&self) -> Result<String, ConfigError> {
-        let value = self.to_v4_value()?;
-        let mut text = serde_json::to_string_pretty(&value)?;
-        text.push('\n');
-        Ok(text)
-    }
-
-    /// Writes a compatible `SchemaVersion = 4` rollback copy atomically to `path`.
-    pub fn export_to_v4_file(&self, path: &Path) -> Result<AtomicWriteOutcome, ConfigError> {
-        let json = self.export_to_v4_json()?;
-        let prefix = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(CONFIG_FILE_NAME);
-        Ok(atomic::write_atomic(path, json.as_bytes(), prefix)?)
     }
 
     /// Normalizes loaded preferences and validates all safety/range invariants.
@@ -454,21 +431,6 @@ impl PreySenseConfigV5 {
             normalize_user_tuning_profile(mode_name, &mut mode.tuning, warnings);
         }
 
-        let removed_delay_keys: Vec<String> = self
-            .profiles
-            .extra
-            .keys()
-            .filter(|k| k.eq_ignore_ascii_case("DecreaseDelaySeconds"))
-            .cloned()
-            .collect();
-        for key in removed_delay_keys {
-            self.profiles.extra.remove(&key);
-            warnings.push(
-                "Profiles.DecreaseDelaySeconds was removed; the falling temperature EMA paces fan ramp-down."
-                    .to_owned(),
-            );
-        }
-
         // Adapter power preset version 0 -> 1 unconfirmed 330 W clearing.
         if self.profiles.adapter_power_preset_version < 1 {
             if self.profiles.adapter_power_limit_watts.as_option() == Some(&330)
@@ -483,7 +445,24 @@ impl PreySenseConfigV5 {
             self.profiles.adapter_power_preset_version = 1;
         }
 
-        // Overlay coupled slots and minimum device visibility.
+        // Overlay coupled slots, promoted studio bounds, and minimum device visibility.
+        if let Some(pct) = self.overlay.studio_opacity_percent
+            && pct > 100
+        {
+            self.overlay.studio_opacity_percent = Some(100);
+            warnings.push(format!(
+                "Overlay.StudioOpacityPercent {pct} exceeded 100 and was clamped."
+            ));
+        }
+        if let Some(radius) = self.overlay.studio_corner_radius_dip
+            && radius.is_finite()
+            && !(0.0..=64.0).contains(&radius)
+        {
+            self.overlay.studio_corner_radius_dip = Some(radius.clamp(0.0, 64.0));
+            warnings.push(format!(
+                "Overlay.StudioCornerRadiusDip {radius} was clamped to 0.0..=64.0."
+            ));
+        }
         self.overlay.normalize_slots();
         self.overlay.ensure_device_metrics_visible();
         self.overlay.preset_overrides.retain(|_, ov| !ov.is_empty());
@@ -494,31 +473,7 @@ impl PreySenseConfigV5 {
                 only_custom_mode_colors(&self.lighting.power_mode_colors);
         }
 
-        // Games profiles: strip any plaintext SteamGridDbApiKey captured in extra,
-        // ensure IDs exist, and clamp user PL1/PL2 > 250 W.
-        if !self.games.extra.is_empty() {
-            let extra_plain_keys: Vec<String> = self
-                .games
-                .extra
-                .keys()
-                .filter(|k| k.eq_ignore_ascii_case("SteamGridDbApiKey"))
-                .cloned()
-                .collect();
-            for key in extra_plain_keys {
-                if let Some(val) = self.games.extra.remove(&key) {
-                    if let Some(plain) = val.as_str().map(str::trim).filter(|s| !s.is_empty())
-                        && self.games.steam_grid_db_api_key_runtime.is_none()
-                    {
-                        self.games.steam_grid_db_api_key_runtime =
-                            Some(SecretString::new(plain.to_owned()));
-                    }
-                    warnings.push(
-                        "Detected plaintext Games.SteamGridDbApiKey in extension fields; it will never be written back unencrypted."
-                            .to_owned(),
-                    );
-                }
-            }
-        }
+        // Games profiles: ensure IDs exist and clamp user PL1/PL2 > 250 W.
         self.games.enabled = true;
         self.games.artwork_cache_enabled = true;
         for profile in &mut self.games.profiles {
@@ -553,14 +508,14 @@ impl PreySenseConfigV5 {
 
     pub const ADVANCED_CPU_TUNING_KEY: &'static str = "AdvancedCpuTuning";
 
-    /// Returns the raw JSON-only `AdvancedCpuTuning` section from `extra`, if present.
+    /// Returns the raw JSON-only `AdvancedCpuTuning` section, if present.
     pub fn advanced_cpu_tuning_raw(&self) -> Option<&Value> {
-        self.extra.get(Self::ADVANCED_CPU_TUNING_KEY)
+        self.advanced_cpu_tuning.as_ref()
     }
 
     /// Parses and strictly validates the optional JSON-only `AdvancedCpuTuning` section.
-    /// Absent or `null` returns `Ok(None)`; unknown fields, invalid ordinals, empty maps,
-    /// or missing/out-of-range `MaxRatio` values return `Err(ConfigError::Validation)`.
+    /// Absent or `null` returns `Ok(None)`. Unknown fields are ignored. Invalid ordinals,
+    /// empty maps, and missing or out-of-range `MaxRatio` values return an error.
     pub fn parse_advanced_cpu_tuning(
         &self,
     ) -> Result<Option<AdvancedCpuTuningSettings>, ConfigError> {
@@ -639,6 +594,14 @@ impl PreySenseConfigV5 {
                 "must contain valid readable WCAG AA colors",
             ));
         }
+        if let Some(ref mode) = self.general.backdrop_mode
+            && !matches!(mode.as_str(), "Solid" | "GlassAcrylic")
+        {
+            return Err(validation(
+                "General.BackdropMode",
+                "must be 'Solid' or 'GlassAcrylic'",
+            ));
+        }
 
         if !matches!(
             self.battery.usb_power_off_charging_cutoff_percent,
@@ -672,8 +635,38 @@ impl PreySenseConfigV5 {
             if let Some(ref table) = mode.fan.software_curve {
                 validate_compact_fan_curve(table)?;
             }
+            if let Some(ref table) = mode.fan.unified_native_points {
+                validate_compact_fan_points(table)?;
+            }
+            if mode.fan.native_lead_in_percent > 100 {
+                return Err(validation(
+                    "Profiles.Fan.NativeLeadInPercent",
+                    "must be 0..=100",
+                ));
+            }
+            if mode.fan.native_hysteresis_celsius > MAX_HYSTERESIS_CELSIUS {
+                return Err(validation(
+                    "Profiles.Fan.NativeHysteresisCelsius",
+                    format!("must be 0..={MAX_HYSTERESIS_CELSIUS}"),
+                ));
+            }
+            if mode.fan.native_transition_counter > 255 {
+                return Err(validation(
+                    "Profiles.Fan.NativeTransitionCounter",
+                    "must be 0..=255",
+                ));
+            }
             if let Some(ref table) = mode.fan.native_stages {
                 validate_compact_native_stages(table)?;
+            }
+            if let Some(ref anchors) = mode.fan.software_curve_anchors
+                && !anchors.is_null()
+                && serde_json::from_value::<(bool, Vec<i32>)>(anchors.clone()).is_err()
+            {
+                return Err(validation(
+                    "Profiles.Fan.SoftwareCurveAnchors",
+                    "must be a [bool, int[]] tuple",
+                ));
             }
         }
 
@@ -735,6 +728,37 @@ impl PreySenseConfigV5 {
         }
 
         self.overlay.validate_designs()?;
+        if self
+            .overlay
+            .studio_theme_id
+            .as_ref()
+            .is_some_and(|id| id.trim().is_empty())
+        {
+            return Err(validation(
+                "Overlay.StudioThemeId",
+                "must be a non-empty string when present",
+            ));
+        }
+        if self
+            .overlay
+            .studio_opacity_percent
+            .is_some_and(|pct| pct > 100)
+        {
+            return Err(validation(
+                "Overlay.StudioOpacityPercent",
+                "must be 0..=100",
+            ));
+        }
+        if self
+            .overlay
+            .studio_corner_radius_dip
+            .is_some_and(|r| !r.is_finite() || !(0.0..=64.0).contains(&r))
+        {
+            return Err(validation(
+                "Overlay.StudioCornerRadiusDip",
+                "must be finite and in 0.0..=64.0",
+            ));
+        }
         for (field, color) in [
             (
                 "Overlay.BackgroundColorHex",
@@ -847,8 +871,14 @@ pub struct GeneralPreferences {
     pub last_update_check_version: SparseField<String>,
     #[serde(default, skip_serializing_if = "SparseField::is_absent")]
     pub skipped_update_version: SparseField<String>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_minimized: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimize_to_tray_on_close: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reduced_motion: Option<bool>,
 }
 
 impl Default for GeneralPreferences {
@@ -867,7 +897,10 @@ impl Default for GeneralPreferences {
             last_update_check_utc: SparseField::Absent,
             last_update_check_version: SparseField::Absent,
             skipped_update_version: SparseField::Absent,
-            extra: Map::new(),
+            start_minimized: None,
+            minimize_to_tray_on_close: None,
+            backdrop_mode: None,
+            reduced_motion: None,
         }
     }
 }
@@ -887,7 +920,10 @@ impl GeneralPreferences {
             && self.last_update_check_utc.is_absent()
             && self.last_update_check_version.is_absent()
             && self.skipped_update_version.is_absent()
-            && self.extra.is_empty()
+            && self.start_minimized.is_none()
+            && self.minimize_to_tray_on_close.is_none()
+            && self.backdrop_mode.is_none()
+            && self.reduced_motion.is_none()
     }
 }
 
@@ -900,8 +936,6 @@ pub struct DisplayPreferences {
     pub lcd_overdrive_supported: SparseField<bool>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub lcd_overdrive_enabled: bool,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl DisplayPreferences {
@@ -909,7 +943,6 @@ impl DisplayPreferences {
         !self.auto_refresh_rate
             && self.lcd_overdrive_supported.is_absent()
             && !self.lcd_overdrive_enabled
-            && self.extra.is_empty()
     }
 }
 
@@ -924,8 +957,6 @@ pub struct BatteryPreferences {
     pub last_calibrated_utc: SparseField<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub calibration_in_progress: bool,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for BatteryPreferences {
@@ -935,7 +966,6 @@ impl Default for BatteryPreferences {
             charge_limit_enabled: true,
             last_calibrated_utc: SparseField::Absent,
             calibration_in_progress: false,
-            extra: Map::new(),
         }
     }
 }
@@ -946,7 +976,6 @@ impl BatteryPreferences {
             && self.charge_limit_enabled
             && self.last_calibrated_utc.is_absent()
             && !self.calibration_in_progress
-            && self.extra.is_empty()
     }
 }
 
@@ -1185,8 +1214,6 @@ pub struct HotkeyPreferences {
     pub predator_keys: PredatorShortcutKeys,
     #[serde(default, skip_serializing_if = "LightingHotkeyPreferences::is_default")]
     pub lighting: LightingHotkeyPreferences,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl HotkeyPreferences {
@@ -1202,7 +1229,6 @@ impl HotkeyPreferences {
             && self.mode_key.is_absent()
             && self.predator_keys.is_default()
             && self.lighting.is_default()
-            && self.extra.is_empty()
     }
 
     pub fn normalize(&mut self) {
@@ -1466,8 +1492,14 @@ pub struct OverlayPreferences {
     pub preset_overrides: BTreeMap<String, OverlayDesignOverride>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_presets: Vec<CustomOverlayPreset>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_preset_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_theme_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_opacity_percent: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_corner_radius_dip: Option<f64>,
 }
 
 impl Default for OverlayPreferences {
@@ -1503,7 +1535,10 @@ impl Default for OverlayPreferences {
             active_preset: None,
             preset_overrides: BTreeMap::new(),
             custom_presets: Vec::new(),
-            extra: Map::new(),
+            studio_preset_json: None,
+            studio_theme_id: None,
+            studio_opacity_percent: None,
+            studio_corner_radius_dip: None,
         }
     }
 }
@@ -1540,7 +1575,10 @@ impl OverlayPreferences {
             && self.active_preset.is_none()
             && self.preset_overrides.is_empty()
             && self.custom_presets.is_empty()
-            && self.extra.is_empty()
+            && self.studio_preset_json.is_none()
+            && self.studio_theme_id.is_none()
+            && self.studio_opacity_percent.is_none()
+            && self.studio_corner_radius_dip.is_none()
     }
 
     fn validate_designs(&self) -> Result<(), ConfigError> {
@@ -1679,8 +1717,6 @@ pub struct ProfilesSection {
     pub performance: ModeProfile,
     #[serde(default, skip_serializing_if = "ModeProfile::is_default")]
     pub turbo: ModeProfile,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for ProfilesSection {
@@ -1701,7 +1737,6 @@ impl Default for ProfilesSection {
             balanced: ModeProfile::default(),
             performance: ModeProfile::default(),
             turbo: ModeProfile::default(),
-            extra: Map::new(),
         }
     }
 }
@@ -1723,7 +1758,6 @@ impl ProfilesSection {
             && self.balanced.is_default()
             && self.performance.is_default()
             && self.turbo.is_default()
-            && self.extra.is_empty()
     }
 
     pub fn mode(&self, name: &str) -> &ModeProfile {
@@ -1756,13 +1790,11 @@ pub struct ModeProfile {
     pub tuning: ModeTuningProfile,
     #[serde(default, skip_serializing_if = "ModeFanProfile::is_default")]
     pub fan: ModeFanProfile,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl ModeProfile {
     pub fn is_default(&self) -> bool {
-        self.tuning.is_default() && self.fan.is_default() && self.extra.is_empty()
+        self.tuning.is_default() && self.fan.is_default()
     }
 }
 
@@ -1801,8 +1833,6 @@ pub struct ModeTuningProfile {
     pub apply_windows_power_mode: bool,
     #[serde(default, skip_serializing_if = "SparseOverride::is_inherit")]
     pub windows_power_mode: SparseOverride<WindowsPowerMode>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for ModeTuningProfile {
@@ -1823,7 +1853,6 @@ impl Default for ModeTuningProfile {
             gpu_nominal_power_watts: SparseField::Absent,
             apply_windows_power_mode: true,
             windows_power_mode: SparseOverride::Inherit,
-            extra: Map::new(),
         }
     }
 }
@@ -1845,7 +1874,6 @@ impl ModeTuningProfile {
             && self.gpu_nominal_power_watts.is_absent()
             && self.apply_windows_power_mode
             && self.windows_power_mode.is_inherit()
-            && self.extra.is_empty()
     }
 }
 
@@ -1873,8 +1901,8 @@ pub struct ModeFanProfile {
     pub native_filter_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_stages: Option<CompactNativeStageTable>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software_curve_anchors: Option<Value>,
 }
 
 impl Default for ModeFanProfile {
@@ -1890,7 +1918,7 @@ impl Default for ModeFanProfile {
             native_transition_counter: 0xFF,
             native_filter_enabled: true,
             native_stages: None,
-            extra: Map::new(),
+            software_curve_anchors: None,
         }
     }
 }
@@ -1907,7 +1935,7 @@ impl ModeFanProfile {
             && self.native_transition_counter == 0xFF
             && self.native_filter_enabled
             && self.native_stages.is_none()
-            && self.extra.is_empty()
+            && self.software_curve_anchors.is_none()
     }
 }
 
@@ -1987,8 +2015,6 @@ pub struct FactoryModeRecord {
     pub cpu_e_core_max_frequency_mhz: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_gpu_limits: Option<bool>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 /// Verified factory calibration baselines with complete hardware/firmware provenance.
@@ -2062,8 +2088,6 @@ pub struct CalibrationSection {
     pub discovery_cache: Option<EcDiscoveryCache>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub factory_defaults: BTreeMap<String, FactoryModeRecord>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl CalibrationSection {
@@ -2076,7 +2100,6 @@ impl CalibrationSection {
             && self.factory_static_cpu_pl2_watts.is_none()
             && self.discovery_cache.is_none()
             && self.factory_defaults.is_empty()
-            && self.extra.is_empty()
     }
 
     pub fn record_count(&self) -> usize {
@@ -2161,8 +2184,6 @@ pub struct SessionSection {
     pub processor_policy_snapshot: Option<ProcessorPolicySnapshotState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intel_epo_override: Option<IntelEpoOverrideState>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for SessionSection {
@@ -2174,7 +2195,6 @@ impl Default for SessionSection {
             gpu_mode_preference: 1,
             processor_policy_snapshot: None,
             intel_epo_override: None,
-            extra: Map::new(),
         }
     }
 }
@@ -2187,7 +2207,6 @@ impl SessionSection {
             && self.gpu_mode_preference == 1
             && self.processor_policy_snapshot.is_none()
             && self.intel_epo_override.is_none()
-            && self.extra.is_empty()
     }
 }
 
@@ -2299,8 +2318,6 @@ pub struct GameProfile {
     pub cached_artwork_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_landscape_artwork_path: Option<String>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2328,8 +2345,6 @@ pub struct GamesSection {
     pub steam_grid_db_api_key_runtime: Option<SecretString>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<GameProfile>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for GamesSection {
@@ -2345,7 +2360,6 @@ impl Default for GamesSection {
             steam_grid_db_api_key_protected: None,
             steam_grid_db_api_key_runtime: None,
             profiles: Vec::new(),
-            extra: Map::new(),
         }
     }
 }
@@ -2361,7 +2375,6 @@ impl GamesSection {
             && self.artwork_cache_enabled
             && self.steam_grid_db_api_key_protected.is_none()
             && self.profiles.is_empty()
-            && self.extra.is_empty()
     }
 }
 
@@ -2382,8 +2395,6 @@ pub struct LightingSection {
     pub cover: CoverLightingConfig,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub devices: BTreeMap<String, DeviceLightingConfig>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for LightingSection {
@@ -2394,7 +2405,6 @@ impl Default for LightingSection {
             keyboard: KeyboardLightingConfig::default(),
             cover: CoverLightingConfig::default(),
             devices: BTreeMap::new(),
-            extra: Map::new(),
         }
     }
 }
@@ -2406,7 +2416,6 @@ impl LightingSection {
             && self.keyboard.is_default()
             && self.cover.is_default()
             && self.devices.is_empty()
-            && self.extra.is_empty()
     }
 }
 
@@ -2493,8 +2502,6 @@ pub struct KeyboardLightingConfig {
     pub animation_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub painted_keys: Option<BTreeMap<String, String>>,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for KeyboardLightingConfig {
@@ -2528,7 +2535,6 @@ impl Default for KeyboardLightingConfig {
             overlay_auto_color: false,
             animation_name: None,
             painted_keys: None,
-            extra: Map::new(),
         }
     }
 }
@@ -2563,7 +2569,6 @@ impl KeyboardLightingConfig {
             && !self.overlay_auto_color
             && self.animation_name.is_none()
             && self.painted_keys.is_none()
-            && self.extra.is_empty()
     }
 }
 
@@ -2585,8 +2590,6 @@ pub struct CoverLightingConfig {
     pub speed: u32,
     #[serde(default, skip_serializing_if = "is_false")]
     pub sync_with_keyboard: bool,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for CoverLightingConfig {
@@ -2598,7 +2601,6 @@ impl Default for CoverLightingConfig {
             brightness: 100,
             speed: 50,
             sync_with_keyboard: false,
-            extra: Map::new(),
         }
     }
 }
@@ -2611,7 +2613,6 @@ impl CoverLightingConfig {
             && self.brightness == 100
             && self.speed == 50
             && !self.sync_with_keyboard
-            && self.extra.is_empty()
     }
 }
 
@@ -2661,8 +2662,6 @@ pub struct DeviceLightingConfig {
     pub led_colors: BTreeMap<i32, String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub sync_with_keyboard: bool,
-    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
-    pub extra: Map<String, Value>,
 }
 
 impl Default for DeviceLightingConfig {
@@ -2685,7 +2684,6 @@ impl Default for DeviceLightingConfig {
             random_colors: false,
             led_colors: BTreeMap::new(),
             sync_with_keyboard: false,
-            extra: Map::new(),
         }
     }
 }
@@ -2694,7 +2692,7 @@ impl Default for DeviceLightingConfig {
 // Compact fan table conversion helpers
 // ---------------------------------------------------------------------------
 
-/// Legacy v4 software cooling point shape used for import and rollback export.
+/// Compact software cooling point shape used for curve packing and unpacking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct V4SoftwareCoolingPoint {
     pub cpu_temp_c: u16,
@@ -2705,7 +2703,7 @@ pub struct V4SoftwareCoolingPoint {
     pub gpu_target_rpm: Option<u16>,
 }
 
-/// Legacy v4 native EC stage record shape used for import and rollback export.
+/// Compact native EC stage record shape used for stage packing and unpacking.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct V4NativeEcStage {
     pub cpu_rise_c: i32,
@@ -2718,7 +2716,7 @@ pub struct V4NativeEcStage {
     pub filter_enabled: bool,
 }
 
-/// Packs v4 `SoftwareCoolingPoints` into a lossless `CompactFanCurveTable`.
+/// Packs `V4SoftwareCoolingPoint` entries into a lossless `CompactFanCurveTable`.
 pub fn pack_software_curve(
     points: &[V4SoftwareCoolingPoint],
 ) -> Result<CompactFanCurveTable, ConfigError> {
@@ -2778,7 +2776,7 @@ pub fn pack_software_curve(
     })
 }
 
-/// Unpacks a `CompactFanCurveTable` back into exact v4 `SoftwareCoolingPoints`.
+/// Unpacks a `CompactFanCurveTable` back into `V4SoftwareCoolingPoint` entries.
 pub fn unpack_software_curve(
     table: &CompactFanCurveTable,
 ) -> Result<Vec<V4SoftwareCoolingPoint>, ConfigError> {
@@ -2808,7 +2806,7 @@ pub fn unpack_software_curve(
     Ok(out)
 }
 
-/// Packs v4 `NativeStages` plus ceiling overrides into a lossless `CompactNativeStageTable`.
+/// Packs `V4NativeEcStage` entries plus ceiling overrides into a lossless `CompactNativeStageTable`.
 pub fn pack_native_stages(
     stages: &[V4NativeEcStage],
     cpu_ceiling_rpm: Option<u32>,
@@ -2853,7 +2851,7 @@ pub fn pack_native_stages(
     }
 }
 
-/// Unpacked legacy v4 native EC stages plus optional ceiling overrides.
+/// Unpacked native EC stages plus optional ceiling overrides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnpackedNativeStages {
     pub stages: Vec<V4NativeEcStage>,
@@ -2861,7 +2859,7 @@ pub struct UnpackedNativeStages {
     pub gpu_ceiling_rpm: Option<u32>,
 }
 
-/// Unpacks a `CompactNativeStageTable` back into exact v4 `NativeStages` and ceiling overrides.
+/// Unpacks a `CompactNativeStageTable` back into `V4NativeEcStage` entries and ceiling overrides.
 pub fn unpack_native_stages(
     table: &CompactNativeStageTable,
 ) -> Result<UnpackedNativeStages, ConfigError> {
@@ -2888,16 +2886,14 @@ pub fn unpack_native_stages(
 }
 
 // ---------------------------------------------------------------------------
-// Loading, strict SchemaVersion checking, v4 -> v5 migration & backup
+// Loading and strict SchemaVersion checking
 // ---------------------------------------------------------------------------
 
-/// Parses a `preysense.json` string (either `SchemaVersion 5` or `SchemaVersion 4`).
+/// Parses a `SchemaVersion = 5` `preysense.json` string.
 ///
 /// Never mutates disk. Rejects malformed JSON, duplicate `SchemaVersion`, missing version,
-/// `< 4` older versions, and `> 5` future versions.
-pub fn parse_config_str(
-    json: &str,
-) -> Result<(PreySenseConfigV5, Option<ConfigMigrationReport>), ConfigError> {
+/// `< 5` older versions, and `> 5` future versions. Unknown JSON keys are silently ignored.
+pub fn parse_config_str(json: &str) -> Result<PreySenseConfigV5, ConfigError> {
     let text = json.strip_prefix('\u{FEFF}').unwrap_or(json);
     let (schema_version, root_value) = detect_schema_version_and_parse(text)?;
 
@@ -2905,34 +2901,20 @@ pub fn parse_config_str(
         v if v == i64::from(CONFIG_SCHEMA_VERSION) => {
             let mut cfg: PreySenseConfigV5 = serde_json::from_value(root_value)?;
             let _ = cfg.normalize_and_validate()?;
-            Ok((cfg, None))
+            Ok(cfg)
         }
-        v if v == i64::from(LEGACY_CONFIG_SCHEMA_VERSION) => {
-            let Some(root_obj) = root_value.as_object() else {
-                return Err(ConfigError::RootNotObject);
-            };
-            let (cfg, report) = migrate_v4_object(root_obj)?;
-            Ok((cfg, Some(report)))
-        }
-        v if v < i64::from(LEGACY_CONFIG_SCHEMA_VERSION) => {
-            Err(ConfigError::UnsupportedOlderSchema(v))
-        }
+        v if v < i64::from(CONFIG_SCHEMA_VERSION) => Err(ConfigError::UnsupportedOlderSchema(v)),
         v => Err(ConfigError::UnsupportedFutureSchema(v)),
     }
 }
 
 /// Loads `preysense.json` from `path`.
 ///
-/// - Missing file -> returns `(PreySenseConfigV5::default(), None)` without creating any file.
+/// - Missing file -> returns `PreySenseConfigV5::default()` without creating any file.
 /// - Rejected file (malformed/duplicate/missing/older/future) -> returns error without modifying it.
-/// - `SchemaVersion 4` -> validates migrated v5 first, seals any plaintext API key via DPAPI,
-///   saves an **untouched byte-for-byte backup** of the original v4 file, then writes sparse v5
-///   atomically and returns `ConfigMigrationReport` with `backup_path`.
-pub fn load_or_migrate_file(
-    path: &Path,
-) -> Result<(PreySenseConfigV5, Option<ConfigMigrationReport>), ConfigError> {
+pub fn load_or_migrate_file(path: &Path) -> Result<PreySenseConfigV5, ConfigError> {
     if !path.exists() {
-        return Ok((PreySenseConfigV5::default(), None));
+        return Ok(PreySenseConfigV5::default());
     }
 
     let original_bytes = fs::read(path).map_err(|source| ConfigError::Io {
@@ -2943,2200 +2925,7 @@ pub fn load_or_migrate_file(
         ConfigError::MalformedJson(serde::de::Error::custom("file is not valid UTF-8"))
     })?;
 
-    let (mut cfg, mut report) = parse_config_str(raw_text)?;
-
-    // Seal any legacy plaintext SteamGridDB API key carried in memory during v4 import.
-    let mut sealed_key = false;
-    if let Some(secret) = cfg.games.steam_grid_db_api_key_runtime.take() {
-        let mut cache = CredentialCache::new();
-        let protected = cache.seal_plaintext(
-            secret.as_str(),
-            cfg.games.steam_grid_db_api_key_protected.as_deref(),
-        )?;
-        cfg.games.steam_grid_db_api_key_protected = Some(protected);
-        sealed_key = true;
-    }
-
-    if let Some(ref mut rep) = report {
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("preysense");
-        let backup_path = atomic::write_untouched_backup(path, stem, &original_bytes)?;
-        rep.backup_path = Some(backup_path.to_string_lossy().into_owned());
-        if sealed_key {
-            rep.warnings.push(
-                "Legacy plaintext Games.SteamGridDbApiKey was sealed with Windows DPAPI (CurrentUser); original untouched backup retains the source file."
-                    .to_owned(),
-            );
-        }
-        let canonical = cfg.to_pretty_json()?;
-        let prefix = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(CONFIG_FILE_NAME);
-        let _ = atomic::write_atomic(path, canonical.as_bytes(), prefix)?;
-    } else if sealed_key {
-        let canonical = cfg.to_pretty_json()?;
-        let prefix = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(CONFIG_FILE_NAME);
-        let _ = atomic::write_atomic(path, canonical.as_bytes(), prefix)?;
-    }
-
-    Ok((cfg, report))
-}
-
-/// Migrates a parsed `SchemaVersion = 4` JSON string into canonical sparse v5 without touching disk.
-pub fn migrate_v4_str(
-    json: &str,
-) -> Result<(PreySenseConfigV5, ConfigMigrationReport), ConfigError> {
-    let text = json.strip_prefix('\u{FEFF}').unwrap_or(json);
-    let (version, val) = detect_schema_version_and_parse(text)?;
-    if version < i64::from(LEGACY_CONFIG_SCHEMA_VERSION) {
-        return Err(ConfigError::UnsupportedOlderSchema(version));
-    }
-    if version > i64::from(LEGACY_CONFIG_SCHEMA_VERSION) {
-        return Err(ConfigError::UnsupportedFutureSchema(version));
-    }
-    let obj = val.as_object().ok_or(ConfigError::RootNotObject)?;
-    migrate_v4_object(obj)
-}
-
-fn migrate_v4_object(
-    root: &Map<String, Value>,
-) -> Result<(PreySenseConfigV5, ConfigMigrationReport), ConfigError> {
-    let mut cfg = PreySenseConfigV5::default();
-    let mut warnings = Vec::new();
-    let mut unknown_count = 0usize;
-
-    let known_root = [
-        "SchemaVersion",
-        "General",
-        "Display",
-        "Battery",
-        "Session",
-        "Tuning",
-        "Fans",
-        "Lighting",
-        "Overlay",
-        "Games",
-    ];
-    for (k, v) in root {
-        if !known_root.iter().any(|known| known.eq_ignore_ascii_case(k)) {
-            cfg.extra.insert(k.clone(), v.clone());
-            unknown_count += 1;
-        }
-    }
-
-    // General + Hotkeys
-    if let Some(general_obj) = get_ci_obj(root, "General") {
-        if let Some(s) = get_ci_str(general_obj, "Language") {
-            cfg.general.language = s.to_owned();
-        }
-        if let Some(u) = get_ci_u64(general_obj, "TemperatureUnit") {
-            cfg.general.temperature_unit = if u == 1 {
-                TemperatureUnit::Fahrenheit
-            } else {
-                TemperatureUnit::Celsius
-            };
-        } else if let Some(s) = get_ci_str(general_obj, "TemperatureUnit") {
-            cfg.general.temperature_unit = if s.eq_ignore_ascii_case("Fahrenheit") {
-                TemperatureUnit::Fahrenheit
-            } else {
-                TemperatureUnit::Celsius
-            };
-        }
-        if let Some(theme_val) = get_ci(general_obj, "Theme") {
-            match theme_val {
-                Value::Null => cfg.general.theme = DEFAULT_APPLICATION_THEME,
-                v => cfg.general.theme = parse_v4_app_theme_value(v, &mut warnings),
-            }
-        }
-        if let Some(am_val) = get_ci(general_obj, "AccentMode") {
-            cfg.general.accent_mode = parse_accent_mode_value(am_val, &mut warnings);
-        }
-        if let Some(c) = get_ci_str(general_obj, "CustomAccentColor") {
-            cfg.general.custom_accent_color = c.to_owned();
-        }
-        if let Some(ct_val) = get_ci(general_obj, "CustomTheme")
-            && !ct_val.is_null()
-        {
-            match serde_json::from_value::<ApplicationPalette>(ct_val.clone()) {
-                Ok(palette) if themes::is_readable(&palette) => {
-                    cfg.general.custom_theme = Some(palette);
-                }
-                _ => {
-                    warnings.push(
-                        "Invalid or unreadable General.CustomTheme dropped during v4 migration."
-                            .to_owned(),
-                    );
-                }
-            }
-        }
-        if let Some(mk_val) = get_ci(general_obj, "ModeKeyBehavior") {
-            cfg.general.mode_key_behavior = parse_mode_key_behavior(mk_val, &mut warnings);
-        }
-        if let Some(uf_val) = get_ci(general_obj, "UpdateCheckFrequency") {
-            cfg.general.update_check_frequency = parse_update_freq(uf_val, &mut warnings);
-        }
-        if let Some(b) = get_ci_bool(general_obj, "HardwareTuningEnabled") {
-            cfg.general.hardware_tuning_enabled = b;
-        }
-        if let Some(b) = get_ci_bool(general_obj, "DebugLogging") {
-            cfg.general.debug_logging = b;
-        }
-        assign_sparse_string(
-            &mut cfg.general.last_update_check_utc,
-            general_obj,
-            "LastUpdateCheckUtc",
-        );
-        assign_sparse_string(
-            &mut cfg.general.last_update_check_version,
-            general_obj,
-            "LastUpdateCheckVersion",
-        );
-        assign_sparse_string(
-            &mut cfg.general.skipped_update_version,
-            general_obj,
-            "SkippedUpdateVersion",
-        );
-
-        if let Some(hk) = get_ci_obj(general_obj, "Hotkeys") {
-            cfg.hotkeys = import_v4_hotkeys(hk, &mut unknown_count);
-        }
-        copy_unknown_fields(
-            general_obj,
-            &[
-                "Language",
-                "TemperatureUnit",
-                "Theme",
-                "AccentMode",
-                "CustomAccentColor",
-                "CustomTheme",
-                "Hotkeys",
-                "ModeKeyBehavior",
-                "UpdateCheckFrequency",
-                "HardwareTuningEnabled",
-                "DebugLogging",
-                "LastUpdateCheckUtc",
-                "LastUpdateCheckVersion",
-                "SkippedUpdateVersion",
-            ],
-            &mut cfg.general.extra,
-            &mut unknown_count,
-        );
-    }
-
-    // Display
-    if let Some(disp) = get_ci_obj(root, "Display") {
-        if let Some(b) = get_ci_bool(disp, "AutoRefreshRate") {
-            cfg.display.auto_refresh_rate = b;
-        }
-        if let Some(val) = get_ci(disp, "LcdOverdriveSupported") {
-            cfg.display.lcd_overdrive_supported = match val {
-                Value::Null => SparseField::Null,
-                Value::Bool(b) => SparseField::Value(*b),
-                _ => SparseField::Absent,
-            };
-        }
-        if let Some(b) = get_ci_bool(disp, "LcdOverdriveEnabled") {
-            cfg.display.lcd_overdrive_enabled = b;
-        }
-        copy_unknown_fields(
-            disp,
-            &[
-                "AutoRefreshRate",
-                "LcdOverdriveSupported",
-                "LcdOverdriveEnabled",
-            ],
-            &mut cfg.display.extra,
-            &mut unknown_count,
-        );
-    }
-
-    // Battery
-    if let Some(bat) = get_ci_obj(root, "Battery") {
-        if let Some(v) =
-            checked_u32_ci(bat, "UsbPowerOffChargingCutoffPercent", "Battery.UsbPowerOffChargingCutoffPercent")?
-        {
-            cfg.battery.usb_power_off_charging_cutoff_percent = v;
-        }
-        if let Some(b) = get_ci_bool(bat, "ChargeLimitEnabled") {
-            cfg.battery.charge_limit_enabled = b;
-        }
-        assign_sparse_string(
-            &mut cfg.battery.last_calibrated_utc,
-            bat,
-            "LastCalibratedUtc",
-        );
-        if let Some(b) = get_ci_bool(bat, "CalibrationInProgress") {
-            cfg.battery.calibration_in_progress = b;
-        }
-        copy_unknown_fields(
-            bat,
-            &[
-                "UsbPowerOffChargingCutoffPercent",
-                "ChargeLimitEnabled",
-                "LastCalibratedUtc",
-                "CalibrationInProgress",
-            ],
-            &mut cfg.battery.extra,
-            &mut unknown_count,
-        );
-    }
-
-    // Session
-    if let Some(sess) = get_ci_obj(root, "Session") {
-        if let Some(v) = checked_u8_ci(sess, "ActivePowerMode", "Session.ActivePowerMode")? {
-            cfg.session.active_power_mode = v;
-        }
-        if let Some(v) = checked_u8_ci(sess, "AcPowerMode", "Session.AcPowerMode")? {
-            cfg.session.ac_power_mode = v;
-        }
-        if let Some(v) = checked_u8_ci(sess, "BatteryPowerMode", "Session.BatteryPowerMode")? {
-            cfg.session.battery_power_mode = v;
-        }
-        if let Some(v) = checked_u8_ci(sess, "GpuModePreference", "Session.GpuModePreference")? {
-            cfg.session.gpu_mode_preference = v;
-        }
-        copy_unknown_fields(
-            sess,
-            &[
-                "ActivePowerMode",
-                "AcPowerMode",
-                "BatteryPowerMode",
-                "GpuModePreference",
-            ],
-            &mut cfg.session.extra,
-            &mut unknown_count,
-        );
-    }
-
-    // Tuning -> Profiles + Calibration + Session snapshots
-    if let Some(tuning) = get_ci_obj(root, "Tuning") {
-        if let Some(w) = checked_u32_ci(tuning, "GpuBasePowerWatts", "Tuning.GpuBasePowerWatts")? {
-            cfg.calibration.gpu_base_power_watts = Some(w);
-        }
-        if let Some(b) = get_ci_bool(tuning, "Erm4GpuProfilesSupported") {
-            cfg.calibration.erm4_gpu_profiles_supported = Some(b);
-        }
-        if let Some(w) = checked_u32_ci(
-            tuning,
-            "FactoryStaticCpuPl1Watts",
-            "Tuning.FactoryStaticCpuPl1Watts",
-        )? {
-            cfg.calibration.factory_static_cpu_pl1_watts = Some(w);
-        }
-        if let Some(w) = checked_u32_ci(
-            tuning,
-            "FactoryStaticCpuPl2Watts",
-            "Tuning.FactoryStaticCpuPl2Watts",
-        )? {
-            cfg.calibration.factory_static_cpu_pl2_watts = Some(w);
-        }
-        if let Some(fd) = get_ci_obj(tuning, "FactoryDefaults") {
-            for mode_name in CANONICAL_MODE_ORDER {
-                if let Some(mode_obj) = get_ci_obj(fd, mode_name) {
-                    let rec = import_v4_factory_mode(mode_obj, &mut unknown_count)?;
-                    cfg.calibration
-                        .factory_defaults
-                        .insert(mode_name.to_owned(), rec);
-                }
-            }
-            for (k, v) in fd {
-                if !CANONICAL_MODE_ORDER
-                    .iter()
-                    .any(|m| m.eq_ignore_ascii_case(k))
-                    && let Some(mode_obj) = v.as_object()
-                {
-                    let rec = import_v4_factory_mode(mode_obj, &mut unknown_count)?;
-                    cfg.calibration.factory_defaults.insert(k.clone(), rec);
-                }
-            }
-        }
-        if let Some(val) = get_ci(tuning, "AdapterPowerLimitWatts") {
-            cfg.profiles.adapter_power_limit_watts = match val {
-                Value::Null => SparseField::Null,
-                v => match v.as_u64() {
-                    Some(n) => SparseField::Value(u32::try_from(n).map_err(|_| {
-                        validation("Tuning.AdapterPowerLimitWatts", "integer exceeds u32 range")
-                    })?),
-                    None => SparseField::Absent,
-                },
-            };
-        }
-        if let Some(v) = checked_u32_ci(
-            tuning,
-            "AdapterPowerPresetVersion",
-            "Tuning.AdapterPowerPresetVersion",
-        )? {
-            cfg.profiles.adapter_power_preset_version = v;
-        }
-        if let Some(v) = checked_u32_ci(
-            tuning,
-            "AdapterPowerLimitConfirmedWatts",
-            "Tuning.AdapterPowerLimitConfirmedWatts",
-        )? {
-            cfg.profiles.adapter_power_limit_confirmed_watts = Some(v);
-        }
-        if let Some(ctl) = get_ci(tuning, "CpuThermalLimit")
-            && !ctl.is_null()
-        {
-            match serde_json::from_value(ctl.clone()) {
-                Ok(parsed) => cfg.profiles.cpu_thermal_limit = Some(parsed),
-                Err(err) => {
-                    warnings.push(format!(
-                        "Could not import Tuning.CpuThermalLimit ({err}); preserved raw JSON."
-                    ));
-                    cfg.profiles
-                        .extra
-                        .insert("_v4RawCpuThermalLimit".to_owned(), ctl.clone());
-                }
-            }
-        }
-        if let Some(pps) = get_ci(tuning, "ProcessorPolicySnapshot")
-            && !pps.is_null()
-        {
-            match serde_json::from_value(pps.clone()) {
-                Ok(parsed) => cfg.session.processor_policy_snapshot = Some(parsed),
-                Err(err) => {
-                    warnings.push(format!(
-                        "Could not import Tuning.ProcessorPolicySnapshot ({err}); preserved raw JSON."
-                    ));
-                    cfg.session
-                        .extra
-                        .insert("_v4RawProcessorPolicySnapshot".to_owned(), pps.clone());
-                }
-            }
-        }
-        if let Some(epo) = get_ci(tuning, "IntelEpoOverride")
-            && !epo.is_null()
-        {
-            match serde_json::from_value(epo.clone()) {
-                Ok(parsed) => cfg.session.intel_epo_override = Some(parsed),
-                Err(err) => {
-                    warnings.push(format!(
-                        "Could not import Tuning.IntelEpoOverride ({err}); preserved raw JSON."
-                    ));
-                    cfg.session
-                        .extra
-                        .insert("_v4RawIntelEpoOverride".to_owned(), epo.clone());
-                }
-            }
-        }
-
-        for mode_name in CANONICAL_MODE_ORDER {
-            if let Some(mode_obj) = get_ci_obj(tuning, mode_name) {
-                let imported = import_v4_mode_tuning(mode_obj, &mut unknown_count)?;
-                cfg.profiles.mode_mut(mode_name).tuning = imported;
-            }
-        }
-
-        copy_unknown_fields(
-            tuning,
-            &[
-                "GpuBasePowerWatts",
-                "Erm4GpuProfilesSupported",
-                "FactoryStaticCpuPl1Watts",
-                "FactoryStaticCpuPl2Watts",
-                "FactoryDefaults",
-                "AdapterPowerLimitWatts",
-                "AdapterPowerPresetVersion",
-                "AdapterPowerLimitConfirmedWatts",
-                "ProcessorPolicySnapshot",
-                "IntelEpoOverride",
-                "CpuThermalLimit",
-                "Quiet",
-                "Eco",
-                "Balanced",
-                "Performance",
-                "Turbo",
-            ],
-            &mut cfg.profiles.extra,
-            &mut unknown_count,
-        );
-    }
-
-    // Fans -> Profiles + Calibration.FanMaxRpm
-    if let Some(fans) = get_ci_obj(root, "Fans") {
-        if let Some(m) = get_ci_u64(fans, "CustomMethod") {
-            cfg.profiles.custom_method = if m == 1 {
-                FanControlMethod::NativeEc
-            } else {
-                FanControlMethod::Software
-            };
-        }
-        if let Some(val) = get_ci(fans, "InterpolationMode") {
-            cfg.profiles.interpolation_mode = match val {
-                Value::Null => SparseField::Null,
-                v => match v.as_u64() {
-                    Some(n) => SparseField::Value(u32::try_from(n).map_err(|_| {
-                        validation("Fans.InterpolationMode", "integer exceeds u32 range")
-                    })?),
-                    None => SparseField::Absent,
-                },
-            };
-        }
-        if let Some(h) = get_ci_u64(fans, "HysteresisCelsius") {
-            cfg.profiles.hysteresis_celsius =
-                u32::try_from(h).unwrap_or(MAX_HYSTERESIS_CELSIUS).min(MAX_HYSTERESIS_CELSIUS);
-        }
-        if let Some(d) = get_ci_u64(fans, "DecreaseDelaySeconds")
-            && d > 0
-        {
-            warnings.push(format!(
-                "Legacy Fans.DecreaseDelaySeconds ({d} s) was dropped; the falling temperature EMA paces fan ramp-down."
-            ));
-        }
-        if let Some(rm) = get_ci_u64(fans, "SoftwareResponseMode") {
-            cfg.profiles.software_response_mode = match rm {
-                0 => SoftwareFanResponseMode::Fast,
-                2 => SoftwareFanResponseMode::Smooth,
-                _ => SoftwareFanResponseMode::Balanced,
-            };
-        }
-        if let Some(val) = get_ci(fans, "CoolBoostEnabled") {
-            cfg.profiles.cool_boost_enabled = match val {
-                Value::Null => SparseField::Null,
-                Value::Bool(b) => SparseField::Value(*b),
-                _ => SparseField::Absent,
-            };
-        }
-        if let Some(b) = get_ci_bool(fans, "FirmwareLinkedTargets") {
-            cfg.profiles.firmware_linked_targets = b;
-        }
-        if let Some(cal) = get_ci_obj(fans, "Calibration") {
-            let rec = FanCalibrationRecord {
-                cpu_measured_max_rpm: checked_u32_ci(
-                    cal,
-                    "CpuMeasuredMaxRpm",
-                    "Calibration.FanMaxRpm.CpuMeasuredMaxRpm",
-                )?,
-                gpu_measured_max_rpm: checked_u32_ci(
-                    cal,
-                    "GpuMeasuredMaxRpm",
-                    "Calibration.FanMaxRpm.GpuMeasuredMaxRpm",
-                )?,
-                model: get_ci_str(cal, "Model").map(ToOwned::to_owned),
-                bios_version: get_ci_str(cal, "BiosVersion").map(ToOwned::to_owned),
-                ec_version: get_ci_str(cal, "EcVersion").map(ToOwned::to_owned),
-                measured_at_utc: get_ci_str(cal, "MeasuredAtUtc").map(ToOwned::to_owned),
-            };
-            cfg.calibration.provenance = CalibrationProvenance {
-                model: rec.model.clone(),
-                board_product: None,
-                bios_version: rec.bios_version.clone(),
-                ec_version: rec.ec_version.clone(),
-                measured_at_utc: rec.measured_at_utc.clone(),
-            };
-            cfg.calibration.fan_max_rpm = Some(rec);
-            let mut cal_extra = Map::new();
-            copy_unknown_fields(
-                cal,
-                &[
-                    "CpuMeasuredMaxRpm",
-                    "GpuMeasuredMaxRpm",
-                    "Model",
-                    "BiosVersion",
-                    "EcVersion",
-                    "MeasuredAtUtc",
-                ],
-                &mut cal_extra,
-                &mut unknown_count,
-            );
-            if !cal_extra.is_empty() {
-                cfg.profiles
-                    .extra
-                    .insert("_v4FansCalibrationExtra".to_owned(), Value::Object(cal_extra));
-            }
-        }
-
-        for mode_name in CANONICAL_MODE_ORDER {
-            if let Some(mode_obj) = get_ci_obj(fans, mode_name) {
-                cfg.profiles.mode_mut(mode_name).fan =
-                    import_v4_mode_fan(mode_name, mode_obj, &mut warnings, &mut unknown_count)?;
-            }
-        }
-
-        let mut fans_extra = Map::new();
-        copy_unknown_fields(
-            fans,
-            &[
-                "CustomMethod",
-                "InterpolationMode",
-                "HysteresisCelsius",
-                "DecreaseDelaySeconds",
-                "SoftwareResponseMode",
-                "CoolBoostEnabled",
-                "FirmwareLinkedTargets",
-                "Calibration",
-                "Quiet",
-                "Eco",
-                "Balanced",
-                "Performance",
-                "Turbo",
-            ],
-            &mut fans_extra,
-            &mut unknown_count,
-        );
-        if !fans_extra.is_empty() {
-            cfg.profiles
-                .extra
-                .insert("_v4FansExtra".to_owned(), Value::Object(fans_extra));
-        }
-    }
-
-    // Lighting
-    if let Some(lighting) = get_ci_obj(root, "Lighting") {
-        cfg.lighting = import_v4_lighting(lighting, &mut warnings, &mut unknown_count)?;
-    }
-
-    // Overlay
-    if let Some(overlay) = get_ci_obj(root, "Overlay") {
-        cfg.overlay = import_v4_overlay(overlay, &mut warnings, &mut unknown_count)?;
-    }
-
-    // Games
-    if let Some(games) = get_ci_obj(root, "Games") {
-        cfg.games = import_v4_games(games, &mut warnings, &mut unknown_count)?;
-    }
-
-    let mut norm_warnings = cfg.normalize_and_validate()?;
-    warnings.append(&mut norm_warnings);
-
-    let report = ConfigMigrationReport {
-        from_version: LEGACY_CONFIG_SCHEMA_VERSION,
-        to_version: CONFIG_SCHEMA_VERSION,
-        backup_path: None,
-        preserved_unknown_fields: unknown_count,
-        preserved_calibrations: cfg.calibration.record_count(),
-        warnings,
-    };
-    Ok((cfg, report))
-}
-
-// ---------------------------------------------------------------------------
-// SchemaVersion 4 import helpers
-// ---------------------------------------------------------------------------
-
-fn import_v4_hotkeys(hk: &Map<String, Value>, unknown_count: &mut usize) -> HotkeyPreferences {
-    let mut out = HotkeyPreferences::default();
-    assign_sparse_string(&mut out.dashboard, hk, "Dashboard");
-    assign_sparse_string(&mut out.games, hk, "Games");
-    assign_sparse_string(&mut out.overlay, hk, "Overlay");
-    assign_sparse_string(&mut out.eco, hk, "Eco");
-    assign_sparse_string(&mut out.quiet, hk, "Quiet");
-    assign_sparse_string(&mut out.balanced, hk, "Balanced");
-    assign_sparse_string(&mut out.performance, hk, "Performance");
-    assign_sparse_string(&mut out.turbo, hk, "Turbo");
-    assign_sparse_string(&mut out.mode_key, hk, "ModeKey");
-
-    let mut predator = PredatorShortcutKeys::default();
-    if let Some(pk) = get_ci_obj(hk, "PredatorKeys") {
-        if let Some(v) = get_ci_u64(pk, "Games").and_then(|v| u32::try_from(v).ok()) {
-            predator.games = v;
-        }
-        if let Some(v) = get_ci_u64(pk, "Overlay").and_then(|v| u32::try_from(v).ok()) {
-            predator.overlay = v;
-        }
-        if let Some(v) = get_ci_u64(pk, "Eco").and_then(|v| u32::try_from(v).ok()) {
-            predator.eco = v;
-        }
-        if let Some(v) = get_ci_u64(pk, "Quiet").and_then(|v| u32::try_from(v).ok()) {
-            predator.quiet = v;
-        }
-        if let Some(v) = get_ci_u64(pk, "Balanced").and_then(|v| u32::try_from(v).ok()) {
-            predator.balanced = v;
-        }
-        if let Some(v) = get_ci_u64(pk, "Performance").and_then(|v| u32::try_from(v).ok()) {
-            predator.performance = v;
-        }
-        if let Some(v) = get_ci_u64(pk, "Turbo").and_then(|v| u32::try_from(v).ok()) {
-            predator.turbo = v;
-        }
-    }
-
-    // Legacy v3.4.0.7 PredatorEco..PredatorTurbo permutation migration.
-    let legacy = [
-        get_ci_u64(hk, "PredatorEco").map_or(Some(1u32), |v| u32::try_from(v).ok()),
-        get_ci_u64(hk, "PredatorQuiet").map_or(Some(2u32), |v| u32::try_from(v).ok()),
-        get_ci_u64(hk, "PredatorBalanced").map_or(Some(3u32), |v| u32::try_from(v).ok()),
-        get_ci_u64(hk, "PredatorPerformance").map_or(Some(4u32), |v| u32::try_from(v).ok()),
-        get_ci_u64(hk, "PredatorTurbo").map_or(Some(5u32), |v| u32::try_from(v).ok()),
-    ];
-    if let [Some(a), Some(b), Some(c), Some(d), Some(e)] = legacy {
-        let legacy_vals = [a, b, c, d, e];
-        let mut sorted = legacy_vals;
-        sorted.sort_unstable();
-        if predator.is_default() && sorted == [1, 2, 3, 4, 5] && legacy_vals != [1, 2, 3, 4, 5] {
-            predator.eco = 0x30 + legacy_vals[0];
-            predator.quiet = 0x30 + legacy_vals[1];
-            predator.balanced = 0x30 + legacy_vals[2];
-            predator.performance = 0x30 + legacy_vals[3];
-            predator.turbo = 0x30 + legacy_vals[4];
-        }
-    }
-    out.predator_keys = predator;
-
-    copy_unknown_fields(
-        hk,
-        &[
-            "Dashboard",
-            "Games",
-            "Overlay",
-            "Eco",
-            "Quiet",
-            "Balanced",
-            "Performance",
-            "Turbo",
-            "ModeKey",
-            "PredatorKeys",
-            "PredatorEco",
-            "PredatorQuiet",
-            "PredatorBalanced",
-            "PredatorPerformance",
-            "PredatorTurbo",
-        ],
-        &mut out.extra,
-        unknown_count,
-    );
-    out
-}
-
-fn import_v4_mode_tuning(
-    obj: &Map<String, Value>,
-    unknown_count: &mut usize,
-) -> Result<ModeTuningProfile, ConfigError> {
-    let mut out = ModeTuningProfile::default();
-    if let Some(b) = get_ci_bool(obj, "ApplyCpuLimits") {
-        out.apply_cpu_limits = b;
-    }
-    assign_sparse_override_saturating_u32(&mut out.cpu_pl1_watts, obj, "CpuPl1Watts");
-    assign_sparse_override_saturating_u32(&mut out.cpu_pl2_watts, obj, "CpuPl2Watts");
-    assign_sparse_override_checked(&mut out.tau_seconds, obj, "CpuTurboTimeLimitSeconds", "Tuning.CpuTurboTimeLimitSeconds", |v| {
-        u32::try_from(v).ok()
-    })?;
-    if let Some(b) = get_ci_bool(obj, "ApplyCpuBoost") {
-        out.apply_cpu_boost = b;
-    }
-    assign_sparse_override_checked(&mut out.cpu_boost_mode, obj, "CpuBoostMode", "Tuning.CpuBoostMode", |v| {
-        u8::try_from(v).ok()
-    })?;
-    if let Some(val) = get_ci(obj, "CpuBoost") {
-        out.legacy_cpu_boost = match val {
-            Value::Null => SparseField::Null,
-            Value::Bool(b) => SparseField::Value(*b),
-            _ => SparseField::Absent,
-        };
-    }
-    if let Some(b) = get_ci_bool(obj, "ApplyCpuProcessorPolicy") {
-        out.apply_cpu_processor_policy = b;
-    }
-    assign_sparse_override_checked(
-        &mut out.cpu_p_core_max_frequency_mhz,
-        obj,
-        "CpuPCoreMaxFrequencyMhz",
-        "Tuning.CpuPCoreMaxFrequencyMhz",
-        |v| u32::try_from(v).ok(),
-    )?;
-    assign_sparse_override_checked(
-        &mut out.cpu_e_core_max_frequency_mhz,
-        obj,
-        "CpuECoreMaxFrequencyMhz",
-        "Tuning.CpuECoreMaxFrequencyMhz",
-        |v| u32::try_from(v).ok(),
-    )?;
-    if let Some(b) = get_ci_bool(obj, "ApplyGpuLimits") {
-        out.apply_gpu_limits = b;
-    }
-    assign_sparse_override_checked(
-        &mut out.gpu_power_cap_watts,
-        obj,
-        "GpuPowerCapWatts",
-        "Tuning.GpuPowerCapWatts",
-        |v| u32::try_from(v).ok(),
-    )?;
-    if let Some(val) = get_ci(obj, "GpuNominalPowerWatts") {
-        out.gpu_nominal_power_watts = match val {
-            Value::Null => SparseField::Null,
-            v => match v.as_u64() {
-                Some(n) => SparseField::Value(u32::try_from(n).map_err(|_| {
-                    validation("Tuning.GpuNominalPowerWatts", "integer exceeds u32 range")
-                })?),
-                None => SparseField::Absent,
-            },
-        };
-    }
-    if let Some(b) = get_ci_bool(obj, "ApplyWindowsPowerMode") {
-        out.apply_windows_power_mode = b;
-    }
-    if let Some(val) = get_ci(obj, "WindowsPowerMode") {
-        out.windows_power_mode = match val {
-            Value::Null => SparseOverride::ExplicitNull,
-            v => {
-                let parsed = parse_windows_power_mode(v);
-                if parsed == Some(WindowsPowerMode::Unchanged) {
-                    out.apply_windows_power_mode = false;
-                }
-                parsed.map_or(SparseOverride::Inherit, SparseOverride::Value)
-            }
-        };
-    }
-
-    // Legacy CpuBoost -> CpuBoostMode promotion matching C# NormalizeModeTuning.
-    if matches!(
-        out.cpu_boost_mode,
-        SparseOverride::Inherit | SparseOverride::ExplicitNull
-    ) && let SparseField::Value(legacy) = out.legacy_cpu_boost
-    {
-        out.cpu_boost_mode = SparseOverride::Value(u8::from(legacy));
-    }
-
-    copy_unknown_fields(
-        obj,
-        &[
-            "ApplyCpuLimits",
-            "CpuPl1Watts",
-            "CpuPl2Watts",
-            "CpuTurboTimeLimitSeconds",
-            "ApplyCpuBoost",
-            "CpuBoostMode",
-            "CpuBoost",
-            "ApplyCpuProcessorPolicy",
-            "CpuPCoreMaxFrequencyMhz",
-            "CpuECoreMaxFrequencyMhz",
-            "ApplyGpuLimits",
-            "GpuPowerCapWatts",
-            "GpuNominalPowerWatts",
-            "ApplyWindowsPowerMode",
-            "WindowsPowerMode",
-        ],
-        &mut out.extra,
-        unknown_count,
-    );
-    Ok(out)
-}
-
-fn import_v4_factory_mode(
-    obj: &Map<String, Value>,
-    unknown_count: &mut usize,
-) -> Result<FactoryModeRecord, ConfigError> {
-    let mut rec = FactoryModeRecord {
-        apply_cpu_limits: get_ci_bool(obj, "ApplyCpuLimits").unwrap_or(false),
-        cpu_pl1_watts: checked_u32_ci(obj, "CpuPl1Watts", "Calibration.FactoryDefaults.CpuPl1Watts")?,
-        cpu_pl2_watts: checked_u32_ci(obj, "CpuPl2Watts", "Calibration.FactoryDefaults.CpuPl2Watts")?,
-        tau_seconds: checked_u32_ci(obj, "CpuTurboTimeLimitSeconds", "Calibration.FactoryDefaults.TauSeconds")?,
-        cpu_boost_mode: checked_u8_ci(obj, "CpuBoostMode", "Calibration.FactoryDefaults.CpuBoostMode")?,
-        legacy_cpu_boost: get_ci_bool(obj, "CpuBoost"),
-        gpu_nominal_power_watts: checked_u32_ci(obj, "GpuNominalPowerWatts", "Calibration.FactoryDefaults.GpuNominalPowerWatts")?,
-        gpu_power_cap_watts: checked_u32_ci(obj, "GpuPowerCapWatts", "Calibration.FactoryDefaults.GpuPowerCapWatts")?,
-        apply_windows_power_mode: get_ci_bool(obj, "ApplyWindowsPowerMode").unwrap_or(true),
-        windows_power_mode: get_ci(obj, "WindowsPowerMode").and_then(parse_windows_power_mode),
-        apply_cpu_boost: get_ci_bool(obj, "ApplyCpuBoost"),
-        apply_cpu_processor_policy: get_ci_bool(obj, "ApplyCpuProcessorPolicy"),
-        cpu_p_core_max_frequency_mhz: checked_u32_ci(obj, "CpuPCoreMaxFrequencyMhz", "Calibration.FactoryDefaults.CpuPCoreMaxFrequencyMhz")?,
-        cpu_e_core_max_frequency_mhz: checked_u32_ci(obj, "CpuECoreMaxFrequencyMhz", "Calibration.FactoryDefaults.CpuECoreMaxFrequencyMhz")?,
-        apply_gpu_limits: get_ci_bool(obj, "ApplyGpuLimits"),
-        extra: Map::new(),
-    };
-    if rec.cpu_boost_mode.is_none()
-        && let Some(b) = rec.legacy_cpu_boost
-    {
-        rec.cpu_boost_mode = Some(u8::from(b));
-    }
-    copy_unknown_fields(
-        obj,
-        &[
-            "ApplyCpuLimits",
-            "CpuPl1Watts",
-            "CpuPl2Watts",
-            "CpuTurboTimeLimitSeconds",
-            "CpuBoostMode",
-            "CpuBoost",
-            "GpuNominalPowerWatts",
-            "GpuPowerCapWatts",
-            "ApplyWindowsPowerMode",
-            "WindowsPowerMode",
-            "ApplyCpuBoost",
-            "ApplyCpuProcessorPolicy",
-            "CpuPCoreMaxFrequencyMhz",
-            "CpuECoreMaxFrequencyMhz",
-            "ApplyGpuLimits",
-        ],
-        &mut rec.extra,
-        unknown_count,
-    );
-    Ok(rec)
-}
-
-fn import_v4_mode_fan(
-    mode_name: &str,
-    obj: &Map<String, Value>,
-    warnings: &mut Vec<String>,
-    unknown_count: &mut usize,
-) -> Result<ModeFanProfile, ConfigError> {
-    let mut fan = ModeFanProfile::default();
-    if let Some(m) = get_ci_u64(obj, "ControlMode") {
-        fan.control_mode = match m {
-            1 => FanControlMode::Max,
-            2 => FanControlMode::Custom,
-            _ => FanControlMode::Auto,
-        };
-    }
-    assign_sparse_override_checked(
-        &mut fan.wmi_cpu_boost_percent,
-        obj,
-        "WmiCpuBoostPercent",
-        "Fans.WmiCpuBoostPercent",
-        |v| u32::try_from(v).ok(),
-    )?;
-    assign_sparse_override_checked(
-        &mut fan.wmi_gpu_boost_percent,
-        obj,
-        "WmiGpuBoostPercent",
-        "Fans.WmiGpuBoostPercent",
-        |v| u32::try_from(v).ok(),
-    )?;
-
-    if let Some(arr) = get_ci(obj, "SoftwareCoolingPoints").and_then(Value::as_array) {
-        let mut pts = Vec::with_capacity(arr.len());
-        let mut valid = !arr.is_empty();
-        for item in arr {
-            let Some(p) = item.as_object() else {
-                valid = false;
-                break;
-            };
-            let Some(cpu_t) = get_ci_u64(p, "CpuTempC").and_then(|v| u16::try_from(v).ok()) else {
-                valid = false;
-                break;
-            };
-            let Some(gpu_t) = get_ci_u64(p, "GpuTempC").and_then(|v| u16::try_from(v).ok()) else {
-                valid = false;
-                break;
-            };
-            let cool = match get_ci_u64(p, "CoolingPercent") {
-                Some(v) => match u16::try_from(v) {
-                    Ok(c) => c,
-                    Err(_) => {
-                        valid = false;
-                        break;
-                    }
-                },
-                None => 0,
-            };
-            let gpu_cool = match get_ci_u64(p, "GpuCoolingPercent") {
-                Some(v) => match u16::try_from(v) {
-                    Ok(c) => Some(c),
-                    Err(_) => {
-                        valid = false;
-                        break;
-                    }
-                },
-                None => None,
-            };
-            let cpu_rpm = match get_ci_u64(p, "CpuTargetRpm") {
-                Some(v) => match u16::try_from(v) {
-                    Ok(r) => Some(r),
-                    Err(_) => {
-                        valid = false;
-                        break;
-                    }
-                },
-                None => None,
-            };
-            let gpu_rpm = match get_ci_u64(p, "GpuTargetRpm") {
-                Some(v) => match u16::try_from(v) {
-                    Ok(r) => Some(r),
-                    Err(_) => {
-                        valid = false;
-                        break;
-                    }
-                },
-                None => None,
-            };
-            pts.push(V4SoftwareCoolingPoint {
-                cpu_temp_c: cpu_t,
-                gpu_temp_c: gpu_t,
-                cooling_percent: cool,
-                gpu_cooling_percent: gpu_cool,
-                cpu_target_rpm: cpu_rpm,
-                gpu_target_rpm: gpu_rpm,
-            });
-        }
-        if valid {
-            match pack_software_curve(&pts) {
-                Ok(table) if validate_compact_fan_curve(&table).is_ok() => {
-                    fan.software_curve = Some(table);
-                }
-                _ => {
-                    warnings.push(format!(
-                        "Fans.{mode_name}.SoftwareCoolingPoints was invalid and omitted."
-                    ));
-                }
-            }
-        } else {
-            warnings.push(format!(
-                "Fans.{mode_name}.SoftwareCoolingPoints was invalid and omitted."
-            ));
-        }
-    }
-
-    if let Some(arr) = get_ci(obj, "UnifiedNativePoints").and_then(Value::as_array) {
-        let mut rows = Vec::with_capacity(arr.len());
-        for item in arr {
-            if let Some(p) = item.as_object() {
-                let temp = get_ci_i64(p, "TempC")
-                    .and_then(|v| i32::try_from(v).ok())
-                    .unwrap_or(0)
-                    .clamp(1, i32::from(DISABLED_TRIP_CELSIUS) - 1);
-                let boost = get_ci_i64(p, "BoostPercent")
-                    .and_then(|v| i32::try_from(v).ok())
-                    .unwrap_or(0)
-                    .clamp(0, 100);
-                let rpm = get_ci_i64(p, "TargetRpm")
-                    .map_or(-1, |v| v.clamp(0, i64::from(u16::MAX)) as i32);
-                rows.push([temp, boost, rpm]);
-            }
-        }
-        if !rows.is_empty() {
-            fan.unified_native_points = Some(CompactFanPointTable {
-                columns: [
-                    "TempC".to_owned(),
-                    "BoostPct".to_owned(),
-                    "TargetRpm".to_owned(),
-                ],
-                rows,
-            });
-        }
-    }
-
-    if let Some(v) = get_ci_u64(obj, "NativeLeadInPercent") {
-        fan.native_lead_in_percent = u32::try_from(v).unwrap_or(100).min(100);
-    }
-    if let Some(v) = get_ci_u64(obj, "NativeHysteresisCelsius") {
-        fan.native_hysteresis_celsius =
-            u32::try_from(v).unwrap_or(MAX_HYSTERESIS_CELSIUS).min(MAX_HYSTERESIS_CELSIUS);
-    }
-    if let Some(v) = get_ci_u64(obj, "NativeTransitionCounter") {
-        fan.native_transition_counter = u32::try_from(v).unwrap_or(0xFF).min(0xFF);
-    }
-    if let Some(b) = get_ci_bool(obj, "NativeFilterEnabled") {
-        fan.native_filter_enabled = b;
-    }
-
-    let cpu_ceil = checked_u32_ci(
-        obj,
-        "NativeCustomCpuCeilingRpm",
-        "Fans.NativeCustomCpuCeilingRpm",
-    )?;
-    let gpu_ceil = checked_u32_ci(
-        obj,
-        "NativeCustomGpuCeilingRpm",
-        "Fans.NativeCustomGpuCeilingRpm",
-    )?;
-
-    if let Some(arr) = get_ci(obj, "NativeStages").and_then(Value::as_array) {
-        let mut stages = Vec::with_capacity(arr.len());
-        for item in arr {
-            if let Some(s) = item.as_object() {
-                stages.push(V4NativeEcStage {
-                    cpu_rise_c: checked_i32_ci(s, "CpuRiseC", "Fans.NativeStages.CpuRiseC")?
-                        .unwrap_or(0),
-                    cpu_fall_c: checked_i32_ci(s, "CpuFallC", "Fans.NativeStages.CpuFallC")?
-                        .unwrap_or(0),
-                    gpu_rise_c: checked_i32_ci(s, "GpuRiseC", "Fans.NativeStages.GpuRiseC")?
-                        .unwrap_or(0),
-                    gpu_fall_c: checked_i32_ci(s, "GpuFallC", "Fans.NativeStages.GpuFallC")?
-                        .unwrap_or(0),
-                    cpu_target_rpm: checked_i32_ci(
-                        s,
-                        "CpuTargetRpm",
-                        "Fans.NativeStages.CpuTargetRpm",
-                    )?
-                    .unwrap_or(0),
-                    gpu_target_rpm: checked_i32_ci(
-                        s,
-                        "GpuTargetRpm",
-                        "Fans.NativeStages.GpuTargetRpm",
-                    )?
-                    .unwrap_or(0),
-                    transition_counter: checked_i32_ci(
-                        s,
-                        "TransitionCounter",
-                        "Fans.NativeStages.TransitionCounter",
-                    )?
-                    .unwrap_or(3),
-                    filter_enabled: get_ci_bool(s, "FilterEnabled").unwrap_or(true),
-                });
-            }
-        }
-        if !stages.is_empty() {
-            fan.native_stages = Some(pack_native_stages(&stages, cpu_ceil, gpu_ceil));
-        } else if cpu_ceil.is_some() || gpu_ceil.is_some() {
-            fan.native_stages = Some(pack_native_stages(&[], cpu_ceil, gpu_ceil));
-        }
-    } else if cpu_ceil.is_some() || gpu_ceil.is_some() {
-        fan.native_stages = Some(pack_native_stages(&[], cpu_ceil, gpu_ceil));
-    }
-
-    // Match C# FanCurveProfile.Load: clamp transition counter to 1..=0xFF when native tables exist.
-    if fan.unified_native_points.is_some()
-        || fan
-            .native_stages
-            .as_ref()
-            .is_some_and(|t| !t.rows.is_empty())
-    {
-        fan.native_transition_counter = fan.native_transition_counter.clamp(1, 0xFF);
-    }
-
-    copy_unknown_fields(
-        obj,
-        &[
-            "ControlMode",
-            "WmiCpuBoostPercent",
-            "WmiGpuBoostPercent",
-            "SoftwareCoolingPoints",
-            "UnifiedNativePoints",
-            "NativeLeadInPercent",
-            "NativeHysteresisCelsius",
-            "NativeTransitionCounter",
-            "NativeFilterEnabled",
-            "NativeStages",
-            "NativeCustomCpuCeilingRpm",
-            "NativeCustomGpuCeilingRpm",
-        ],
-        &mut fan.extra,
-        unknown_count,
-    );
-    Ok(fan)
-}
-
-fn import_v4_lighting(
-    obj: &Map<String, Value>,
-    warnings: &mut Vec<String>,
-    unknown_count: &mut usize,
-) -> Result<LightingSection, ConfigError> {
-    let mut out = LightingSection::default();
-    if let Some(b) = checked_u32_ci(obj, "ModeBrightness", "Lighting.ModeBrightness")? {
-        out.mode_brightness = b;
-    }
-
-    // Merge global PowerModeColors deterministically (global -> Keyboard -> Devices sorted by ID).
-    let mut merged_colors = BTreeMap::<String, String>::new();
-    if let Some(pmc) = get_ci_obj(obj, "PowerModeColors") {
-        merge_power_mode_colors(&mut merged_colors, pmc);
-    }
-
-    if let Some(kb) = get_ci_obj(obj, "Keyboard") {
-        if let Some(pmc) = get_ci_obj(kb, "PowerModeColors") {
-            merge_power_mode_colors(&mut merged_colors, pmc);
-        }
-        match serde_json::from_value::<KeyboardLightingConfig>(Value::Object(kb.clone())) {
-            Ok(parsed) => {
-                out.keyboard = parsed;
-                out.keyboard.extra.remove("PowerModeColors");
-            }
-            Err(err) => {
-                warnings.push(format!(
-                    "Could not import Lighting.Keyboard ({err}); preserved raw JSON."
-                ));
-                out.extra
-                    .insert("_v4RawKeyboard".to_owned(), Value::Object(kb.clone()));
-            }
-        }
-    }
-    if let Some(cover) = get_ci_obj(obj, "Cover") {
-        match serde_json::from_value::<CoverLightingConfig>(Value::Object(cover.clone())) {
-            Ok(parsed) => {
-                out.cover = parsed;
-            }
-            Err(err) => {
-                warnings.push(format!(
-                    "Could not import Lighting.Cover ({err}); preserved raw JSON."
-                ));
-                out.extra
-                    .insert("_v4RawCover".to_owned(), Value::Object(cover.clone()));
-            }
-        }
-    }
-    if let Some(devs) = get_ci_obj(obj, "Devices") {
-        let mut keys: Vec<&String> = devs.keys().collect();
-        keys.sort();
-        for key in keys {
-            if let Some(dev_obj) = devs[key].as_object() {
-                if let Some(pmc) = get_ci_obj(dev_obj, "PowerModeColors") {
-                    merge_power_mode_colors(&mut merged_colors, pmc);
-                }
-                match serde_json::from_value::<DeviceLightingConfig>(Value::Object(dev_obj.clone()))
-                {
-                    Ok(mut parsed) => {
-                        parsed.extra.remove("PowerModeColors");
-                        out.devices.insert(key.clone(), parsed);
-                    }
-                    Err(err) => {
-                        warnings.push(format!(
-                            "Could not import Lighting.Devices.{key} ({err}); preserved raw JSON."
-                        ));
-                        out.extra.insert(
-                            format!("_v4RawDevice_{key}"),
-                            Value::Object(dev_obj.clone()),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    out.power_mode_colors = only_custom_mode_colors(&merged_colors);
-
-    copy_unknown_fields(
-        obj,
-        &[
-            "ModeBrightness",
-            "PowerModeColors",
-            "Keyboard",
-            "Cover",
-            "Devices",
-        ],
-        &mut out.extra,
-        unknown_count,
-    );
-    Ok(out)
-}
-
-fn import_v4_overlay(
-    obj: &Map<String, Value>,
-    warnings: &mut Vec<String>,
-    unknown_count: &mut usize,
-) -> Result<OverlayPreferences, ConfigError> {
-    let mut out = OverlayPreferences::default();
-    if let Some(t) = get_ci(obj, "Theme") {
-        out.theme = parse_overlay_theme(t, warnings);
-    }
-    if let Some(b) = get_ci_bool(obj, "Enabled") {
-        out.enabled = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowFps") {
-        out.show_fps = b;
-    }
-    if let Some(v) = checked_u32_ci(obj, "ScalePercent", "Overlay.ScalePercent")? {
-        out.scale_percent = v;
-    }
-    if let Some(v) = checked_u32_ci(
-        obj,
-        "BackgroundOpacityPercent",
-        "Overlay.BackgroundOpacityPercent",
-    )? {
-        out.background_opacity_percent = v;
-    }
-    if let Some(v) = checked_u32_ci(obj, "TextOpacityPercent", "Overlay.TextOpacityPercent")? {
-        out.text_opacity_percent = v;
-    }
-    if let Some(s) = get_ci_str(obj, "BackgroundColorHex") {
-        out.background_color_hex = s.to_owned();
-    }
-    if let Some(s) = get_ci_str(obj, "CpuTextColorHex") {
-        out.cpu_text_color_hex = s.to_owned();
-    }
-    if let Some(s) = get_ci_str(obj, "GpuTextColorHex") {
-        out.gpu_text_color_hex = s.to_owned();
-    }
-    if let Some(v) = checked_u32_ci(obj, "CornerRadiusPixels", "Overlay.CornerRadiusPixels")? {
-        out.corner_radius_pixels = v;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowBackgroundShading") {
-        out.show_background_shading = b;
-    }
-    if let Some(s) = get_ci_str(obj, "PositionHorizontal") {
-        out.position_horizontal = s.to_owned();
-    }
-    if let Some(s) = get_ci_str(obj, "PositionVertical") {
-        out.position_vertical = s.to_owned();
-    }
-    if let Some(v) = checked_i32_ci(obj, "Anchor", "Overlay.Anchor")? {
-        out.anchor = v;
-    }
-    if let Some(v) = checked_i32_ci(obj, "OffsetX", "Overlay.OffsetX")? {
-        out.offset_x = v;
-    }
-    if let Some(v) = checked_i32_ci(obj, "OffsetY", "Overlay.OffsetY")? {
-        out.offset_y = v;
-    }
-    if let Some(v) = get_ci(obj, "Orientation") {
-        out.orientation = match v {
-            Value::Number(n) if n.as_u64() == Some(1) => OverlayOrientation::Vertical,
-            Value::String(s) if s.eq_ignore_ascii_case("Vertical") => OverlayOrientation::Vertical,
-            _ => OverlayOrientation::Horizontal,
-        };
-    }
-    if let Some(v) = checked_u32_ci(obj, "Columns", "Overlay.Columns")? {
-        out.columns = v;
-    }
-    if let Some(v) = checked_u32_ci(obj, "Rows", "Overlay.Rows")? {
-        out.rows = v;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowHeaders") {
-        out.show_headers = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowLabels") {
-        out.show_labels = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowCpuMetrics") {
-        out.show_cpu_metrics = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowGpuMetrics") {
-        out.show_gpu_metrics = b;
-    }
-    if let Some(v) = checked_u32_ci(obj, "EntryGapPixels", "Overlay.EntryGapPixels")? {
-        out.entry_gap_pixels = v;
-    }
-    if let Some(arr) = get_ci(obj, "Slots").and_then(Value::as_array) {
-        let mut slots = Vec::with_capacity(arr.len());
-        for s in arr.iter().filter_map(Value::as_object) {
-            slots.push(OverlaySlot {
-                row: checked_i32_ci(s, "Row", "Overlay.Slots.Row")?,
-                column: checked_i32_ci(s, "Column", "Overlay.Slots.Column")?,
-                cpu_metric: get_ci_str(s, "CpuMetric").unwrap_or("None").to_owned(),
-                gpu_metric: get_ci_str(s, "GpuMetric").unwrap_or("None").to_owned(),
-                show_graph: get_ci_bool(s, "ShowGraph").unwrap_or(false),
-            });
-        }
-        out.slots = slots;
-    }
-
-    copy_unknown_fields(
-        obj,
-        &[
-            "Theme",
-            "Enabled",
-            "ShowFps",
-            "ScalePercent",
-            "BackgroundOpacityPercent",
-            "TextOpacityPercent",
-            "BackgroundColorHex",
-            "CpuTextColorHex",
-            "GpuTextColorHex",
-            "CornerRadiusPixels",
-            "ShowBackgroundShading",
-            "PositionHorizontal",
-            "PositionVertical",
-            "Anchor",
-            "OffsetX",
-            "OffsetY",
-            "Orientation",
-            "Columns",
-            "Rows",
-            "ShowHeaders",
-            "ShowLabels",
-            "ShowCpuMetrics",
-            "ShowGpuMetrics",
-            "EntryGapPixels",
-            "Slots",
-        ],
-        &mut out.extra,
-        unknown_count,
-    );
-    Ok(out)
-}
-
-fn import_v4_games(
-    obj: &Map<String, Value>,
-    warnings: &mut Vec<String>,
-    unknown_count: &mut usize,
-) -> Result<GamesSection, ConfigError> {
-    let mut out = GamesSection::default();
-    if let Some(b) = get_ci_bool(obj, "Enabled") {
-        out.enabled = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowPerformanceModeControl") {
-        out.show_performance_mode_control = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowCpuBoostControl") {
-        out.show_cpu_boost_control = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowCpuPowerLimitControl") {
-        out.show_cpu_power_limit_control = b;
-    }
-    if let Some(b) = get_ci_bool(obj, "ShowGpuPowerLimitControl") {
-        out.show_gpu_power_limit_control = b;
-    }
-    if let Some(arr) = get_ci(obj, "ScanDirectories").and_then(Value::as_array) {
-        out.scan_directories = arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(ToOwned::to_owned)
-            .collect();
-    }
-    if let Some(b) = get_ci_bool(obj, "ArtworkCacheEnabled") {
-        out.artwork_cache_enabled = b;
-    }
-    if let Some(p) = get_ci_str(obj, "SteamGridDbApiKeyProtected")
-        && !p.trim().is_empty()
-    {
-        out.steam_grid_db_api_key_protected = Some(p.trim().to_owned());
-    }
-    // Capture legacy plaintext key strictly in memory (sealed via DPAPI on file load; never persisted).
-    if let Some(plain) = get_ci_str(obj, "SteamGridDbApiKey")
-        && !plain.trim().is_empty()
-    {
-        out.steam_grid_db_api_key_runtime = Some(SecretString::new(plain.trim().to_owned()));
-        warnings.push(
-            "Detected legacy plaintext Games.SteamGridDbApiKey; it will never be written back unencrypted."
-                .to_owned(),
-        );
-    }
-    if let Some(arr) = get_ci(obj, "Profiles").and_then(Value::as_array) {
-        for item in arr {
-            if let Some(p) = item.as_object() {
-                out.profiles.push(import_v4_game_profile(p, unknown_count)?);
-            }
-        }
-    }
-
-    copy_unknown_fields(
-        obj,
-        &[
-            "Enabled",
-            "ShowPerformanceModeControl",
-            "ShowCpuBoostControl",
-            "ShowCpuPowerLimitControl",
-            "ShowGpuPowerLimitControl",
-            "ScanDirectories",
-            "ArtworkCacheEnabled",
-            "SteamGridDbApiKey",
-            "SteamGridDbApiKeyProtected",
-            "Profiles",
-        ],
-        &mut out.extra,
-        unknown_count,
-    );
-    Ok(out)
-}
-
-fn import_v4_game_profile(
-    obj: &Map<String, Value>,
-    unknown_count: &mut usize,
-) -> Result<GameProfile, ConfigError> {
-    let mut profile = GameProfile {
-        id: get_ci_str(obj, "Id").unwrap_or("").to_owned(),
-        executable_path: get_ci_str(obj, "ExecutablePath").unwrap_or("").to_owned(),
-        display_name: get_ci_str(obj, "DisplayName").unwrap_or("").to_owned(),
-        power_mode: checked_u8_ci(obj, "PowerMode", "Games.Profiles.PowerMode")?.unwrap_or(5),
-        enabled: get_ci_bool(obj, "Enabled").unwrap_or(true),
-        is_favorite: get_ci_bool(obj, "IsFavorite").unwrap_or(false),
-        date_added_utc: get_ci_str(obj, "DateAddedUtc").map(ToOwned::to_owned),
-        last_played_utc: get_ci_str(obj, "LastPlayedUtc").map(ToOwned::to_owned),
-        apply_windows_power_mode: get_ci_bool(obj, "ApplyWindowsPowerMode").unwrap_or(false),
-        windows_power_mode: get_ci(obj, "WindowsPowerMode").and_then(parse_windows_power_mode),
-        apply_fan_override: get_ci_bool(obj, "ApplyFanOverride").unwrap_or(false),
-        fan_mode: match get_ci_u64(obj, "FanMode") {
-            Some(1) => FanControlMode::Max,
-            Some(2) => FanControlMode::Custom,
-            _ => FanControlMode::Auto,
-        },
-        apply_cpu_limits: get_ci_bool(obj, "ApplyCpuLimits").unwrap_or(false),
-        cpu_pl1_watts: get_ci_u64(obj, "CpuPl1Watts").map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
-        cpu_pl2_watts: get_ci_u64(obj, "CpuPl2Watts").map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
-        tau_seconds: checked_u32_ci(obj, "TauSeconds", "Games.Profiles.TauSeconds")?,
-        apply_gpu_limits: get_ci_bool(obj, "ApplyGpuLimits").unwrap_or(false),
-        gpu_power_cap_watts: checked_u32_ci(
-            obj,
-            "GpuPowerCapWatts",
-            "Games.Profiles.GpuPowerCapWatts",
-        )?,
-        apply_cpu_boost: get_ci_bool(obj, "ApplyCpuBoost").unwrap_or(false),
-        cpu_boost_mode: checked_u8_ci(obj, "CpuBoostMode", "Games.Profiles.CpuBoostMode")?,
-        apply_cpu_processor_policy: get_ci_bool(obj, "ApplyCpuProcessorPolicy").unwrap_or(false),
-        cpu_p_core_max_frequency_mhz: checked_u32_ci(
-            obj,
-            "CpuPCoreMaxFrequencyMhz",
-            "Games.Profiles.FrequencyMhz",
-        )?,
-        cpu_e_core_max_frequency_mhz: checked_u32_ci(
-            obj,
-            "CpuECoreMaxFrequencyMhz",
-            "Games.Profiles.FrequencyMhz",
-        )?,
-        runtime_executables: get_ci(obj, "RuntimeExecutables")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(ToOwned::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
-        launch_target: get_ci_str(obj, "LaunchTarget").map(ToOwned::to_owned),
-        launch_arguments: get_ci_str(obj, "LaunchArguments").map(ToOwned::to_owned),
-        working_directory: get_ci_str(obj, "WorkingDirectory").map(ToOwned::to_owned),
-        run_as_administrator: get_ci_bool(obj, "RunAsAdministrator").unwrap_or(false),
-        steam_app_id: checked_i32_ci(obj, "SteamAppId", "Games.Profiles.SteamAppId")?,
-        store: get_ci(obj, "Store").and_then(parse_store_platform),
-        store_id: get_ci_str(obj, "StoreId").map(ToOwned::to_owned),
-        install_directory: get_ci_str(obj, "InstallDirectory").map(ToOwned::to_owned),
-        custom_artwork_path: get_ci_str(obj, "CustomArtworkPath").map(ToOwned::to_owned),
-        cached_artwork_path: get_ci_str(obj, "CachedArtworkPath").map(ToOwned::to_owned),
-        cached_landscape_artwork_path: get_ci_str(obj, "CachedLandscapeArtworkPath")
-            .map(ToOwned::to_owned),
-        extra: Map::new(),
-    };
-    copy_unknown_fields(
-        obj,
-        &[
-            "Id",
-            "ExecutablePath",
-            "DisplayName",
-            "PowerMode",
-            "Enabled",
-            "IsFavorite",
-            "DateAddedUtc",
-            "LastPlayedUtc",
-            "ApplyWindowsPowerMode",
-            "WindowsPowerMode",
-            "ApplyFanOverride",
-            "FanMode",
-            "ApplyCpuLimits",
-            "CpuPl1Watts",
-            "CpuPl2Watts",
-            "TauSeconds",
-            "ApplyGpuLimits",
-            "GpuPowerCapWatts",
-            "ApplyCpuBoost",
-            "CpuBoostMode",
-            "ApplyCpuProcessorPolicy",
-            "CpuPCoreMaxFrequencyMhz",
-            "CpuECoreMaxFrequencyMhz",
-            "RuntimeExecutables",
-            "LaunchTarget",
-            "LaunchArguments",
-            "WorkingDirectory",
-            "RunAsAdministrator",
-            "SteamAppId",
-            "Store",
-            "StoreId",
-            "InstallDirectory",
-            "CustomArtworkPath",
-            "CachedArtworkPath",
-            "CachedLandscapeArtworkPath",
-        ],
-        &mut profile.extra,
-        unknown_count,
-    );
-    Ok(profile)
-}
-
-// ---------------------------------------------------------------------------
-// SchemaVersion 4 rollback exporter
-// ---------------------------------------------------------------------------
-
-impl PreySenseConfigV5 {
-    fn to_v4_value(&self) -> Result<Value, ConfigError> {
-        let mut root = Map::new();
-        root.insert(
-            "SchemaVersion".to_owned(),
-            Value::from(LEGACY_CONFIG_SCHEMA_VERSION),
-        );
-
-        // General (includes Hotkeys in v4)
-        let mut general_obj = Map::new();
-        general_obj.insert(
-            "Language".to_owned(),
-            Value::from(self.general.language.clone()),
-        );
-        general_obj.insert(
-            "TemperatureUnit".to_owned(),
-            Value::from(u8::from(matches!(
-                self.general.temperature_unit,
-                TemperatureUnit::Fahrenheit
-            ))),
-        );
-        general_obj.insert(
-            "Theme".to_owned(),
-            Value::from(format!("{:?}", self.general.theme)),
-        );
-        general_obj.insert(
-            "AccentMode".to_owned(),
-            Value::from(match self.general.accent_mode {
-                AccentColorMode::ThemeDefault => 0,
-                AccentColorMode::Windows => 1,
-                AccentColorMode::Custom => 2,
-            }),
-        );
-        general_obj.insert(
-            "CustomAccentColor".to_owned(),
-            Value::from(self.general.custom_accent_color.clone()),
-        );
-        general_obj.insert(
-            "CustomTheme".to_owned(),
-            match &self.general.custom_theme {
-                Some(p) => serde_json::to_value(p)?,
-                None => Value::Null,
-            },
-        );
-        general_obj.insert("Hotkeys".to_owned(), export_v4_hotkeys(&self.hotkeys));
-        general_obj.insert(
-            "ModeKeyBehavior".to_owned(),
-            Value::from(self.general.mode_key_behavior as u8),
-        );
-        general_obj.insert(
-            "UpdateCheckFrequency".to_owned(),
-            Value::from(format!("{:?}", self.general.update_check_frequency)),
-        );
-        general_obj.insert(
-            "HardwareTuningEnabled".to_owned(),
-            Value::from(self.general.hardware_tuning_enabled),
-        );
-        general_obj.insert(
-            "DebugLogging".to_owned(),
-            Value::from(self.general.debug_logging),
-        );
-        general_obj.insert(
-            "LastUpdateCheckUtc".to_owned(),
-            sparse_string_to_json(&self.general.last_update_check_utc),
-        );
-        general_obj.insert(
-            "LastUpdateCheckVersion".to_owned(),
-            sparse_string_to_json(&self.general.last_update_check_version),
-        );
-        general_obj.insert(
-            "SkippedUpdateVersion".to_owned(),
-            sparse_string_to_json(&self.general.skipped_update_version),
-        );
-        merge_v4_extra(&mut general_obj, &self.general.extra, &["ReducedMotion", "Hotkeys"]);
-        root.insert("General".to_owned(), Value::Object(general_obj));
-
-        // Display
-        let mut disp = Map::new();
-        disp.insert(
-            "AutoRefreshRate".to_owned(),
-            Value::from(self.display.auto_refresh_rate),
-        );
-        disp.insert(
-            "LcdOverdriveSupported".to_owned(),
-            match self.display.lcd_overdrive_supported {
-                SparseField::Value(b) => Value::from(b),
-                SparseField::Absent | SparseField::Null => Value::Null,
-            },
-        );
-        disp.insert(
-            "LcdOverdriveEnabled".to_owned(),
-            Value::from(self.display.lcd_overdrive_enabled),
-        );
-        merge_extra(&mut disp, &self.display.extra);
-        root.insert("Display".to_owned(), Value::Object(disp));
-
-        // Battery
-        let mut bat = Map::new();
-        bat.insert(
-            "UsbPowerOffChargingCutoffPercent".to_owned(),
-            Value::from(self.battery.usb_power_off_charging_cutoff_percent),
-        );
-        bat.insert(
-            "ChargeLimitEnabled".to_owned(),
-            Value::from(self.battery.charge_limit_enabled),
-        );
-        bat.insert(
-            "LastCalibratedUtc".to_owned(),
-            sparse_string_to_json(&self.battery.last_calibrated_utc),
-        );
-        bat.insert(
-            "CalibrationInProgress".to_owned(),
-            Value::from(self.battery.calibration_in_progress),
-        );
-        merge_extra(&mut bat, &self.battery.extra);
-        root.insert("Battery".to_owned(), Value::Object(bat));
-
-        // Session
-        let mut sess = Map::new();
-        sess.insert(
-            "ActivePowerMode".to_owned(),
-            Value::from(self.session.active_power_mode),
-        );
-        sess.insert(
-            "AcPowerMode".to_owned(),
-            Value::from(self.session.ac_power_mode),
-        );
-        sess.insert(
-            "BatteryPowerMode".to_owned(),
-            Value::from(self.session.battery_power_mode),
-        );
-        sess.insert(
-            "GpuModePreference".to_owned(),
-            Value::from(self.session.gpu_mode_preference),
-        );
-        merge_v4_extra(&mut sess, &self.session.extra, &["_v4RawProcessorPolicySnapshot", "_v4RawIntelEpoOverride"]);
-        root.insert("Session".to_owned(), Value::Object(sess));
-
-        // Tuning (merges Profiles.*.tuning + Calibration + Session OS snapshots)
-        let mut tuning = Map::new();
-        for mode_name in CANONICAL_MODE_ORDER {
-            tuning.insert(
-                mode_name.to_owned(),
-                export_v4_mode_tuning(&self.profiles.mode(mode_name).tuning),
-            );
-        }
-        tuning.insert(
-            "GpuBasePowerWatts".to_owned(),
-            opt_num_to_json(self.calibration.gpu_base_power_watts),
-        );
-        tuning.insert(
-            "Erm4GpuProfilesSupported".to_owned(),
-            match self.calibration.erm4_gpu_profiles_supported {
-                Some(b) => Value::from(b),
-                None => Value::Null,
-            },
-        );
-        tuning.insert(
-            "FactoryStaticCpuPl1Watts".to_owned(),
-            opt_num_to_json(self.calibration.factory_static_cpu_pl1_watts),
-        );
-        tuning.insert(
-            "FactoryStaticCpuPl2Watts".to_owned(),
-            opt_num_to_json(self.calibration.factory_static_cpu_pl2_watts),
-        );
-        let mut factory_map = Map::new();
-        for mode_name in CANONICAL_MODE_ORDER {
-            if let Some(rec) = self.calibration.factory_defaults.get(mode_name) {
-                factory_map.insert(mode_name.to_owned(), export_v4_factory_mode(rec));
-            }
-        }
-        for (k, rec) in &self.calibration.factory_defaults {
-            if !CANONICAL_MODE_ORDER.contains(&k.as_str()) {
-                factory_map.insert(k.clone(), export_v4_factory_mode(rec));
-            }
-        }
-        tuning.insert("FactoryDefaults".to_owned(), Value::Object(factory_map));
-        tuning.insert(
-            "AdapterPowerLimitWatts".to_owned(),
-            match self.profiles.adapter_power_limit_watts {
-                SparseField::Value(w) => Value::from(w),
-                SparseField::Absent | SparseField::Null => Value::Null,
-            },
-        );
-        tuning.insert(
-            "AdapterPowerPresetVersion".to_owned(),
-            Value::from(self.profiles.adapter_power_preset_version),
-        );
-        if let Some(confirmed) = self.profiles.adapter_power_limit_confirmed_watts {
-            tuning.insert(
-                "AdapterPowerLimitConfirmedWatts".to_owned(),
-                Value::from(confirmed),
-            );
-        }
-        if let Some(ref pps) = self.session.processor_policy_snapshot {
-            tuning.insert(
-                "ProcessorPolicySnapshot".to_owned(),
-                serde_json::to_value(pps)?,
-            );
-        } else if let Some(raw) = self.session.extra.get("_v4RawProcessorPolicySnapshot") {
-            tuning.insert("ProcessorPolicySnapshot".to_owned(), raw.clone());
-        }
-        if let Some(ref epo) = self.session.intel_epo_override {
-            tuning.insert("IntelEpoOverride".to_owned(), serde_json::to_value(epo)?);
-        } else if let Some(raw) = self.session.extra.get("_v4RawIntelEpoOverride") {
-            tuning.insert("IntelEpoOverride".to_owned(), raw.clone());
-        }
-        if let Some(ref ctl) = self.profiles.cpu_thermal_limit {
-            tuning.insert("CpuThermalLimit".to_owned(), serde_json::to_value(ctl)?);
-        } else if let Some(raw) = self.profiles.extra.get("_v4RawCpuThermalLimit") {
-            tuning.insert("CpuThermalLimit".to_owned(), raw.clone());
-        }
-        merge_v4_extra(
-            &mut tuning,
-            &self.profiles.extra,
-            &[
-                "_v4FansExtra",
-                "_v4FansCalibrationExtra",
-                "_v4RawCpuThermalLimit",
-            ],
-        );
-        root.insert("Tuning".to_owned(), Value::Object(tuning));
-
-        // Fans
-        let mut fans = Map::new();
-        fans.insert(
-            "CustomMethod".to_owned(),
-            Value::from(self.profiles.custom_method as u8),
-        );
-        if let SparseField::Value(m) = self.profiles.interpolation_mode {
-            fans.insert("InterpolationMode".to_owned(), Value::from(m));
-        }
-        fans.insert(
-            "HysteresisCelsius".to_owned(),
-            Value::from(self.profiles.hysteresis_celsius),
-        );
-        fans.insert(
-            "SoftwareResponseMode".to_owned(),
-            Value::from(self.profiles.software_response_mode as u8),
-        );
-        if let SparseField::Value(cb) = self.profiles.cool_boost_enabled {
-            fans.insert("CoolBoostEnabled".to_owned(), Value::from(cb));
-        }
-        fans.insert(
-            "FirmwareLinkedTargets".to_owned(),
-            Value::from(self.profiles.firmware_linked_targets),
-        );
-        if let Some(ref cal) = self.calibration.fan_max_rpm {
-            let mut c = Map::new();
-            c.insert(
-                "CpuMeasuredMaxRpm".to_owned(),
-                opt_num_to_json(cal.cpu_measured_max_rpm),
-            );
-            c.insert(
-                "GpuMeasuredMaxRpm".to_owned(),
-                opt_num_to_json(cal.gpu_measured_max_rpm),
-            );
-            c.insert("Model".to_owned(), opt_str_to_json(&cal.model));
-            c.insert("BiosVersion".to_owned(), opt_str_to_json(&cal.bios_version));
-            c.insert("EcVersion".to_owned(), opt_str_to_json(&cal.ec_version));
-            c.insert(
-                "MeasuredAtUtc".to_owned(),
-                opt_str_to_json(&cal.measured_at_utc),
-            );
-            if let Some(Value::Object(cal_extra)) =
-                self.profiles.extra.get("_v4FansCalibrationExtra")
-            {
-                merge_extra(&mut c, cal_extra);
-            }
-            fans.insert("Calibration".to_owned(), Value::Object(c));
-        }
-        for mode_name in CANONICAL_MODE_ORDER {
-            fans.insert(
-                mode_name.to_owned(),
-                export_v4_mode_fan(&self.profiles.mode(mode_name).fan)?,
-            );
-        }
-        if let Some(Value::Object(fans_extra)) = self.profiles.extra.get("_v4FansExtra") {
-            merge_extra(&mut fans, fans_extra);
-        }
-        root.insert("Fans".to_owned(), Value::Object(fans));
-
-        // Lighting
-        root.insert("Lighting".to_owned(), serde_json::to_value(&self.lighting)?);
-
-        // Overlay
-        let mut ov = Map::new();
-        ov.insert(
-            "Theme".to_owned(),
-            Value::from(format!("{:?}", self.overlay.theme)),
-        );
-        ov.insert("Enabled".to_owned(), Value::from(self.overlay.enabled));
-        ov.insert("ShowFps".to_owned(), Value::from(self.overlay.show_fps));
-        ov.insert(
-            "ScalePercent".to_owned(),
-            Value::from(self.overlay.scale_percent),
-        );
-        ov.insert(
-            "BackgroundOpacityPercent".to_owned(),
-            Value::from(self.overlay.background_opacity_percent),
-        );
-        ov.insert(
-            "TextOpacityPercent".to_owned(),
-            Value::from(self.overlay.text_opacity_percent),
-        );
-        ov.insert(
-            "BackgroundColorHex".to_owned(),
-            Value::from(self.overlay.background_color_hex.clone()),
-        );
-        ov.insert(
-            "CpuTextColorHex".to_owned(),
-            Value::from(self.overlay.cpu_text_color_hex.clone()),
-        );
-        ov.insert(
-            "GpuTextColorHex".to_owned(),
-            Value::from(self.overlay.gpu_text_color_hex.clone()),
-        );
-        ov.insert(
-            "CornerRadiusPixels".to_owned(),
-            Value::from(self.overlay.corner_radius_pixels),
-        );
-        ov.insert(
-            "ShowBackgroundShading".to_owned(),
-            Value::from(self.overlay.show_background_shading),
-        );
-        ov.insert(
-            "PositionHorizontal".to_owned(),
-            Value::from(self.overlay.position_horizontal.clone()),
-        );
-        ov.insert(
-            "PositionVertical".to_owned(),
-            Value::from(self.overlay.position_vertical.clone()),
-        );
-        ov.insert("Anchor".to_owned(), Value::from(self.overlay.anchor));
-        ov.insert("OffsetX".to_owned(), Value::from(self.overlay.offset_x));
-        ov.insert("OffsetY".to_owned(), Value::from(self.overlay.offset_y));
-        ov.insert(
-            "Orientation".to_owned(),
-            Value::from(format!("{:?}", self.overlay.orientation)),
-        );
-        ov.insert("Columns".to_owned(), Value::from(self.overlay.columns));
-        ov.insert("Rows".to_owned(), Value::from(self.overlay.rows));
-        ov.insert(
-            "ShowHeaders".to_owned(),
-            Value::from(self.overlay.show_headers),
-        );
-        ov.insert(
-            "ShowLabels".to_owned(),
-            Value::from(self.overlay.show_labels),
-        );
-        ov.insert(
-            "ShowCpuMetrics".to_owned(),
-            Value::from(self.overlay.show_cpu_metrics),
-        );
-        ov.insert(
-            "ShowGpuMetrics".to_owned(),
-            Value::from(self.overlay.show_gpu_metrics),
-        );
-        ov.insert(
-            "EntryGapPixels".to_owned(),
-            Value::from(self.overlay.entry_gap_pixels),
-        );
-        let slots: Vec<Value> = self
-            .overlay
-            .slots
-            .iter()
-            .map(|s| {
-                let mut m = Map::new();
-                m.insert("Row".to_owned(), opt_num_to_json(s.row));
-                m.insert("Column".to_owned(), opt_num_to_json(s.column));
-                m.insert("CpuMetric".to_owned(), Value::from(s.cpu_metric.clone()));
-                m.insert("GpuMetric".to_owned(), Value::from(s.gpu_metric.clone()));
-                m.insert("ShowGraph".to_owned(), Value::from(s.show_graph));
-                Value::Object(m)
-            })
-            .collect();
-        ov.insert("Slots".to_owned(), Value::Array(slots));
-        merge_v4_extra(&mut ov, &self.overlay.extra, &["ActivePreset", "PresetOverrides", "CustomPresets"]);
-        root.insert("Overlay".to_owned(), Value::Object(ov));
-
-        // Games (NEVER writes plaintext API key)
-        let mut games = Map::new();
-        games.insert("Enabled".to_owned(), Value::from(self.games.enabled));
-        games.insert(
-            "ShowPerformanceModeControl".to_owned(),
-            Value::from(self.games.show_performance_mode_control),
-        );
-        games.insert(
-            "ShowCpuBoostControl".to_owned(),
-            Value::from(self.games.show_cpu_boost_control),
-        );
-        games.insert(
-            "ShowCpuPowerLimitControl".to_owned(),
-            Value::from(self.games.show_cpu_power_limit_control),
-        );
-        games.insert(
-            "ShowGpuPowerLimitControl".to_owned(),
-            Value::from(self.games.show_gpu_power_limit_control),
-        );
-        games.insert(
-            "ScanDirectories".to_owned(),
-            Value::Array(
-                self.games
-                    .scan_directories
-                    .iter()
-                    .map(|d| Value::from(d.clone()))
-                    .collect(),
-            ),
-        );
-        games.insert(
-            "ArtworkCacheEnabled".to_owned(),
-            Value::from(self.games.artwork_cache_enabled),
-        );
-        games.insert("SteamGridDbApiKey".to_owned(), Value::Null);
-        games.insert(
-            "SteamGridDbApiKeyProtected".to_owned(),
-            opt_str_to_json(&self.games.steam_grid_db_api_key_protected),
-        );
-        let mut profiles_arr = Vec::with_capacity(self.games.profiles.len());
-        for p in &self.games.profiles {
-            let mut val = serde_json::to_value(p)?;
-            if let Some(obj) = val.as_object_mut()
-                && let Some(store) = p.store
-            {
-                obj.insert("Store".to_owned(), Value::from(store as u8));
-            }
-            if let Some(obj) = val.as_object_mut() {
-                obj.insert("FanMode".to_owned(), Value::from(p.fan_mode as u8));
-            }
-            profiles_arr.push(val);
-        }
-        games.insert("Profiles".to_owned(), Value::Array(profiles_arr));
-        for (k, v) in &self.games.extra {
-            if !k.eq_ignore_ascii_case("SteamGridDbApiKey") && !games.contains_key(k) {
-                games.insert(k.clone(), v.clone());
-            }
-        }
-        root.insert("Games".to_owned(), Value::Object(games));
-
-        merge_v4_extra(&mut root, &self.extra, &["DiscoveryHints", "Hotkeys", "General", "Overlay"]);
-        Ok(Value::Object(root))
-    }
-}
-
-fn export_v4_hotkeys(hk: &HotkeyPreferences) -> Value {
-    let mut m = Map::new();
-    m.insert("Dashboard".to_owned(), sparse_string_to_json(&hk.dashboard));
-    m.insert("Games".to_owned(), sparse_string_to_json(&hk.games));
-    m.insert("Overlay".to_owned(), sparse_string_to_json(&hk.overlay));
-    m.insert("Eco".to_owned(), sparse_string_to_json(&hk.eco));
-    m.insert("Quiet".to_owned(), sparse_string_to_json(&hk.quiet));
-    m.insert("Balanced".to_owned(), sparse_string_to_json(&hk.balanced));
-    m.insert(
-        "Performance".to_owned(),
-        sparse_string_to_json(&hk.performance),
-    );
-    m.insert("Turbo".to_owned(), sparse_string_to_json(&hk.turbo));
-    m.insert("ModeKey".to_owned(), sparse_string_to_json(&hk.mode_key));
-    let mut pk = Map::new();
-    pk.insert("Games".to_owned(), Value::from(hk.predator_keys.games));
-    pk.insert("Overlay".to_owned(), Value::from(hk.predator_keys.overlay));
-    pk.insert("Eco".to_owned(), Value::from(hk.predator_keys.eco));
-    pk.insert("Quiet".to_owned(), Value::from(hk.predator_keys.quiet));
-    pk.insert(
-        "Balanced".to_owned(),
-        Value::from(hk.predator_keys.balanced),
-    );
-    pk.insert(
-        "Performance".to_owned(),
-        Value::from(hk.predator_keys.performance),
-    );
-    pk.insert("Turbo".to_owned(), Value::from(hk.predator_keys.turbo));
-    m.insert("PredatorKeys".to_owned(), Value::Object(pk));
-    merge_v4_extra(&mut m, &hk.extra, &["Lighting"]);
-    Value::Object(m)
-}
-
-fn export_v4_mode_tuning(t: &ModeTuningProfile) -> Value {
-    let mut m = Map::new();
-    m.insert("ApplyCpuLimits".to_owned(), Value::from(t.apply_cpu_limits));
-    m.insert("CpuPl1Watts".to_owned(), override_to_json(t.cpu_pl1_watts));
-    m.insert("CpuPl2Watts".to_owned(), override_to_json(t.cpu_pl2_watts));
-    m.insert(
-        "CpuTurboTimeLimitSeconds".to_owned(),
-        override_to_json(t.tau_seconds),
-    );
-    m.insert(
-        "CpuBoostMode".to_owned(),
-        override_to_json(t.cpu_boost_mode),
-    );
-    let legacy_boost = match t.cpu_boost_mode {
-        SparseOverride::Value(v) => Value::from(v > 0),
-        _ => match t.legacy_cpu_boost {
-            SparseField::Value(b) => Value::from(b),
-            _ => Value::Null,
-        },
-    };
-    m.insert("CpuBoost".to_owned(), legacy_boost);
-    m.insert(
-        "GpuNominalPowerWatts".to_owned(),
-        match t.gpu_nominal_power_watts {
-            SparseField::Value(w) => Value::from(w),
-            _ => Value::Null,
-        },
-    );
-    m.insert(
-        "WindowsPowerMode".to_owned(),
-        match t.windows_power_mode {
-            SparseOverride::Value(wpm) => Value::from(format!("{wpm:?}")),
-            _ => Value::Null,
-        },
-    );
-    m.insert("ApplyCpuBoost".to_owned(), Value::from(t.apply_cpu_boost));
-    m.insert(
-        "ApplyCpuProcessorPolicy".to_owned(),
-        Value::from(t.apply_cpu_processor_policy),
-    );
-    m.insert(
-        "CpuPCoreMaxFrequencyMhz".to_owned(),
-        override_to_json(t.cpu_p_core_max_frequency_mhz),
-    );
-    m.insert(
-        "CpuECoreMaxFrequencyMhz".to_owned(),
-        override_to_json(t.cpu_e_core_max_frequency_mhz),
-    );
-    m.insert("ApplyGpuLimits".to_owned(), Value::from(t.apply_gpu_limits));
-    m.insert(
-        "ApplyWindowsPowerMode".to_owned(),
-        Value::from(t.apply_windows_power_mode),
-    );
-    m.insert(
-        "GpuPowerCapWatts".to_owned(),
-        override_to_json(t.gpu_power_cap_watts),
-    );
-    merge_extra(&mut m, &t.extra);
-    Value::Object(m)
-}
-
-fn export_v4_factory_mode(f: &FactoryModeRecord) -> Value {
-    let mut m = Map::new();
-    m.insert("ApplyCpuLimits".to_owned(), Value::from(f.apply_cpu_limits));
-    m.insert("CpuPl1Watts".to_owned(), opt_num_to_json(f.cpu_pl1_watts));
-    m.insert("CpuPl2Watts".to_owned(), opt_num_to_json(f.cpu_pl2_watts));
-    m.insert(
-        "CpuTurboTimeLimitSeconds".to_owned(),
-        opt_num_to_json(f.tau_seconds),
-    );
-    m.insert("CpuBoostMode".to_owned(), opt_num_to_json(f.cpu_boost_mode));
-    m.insert(
-        "CpuBoost".to_owned(),
-        match f.cpu_boost_mode {
-            Some(v) => Value::from(v > 0),
-            None => match f.legacy_cpu_boost {
-                Some(b) => Value::from(b),
-                None => Value::Null,
-            },
-        },
-    );
-    m.insert(
-        "GpuNominalPowerWatts".to_owned(),
-        opt_num_to_json(f.gpu_nominal_power_watts),
-    );
-    m.insert(
-        "WindowsPowerMode".to_owned(),
-        match f.windows_power_mode {
-            Some(wpm) => Value::from(format!("{wpm:?}")),
-            None => Value::Null,
-        },
-    );
-    m.insert(
-        "ApplyWindowsPowerMode".to_owned(),
-        Value::from(f.apply_windows_power_mode),
-    );
-    m.insert(
-        "GpuPowerCapWatts".to_owned(),
-        opt_num_to_json(f.gpu_power_cap_watts),
-    );
-    if let Some(b) = f.apply_cpu_boost {
-        m.insert("ApplyCpuBoost".to_owned(), Value::from(b));
-    }
-    if let Some(b) = f.apply_cpu_processor_policy {
-        m.insert("ApplyCpuProcessorPolicy".to_owned(), Value::from(b));
-    }
-    if let Some(mhz) = f.cpu_p_core_max_frequency_mhz {
-        m.insert("CpuPCoreMaxFrequencyMhz".to_owned(), Value::from(mhz));
-    }
-    if let Some(mhz) = f.cpu_e_core_max_frequency_mhz {
-        m.insert("CpuECoreMaxFrequencyMhz".to_owned(), Value::from(mhz));
-    }
-    if let Some(b) = f.apply_gpu_limits {
-        m.insert("ApplyGpuLimits".to_owned(), Value::from(b));
-    }
-    merge_extra(&mut m, &f.extra);
-    Value::Object(m)
-}
-
-fn export_v4_mode_fan(fan: &ModeFanProfile) -> Result<Value, ConfigError> {
-    let mut m = Map::new();
-    m.insert(
-        "ControlMode".to_owned(),
-        Value::from(fan.control_mode as u8),
-    );
-    m.insert(
-        "WmiCpuBoostPercent".to_owned(),
-        override_to_json(fan.wmi_cpu_boost_percent),
-    );
-    m.insert(
-        "WmiGpuBoostPercent".to_owned(),
-        override_to_json(fan.wmi_gpu_boost_percent),
-    );
-
-    if let Some(ref table) = fan.software_curve {
-        let pts = unpack_software_curve(table)?;
-        let arr: Vec<Value> = pts
-            .into_iter()
-            .map(|pt| {
-                let mut pm = Map::new();
-                pm.insert("CpuTempC".to_owned(), Value::from(pt.cpu_temp_c));
-                pm.insert("GpuTempC".to_owned(), Value::from(pt.gpu_temp_c));
-                pm.insert("CoolingPercent".to_owned(), Value::from(pt.cooling_percent));
-                if let Some(gp) = pt.gpu_cooling_percent {
-                    pm.insert("GpuCoolingPercent".to_owned(), Value::from(gp));
-                }
-                pm.insert(
-                    "CpuTargetRpm".to_owned(),
-                    opt_num_to_json(pt.cpu_target_rpm),
-                );
-                pm.insert(
-                    "GpuTargetRpm".to_owned(),
-                    opt_num_to_json(pt.gpu_target_rpm),
-                );
-                Value::Object(pm)
-            })
-            .collect();
-        m.insert("SoftwareCoolingPoints".to_owned(), Value::Array(arr));
-    }
-
-    if let Some(ref table) = fan.unified_native_points {
-        let arr: Vec<Value> = table
-            .rows
-            .iter()
-            .map(|r| {
-                let mut pm = Map::new();
-                pm.insert("TempC".to_owned(), Value::from(r[0]));
-                pm.insert("BoostPercent".to_owned(), Value::from(r[1]));
-                if r[2] >= 0 {
-                    pm.insert("TargetRpm".to_owned(), Value::from(r[2]));
-                }
-                Value::Object(pm)
-            })
-            .collect();
-        m.insert("UnifiedNativePoints".to_owned(), Value::Array(arr));
-    }
-
-    m.insert(
-        "NativeLeadInPercent".to_owned(),
-        Value::from(fan.native_lead_in_percent),
-    );
-    m.insert(
-        "NativeHysteresisCelsius".to_owned(),
-        Value::from(fan.native_hysteresis_celsius),
-    );
-    m.insert(
-        "NativeTransitionCounter".to_owned(),
-        Value::from(fan.native_transition_counter),
-    );
-    m.insert(
-        "NativeFilterEnabled".to_owned(),
-        Value::from(fan.native_filter_enabled),
-    );
-
-    if let Some(ref table) = fan.native_stages {
-        let unpacked = unpack_native_stages(table)?;
-        let stages = unpacked.stages;
-        let cpu_ceil = unpacked.cpu_ceiling_rpm;
-        let gpu_ceil = unpacked.gpu_ceiling_rpm;
-        if !stages.is_empty() {
-            let arr: Vec<Value> = stages
-                .into_iter()
-                .map(|s| {
-                    let mut sm = Map::new();
-                    sm.insert("CpuRiseC".to_owned(), Value::from(s.cpu_rise_c));
-                    sm.insert("CpuFallC".to_owned(), Value::from(s.cpu_fall_c));
-                    sm.insert("GpuRiseC".to_owned(), Value::from(s.gpu_rise_c));
-                    sm.insert("GpuFallC".to_owned(), Value::from(s.gpu_fall_c));
-                    sm.insert("CpuTargetRpm".to_owned(), Value::from(s.cpu_target_rpm));
-                    sm.insert("GpuTargetRpm".to_owned(), Value::from(s.gpu_target_rpm));
-                    sm.insert(
-                        "TransitionCounter".to_owned(),
-                        Value::from(s.transition_counter),
-                    );
-                    sm.insert("FilterEnabled".to_owned(), Value::from(s.filter_enabled));
-                    Value::Object(sm)
-                })
-                .collect();
-            m.insert("NativeStages".to_owned(), Value::Array(arr));
-        }
-        if let Some(c) = cpu_ceil {
-            m.insert("NativeCustomCpuCeilingRpm".to_owned(), Value::from(c));
-        }
-        if let Some(g) = gpu_ceil {
-            m.insert("NativeCustomGpuCeilingRpm".to_owned(), Value::from(g));
-        }
-    }
-
-    merge_extra(&mut m, &fan.extra);
-    Ok(Value::Object(m))
+    parse_config_str(raw_text)
 }
 
 // ---------------------------------------------------------------------------
@@ -5172,10 +2961,8 @@ impl StoreInner {
 }
 
 impl ConfigurationStore {
-    /// Opens and loads (or migrates v4 -> v5 with untouched backup) `path`.
-    pub fn open(
-        path: impl Into<PathBuf>,
-    ) -> Result<(Self, Option<ConfigMigrationReport>), ConfigError> {
+    /// Opens and loads `SchemaVersion = 5` `path`.
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self, ConfigError> {
         let path = path.into();
         if let Some(dir) = path.parent() {
             let prefix = path
@@ -5184,7 +2971,7 @@ impl ConfigurationStore {
                 .unwrap_or(CONFIG_FILE_NAME);
             atomic::cleanup_orphan_temps(dir, prefix);
         }
-        let (config, report) = load_or_migrate_file(&path)?;
+        let config = load_or_migrate_file(&path)?;
         let rev = u64::from(path.exists());
         let store = Self {
             path,
@@ -5199,7 +2986,7 @@ impl ConfigurationStore {
                 serialized_json: None,
             }),
         };
-        Ok((store, report))
+        Ok(store)
     }
 
     pub fn path(&self) -> &Path {
@@ -5297,7 +3084,11 @@ impl ConfigurationStore {
                 None
             };
             let unchanged = draft == *inner.config;
-            if unchanged && inner.persisted_revision > 0 {
+            if unchanged
+                && inner.persisted_revision > 0
+                && inner.persisted_revision == inner.revision
+                && !inner.coalescer.is_pending()
+            {
                 return Ok(AtomicWriteOutcome::SkippedUnchanged);
             }
             let json = if unchanged
@@ -5369,27 +3160,19 @@ impl ConfigurationStore {
     where
         F: FnOnce(&mut PreySenseConfigV5),
     {
-        // Keep the lock, draft, validation and scheduling in one compiled function
-        // for all callers. The borrowed adapter also accepts edits that move a value.
-        let mut edit = Some(mutator);
-        self.apply_dirty_update(now, &mut |draft| {
-            let edit = edit.take().expect("configuration edit called twice");
-            edit(draft);
-        })
+        let base_config = self.shared_snapshot();
+        let mut draft = PreySenseConfigV5::clone(&base_config);
+        mutator(&mut draft);
+        self.apply_dirty_update(now, &base_config, draft)
     }
 
     #[inline(never)]
     fn apply_dirty_update(
         &self,
         now: std::time::Instant,
-        mutator: &mut dyn FnMut(&mut PreySenseConfigV5),
+        base_config: &Arc<PreySenseConfigV5>,
+        mut draft: PreySenseConfigV5,
     ) -> Result<(), ConfigError> {
-        let base_config = {
-            let inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            Arc::clone(&inner.config)
-        };
-        let mut draft = PreySenseConfigV5::clone(&base_config);
-        mutator(&mut draft);
         draft.schema_version = CONFIG_SCHEMA_VERSION;
         let _ = draft.normalize_and_validate()?;
         let sealed_cred = if let Some(secret) = draft.games.steam_grid_db_api_key_runtime.take() {
@@ -5398,31 +3181,22 @@ impl ConfigurationStore {
                 secret.as_str(),
                 draft.games.steam_grid_db_api_key_protected.as_deref(),
             )?;
-            draft.games.steam_grid_db_api_key_protected = Some(sealed);
-            Some(cache)
+            draft.games.steam_grid_db_api_key_protected = Some(sealed.clone());
+            Some((sealed, cache))
         } else {
             None
         };
         let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut final_draft = if Arc::ptr_eq(&inner.config, &base_config) {
+        let final_draft = if Arc::ptr_eq(&inner.config, base_config) {
             draft
-        } else if let Some(merged) = merge_configs_three_way(&base_config, &draft, &inner.config) {
-            merged
         } else {
-            let mut retry = PreySenseConfigV5::clone(&inner.config);
-            mutator(&mut retry);
-            retry.schema_version = CONFIG_SCHEMA_VERSION;
-            let _ = retry.normalize_and_validate()?;
-            if let Some(secret) = retry.games.steam_grid_db_api_key_runtime.take() {
-                let sealed = inner.credentials.seal_plaintext(
-                    secret.as_str(),
-                    retry.games.steam_grid_db_api_key_protected.as_deref(),
-                )?;
-                retry.games.steam_grid_db_api_key_protected = Some(sealed);
-            }
-            retry
+            merge_configs_three_way(base_config, &draft, &inner.config).ok_or_else(|| {
+                validation("config", "Concurrent configuration edits could not be merged.")
+            })?
         };
-        if let Some(cache) = sealed_cred {
+        if let Some((sealed, cache)) = sealed_cred
+            && final_draft.games.steam_grid_db_api_key_protected.as_deref() == Some(&sealed)
+        {
             inner.credentials = cache;
         } else if final_draft.games.steam_grid_db_api_key_protected
             != inner.config.games.steam_grid_db_api_key_protected
@@ -5432,7 +3206,6 @@ impl ConfigurationStore {
         if final_draft == *inner.config && inner.persisted_revision > 0 {
             return Ok(());
         }
-        final_draft.schema_version = CONFIG_SCHEMA_VERSION;
         inner.config = Arc::new(final_draft);
         inner.serialized_json = None;
         inner.revision = inner.revision.saturating_add(1);
@@ -5461,7 +3234,7 @@ impl ConfigurationStore {
             if inner.flush_deadline().is_none_or(|deadline| now < deadline) {
                 return Ok(AtomicWriteOutcome::SkippedUnchanged);
             }
-            Self::prepare_persist_locked(&mut inner, true)?
+            Self::prepare_persist_locked(&mut inner)?
         };
         self.commit_persist_io(target_revision, &json, now)
     }
@@ -5481,23 +3254,12 @@ impl ConfigurationStore {
             if !inner.coalescer.is_pending() && inner.revision == inner.persisted_revision {
                 return Ok(AtomicWriteOutcome::SkippedUnchanged);
             }
-            Self::prepare_persist_locked(&mut inner, true)?
+            Self::prepare_persist_locked(&mut inner)?
         };
         self.commit_persist_io(target_revision, &json, std::time::Instant::now())
     }
 
-    /// Exports current config to a C#-compatible `SchemaVersion 4` file.
-    pub fn export_v4(&self, path: &Path) -> Result<AtomicWriteOutcome, ConfigError> {
-        self.snapshot().export_to_v4_file(path)
-    }
-
-    fn prepare_persist_locked(
-        inner: &mut StoreInner,
-        already_validated: bool,
-    ) -> Result<(u64, Arc<str>), ConfigError> {
-        if !already_validated {
-            inner.config.validate()?;
-        }
+    fn prepare_persist_locked(inner: &mut StoreInner) -> Result<(u64, Arc<str>), ConfigError> {
         let json = match &inner.serialized_json {
             Some(json) => Arc::clone(json),
             None => {
@@ -5942,6 +3704,28 @@ fn validate_compact_fan_curve(table: &CompactFanCurveTable) -> Result<(), Config
     Ok(())
 }
 
+fn validate_compact_fan_points(table: &CompactFanPointTable) -> Result<(), ConfigError> {
+    for row in &table.rows {
+        let [temp, boost, rpm] = *row;
+        if !(0..i32::from(DISABLED_TRIP_CELSIUS)).contains(&temp) {
+            return Err(ConfigError::CompactTable(
+                "UnifiedNativePoints TempC must be in 0..=126".to_owned(),
+            ));
+        }
+        if !(0..=100).contains(&boost) {
+            return Err(ConfigError::CompactTable(
+                "UnifiedNativePoints BoostPct must be in 0..=100".to_owned(),
+            ));
+        }
+        if !(-1..=i32::from(u16::MAX)).contains(&rpm) {
+            return Err(ConfigError::CompactTable(
+                "UnifiedNativePoints TargetRpm must be in -1..=65535".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_compact_native_stages(table: &CompactNativeStageTable) -> Result<(), ConfigError> {
     if table.columns.len() != 8 {
         return Err(ConfigError::CompactTable(
@@ -6045,101 +3829,6 @@ fn validate_game_profile(p: &GameProfile) -> Result<(), ConfigError> {
 // Parsing / lookup / conversion helpers
 // ---------------------------------------------------------------------------
 
-fn get_ci<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
-    map.get(key).or_else(|| {
-        map.iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
-            .map(|(_, v)| v)
-    })
-}
-
-fn get_ci_obj<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
-    get_ci(map, key).and_then(Value::as_object)
-}
-
-fn get_ci_str<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    get_ci(map, key).and_then(Value::as_str)
-}
-
-fn checked_u8_ci(
-    map: &Map<String, Value>,
-    key: &str,
-    field: &'static str,
-) -> Result<Option<u8>, ConfigError> {
-    let Some(v) = get_ci_u64(map, key) else {
-        return Ok(None);
-    };
-    u8::try_from(v)
-        .map(Some)
-        .map_err(|_| validation(field, "integer exceeds u8 range"))
-}
-
-fn checked_u32_ci(
-    map: &Map<String, Value>,
-    key: &str,
-    field: &'static str,
-) -> Result<Option<u32>, ConfigError> {
-    let Some(v) = get_ci_u64(map, key) else {
-        return Ok(None);
-    };
-    u32::try_from(v)
-        .map(Some)
-        .map_err(|_| validation(field, "integer exceeds u32 range"))
-}
-
-fn checked_i32_ci(
-    map: &Map<String, Value>,
-    key: &str,
-    field: &'static str,
-) -> Result<Option<i32>, ConfigError> {
-    let Some(v) = get_ci_i64(map, key) else {
-        return Ok(None);
-    };
-    i32::try_from(v)
-        .map(Some)
-        .map_err(|_| validation(field, "integer exceeds i32 range"))
-}
-
-fn assign_sparse_override_checked<T>(
-    target: &mut SparseOverride<T>,
-    map: &Map<String, Value>,
-    key: &str,
-    field: &'static str,
-    cast: impl FnOnce(u64) -> Option<T>,
-) -> Result<(), ConfigError> {
-    if let Some(val) = get_ci(map, key) {
-        *target = match val {
-            Value::Null => SparseOverride::ExplicitNull,
-            Value::String(s) if s.eq_ignore_ascii_case("disabled") => SparseOverride::Disabled,
-            Value::Number(n) => match n.as_u64() {
-                Some(v) => SparseOverride::Value(
-                    cast(v).ok_or_else(|| validation(field, "integer out of range"))?,
-                ),
-                None => SparseOverride::Inherit,
-            },
-            _ => SparseOverride::Inherit,
-        };
-    }
-    Ok(())
-}
-
-fn assign_sparse_override_saturating_u32(
-    target: &mut SparseOverride<u32>,
-    map: &Map<String, Value>,
-    key: &str,
-) {
-    if let Some(val) = get_ci(map, key) {
-        *target = match val {
-            Value::Null => SparseOverride::ExplicitNull,
-            Value::String(s) if s.eq_ignore_ascii_case("disabled") => SparseOverride::Disabled,
-            Value::Number(n) => n.as_u64().map_or(SparseOverride::Inherit, |v| {
-                SparseOverride::Value(u32::try_from(v).unwrap_or(u32::MAX))
-            }),
-            _ => SparseOverride::Inherit,
-        };
-    }
-}
-
 fn merge_configs_three_way(
     base: &PreySenseConfigV5,
     ours: &PreySenseConfigV5,
@@ -6216,79 +3905,6 @@ fn merge_json_three_way(base: &Value, ours: &Value, theirs: &Value) -> Value {
     theirs.clone()
 }
 
-fn get_ci_bool(map: &Map<String, Value>, key: &str) -> Option<bool> {
-    get_ci(map, key).and_then(Value::as_bool)
-}
-
-fn get_ci_u64(map: &Map<String, Value>, key: &str) -> Option<u64> {
-    get_ci(map, key).and_then(Value::as_u64)
-}
-
-fn get_ci_i64(map: &Map<String, Value>, key: &str) -> Option<i64> {
-    get_ci(map, key).and_then(Value::as_i64)
-}
-
-fn copy_unknown_fields(
-    src: &Map<String, Value>,
-    known: &[&str],
-    dst: &mut Map<String, Value>,
-    unknown_count: &mut usize,
-) {
-    for (k, v) in src {
-        if !known
-            .iter()
-            .any(|known_key| known_key.eq_ignore_ascii_case(k))
-        {
-            dst.insert(k.clone(), v.clone());
-            *unknown_count += 1;
-        }
-    }
-}
-
-fn merge_extra(target: &mut Map<String, Value>, extra: &Map<String, Value>) {
-    merge_v4_extra(target, extra, &[]);
-}
-
-fn merge_v4_extra(target: &mut Map<String, Value>, extra: &Map<String, Value>, reserved: &[&str]) {
-    for (k, v) in extra {
-        if !target.contains_key(k) && !reserved.iter().any(|name| k.eq_ignore_ascii_case(name)) {
-            target.insert(k.clone(), v.clone());
-        }
-    }
-}
-
-fn assign_sparse_string(target: &mut SparseField<String>, map: &Map<String, Value>, key: &str) {
-    if let Some(val) = get_ci(map, key) {
-        *target = match val {
-            Value::Null => SparseField::Null,
-            Value::String(s) => SparseField::Value(s.clone()),
-            _ => SparseField::Absent,
-        };
-    }
-}
-
-fn sparse_string_to_json(field: &SparseField<String>) -> Value {
-    match field {
-        SparseField::Value(s) => Value::from(s.clone()),
-        SparseField::Absent | SparseField::Null => Value::Null,
-    }
-}
-
-fn override_to_json<T: Into<Value>>(field: SparseOverride<T>) -> Value {
-    match field {
-        SparseOverride::Value(v) => v.into(),
-        _ => Value::Null,
-    }
-}
-
-fn opt_num_to_json<T: Into<Number>>(v: Option<T>) -> Value {
-    v.map_or(Value::Null, |n| Value::Number(n.into()))
-}
-
-fn opt_str_to_json(v: &Option<String>) -> Value {
-    v.as_ref().map_or(Value::Null, |s| Value::from(s.clone()))
-}
-
 fn parse_named_enum_with_warnings<T: Copy>(
     val: &Value,
     table: &[(&str, T)],
@@ -6327,82 +3943,6 @@ fn parse_named_enum_with_warnings<T: Copy>(
             fallback
         }
     }
-}
-
-fn parse_enum_or_default<T: Copy>(
-    val: &Value,
-    table: &[(&str, T)],
-    fallback: T,
-    invalid_msg: &str,
-    warnings: &mut Vec<String>,
-) -> T {
-    match val {
-        Value::Number(n) => n
-            .as_u64()
-            .and_then(|idx| table.get(idx as usize).map(|&(_, item)| item))
-            .unwrap_or_else(|| {
-                warnings.push(invalid_msg.to_owned());
-                fallback
-            }),
-        Value::String(s) => {
-            let trimmed = s.trim();
-            table
-                .iter()
-                .find(|&&(name, _)| name.eq_ignore_ascii_case(trimmed))
-                .map(|&(_, item)| item)
-                .unwrap_or_else(|| {
-                    warnings.push(invalid_msg.to_owned());
-                    fallback
-                })
-        }
-        _ => fallback,
-    }
-}
-
-fn parse_enum_opt<T: Copy>(val: &Value, table: &[(&str, T)]) -> Option<T> {
-    match val {
-        Value::Number(n) => n
-            .as_u64()
-            .and_then(|idx| table.get(idx as usize).map(|&(_, item)| item)),
-        Value::String(s) => {
-            let trimmed = s.trim();
-            table
-                .iter()
-                .find(|&&(name, _)| name.eq_ignore_ascii_case(trimmed))
-                .map(|&(_, item)| item)
-        }
-        _ => None,
-    }
-}
-
-/// Keep v4 numeric slots separate from the v5 theme order.
-fn parse_v4_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
-    const V4_ALL: [(&str, ApplicationTheme); 15] = [
-        ("Dark", ApplicationTheme::Dark),
-        ("Light", ApplicationTheme::Light),
-        ("Glass", ApplicationTheme::Glass),
-        ("Charcoal", ApplicationTheme::Charcoal),
-        ("Graphite", ApplicationTheme::Graphite),
-        ("Midnight", ApplicationTheme::Midnight),
-        ("Predator", ApplicationTheme::Predator),
-        ("Nord", ApplicationTheme::Nord),
-        ("Mocha", ApplicationTheme::Mocha),
-        ("Dusk", ApplicationTheme::Dusk),
-        ("Obsidian", ApplicationTheme::Obsidian),
-        ("Ember", ApplicationTheme::Ember),
-        ("Forest", ApplicationTheme::Forest),
-        ("Paper", ApplicationTheme::Paper),
-        ("Custom", ApplicationTheme::Custom),
-    ];
-    parse_named_enum_with_warnings(
-        val,
-        &V4_ALL,
-        ApplicationTheme::Dark,
-        false,
-        "General.Theme",
-        "Dark",
-        warnings,
-    )
 }
 
 fn parse_app_theme_value(val: &Value, warnings: &mut Vec<String>) -> ApplicationTheme {
@@ -6458,98 +3998,6 @@ fn parse_overlay_theme(val: &Value, warnings: &mut Vec<String>) -> OverlayTheme 
         "MatchApplication",
         warnings,
     )
-}
-
-fn parse_accent_mode_value(val: &Value, warnings: &mut Vec<String>) -> AccentColorMode {
-    const ALL: [(&str, AccentColorMode); 3] = [
-        ("themedefault", AccentColorMode::ThemeDefault),
-        ("windows", AccentColorMode::Windows),
-        ("custom", AccentColorMode::Custom),
-    ];
-    parse_enum_or_default(
-        val,
-        &ALL,
-        AccentColorMode::ThemeDefault,
-        "Invalid AccentMode fell back to ThemeDefault.",
-        warnings,
-    )
-}
-
-fn parse_mode_key_behavior(val: &Value, warnings: &mut Vec<String>) -> ModeKeyBehaviorConfig {
-    const ALL: [(&str, ModeKeyBehaviorConfig); 3] = [
-        ("cycle", ModeKeyBehaviorConfig::Cycle),
-        ("toggleturbo", ModeKeyBehaviorConfig::ToggleTurbo),
-        (
-            "toggleperformance",
-            ModeKeyBehaviorConfig::TogglePerformance,
-        ),
-    ];
-    parse_enum_or_default(
-        val,
-        &ALL,
-        ModeKeyBehaviorConfig::Cycle,
-        "Invalid ModeKeyBehavior fell back to Cycle.",
-        warnings,
-    )
-}
-
-fn parse_update_freq(val: &Value, warnings: &mut Vec<String>) -> UpdateCheckFrequency {
-    const ALL: [(&str, UpdateCheckFrequency); 4] = [
-        ("onstartup", UpdateCheckFrequency::OnStartup),
-        ("daily", UpdateCheckFrequency::Daily),
-        ("weekly", UpdateCheckFrequency::Weekly),
-        ("never", UpdateCheckFrequency::Never),
-    ];
-    parse_enum_or_default(
-        val,
-        &ALL,
-        UpdateCheckFrequency::Daily,
-        "Invalid UpdateCheckFrequency fell back to Daily.",
-        warnings,
-    )
-}
-
-fn parse_windows_power_mode(val: &Value) -> Option<WindowsPowerMode> {
-    const ALL: [(&str, WindowsPowerMode); 4] = [
-        ("efficiency", WindowsPowerMode::Efficiency),
-        ("balanced", WindowsPowerMode::Balanced),
-        ("performance", WindowsPowerMode::Performance),
-        ("unchanged", WindowsPowerMode::Unchanged),
-    ];
-    parse_enum_opt(val, &ALL)
-}
-
-fn parse_store_platform(val: &Value) -> Option<GameStorePlatform> {
-    const ALL: [(&str, GameStorePlatform); 5] = [
-        ("epic", GameStorePlatform::Epic),
-        ("gog", GameStorePlatform::Gog),
-        ("xbox", GameStorePlatform::Xbox),
-        ("steam", GameStorePlatform::Steam),
-        ("standalone", GameStorePlatform::Standalone),
-    ];
-    parse_enum_opt(val, &ALL)
-}
-
-fn merge_power_mode_colors(target: &mut BTreeMap<String, String>, src: &Map<String, Value>) {
-    for (k, v) in src {
-        let Some(hex) = v.as_str() else {
-            continue;
-        };
-        let Ok(mode) = u8::from_str_radix(k.trim(), 16) else {
-            continue;
-        };
-        let Some(default_hex) = themes::default_power_mode_color(mode) else {
-            continue;
-        };
-        let Some(norm) = themes::normalize_hex_color(hex) else {
-            continue;
-        };
-        if norm.eq_ignore_ascii_case(default_hex) {
-            continue;
-        }
-        let key = format!("{mode:02X}");
-        target.entry(key).or_insert(norm);
-    }
 }
 
 fn is_already_custom_mode_colors(src: &BTreeMap<String, String>) -> bool {
@@ -7141,7 +4589,7 @@ mod tests {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("preysense-retry-{}-{nanos}", std::process::id()));
         let path = dir.join(CONFIG_FILE_NAME);
-        let (store, _) = ConfigurationStore::open(&path).unwrap();
+        let store = ConfigurationStore::open(&path).unwrap();
         // Make the parent a file so even an elevated test process cannot write.
         fs::write(&dir, b"block").unwrap();
         let now = Instant::now();
@@ -7156,7 +4604,7 @@ mod tests {
         fs::remove_file(&dir).unwrap();
         assert_eq!(store.flush_if_due(retry).unwrap(), AtomicWriteOutcome::Written);
         assert_eq!(store.next_flush_deadline(), None);
-        let (saved, _) = parse_config_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let saved = parse_config_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(saved.overlay.enabled);
         assert_eq!(saved.overlay.scale_percent, 120);
         fs::remove_dir_all(dir).unwrap();
@@ -7168,51 +4616,77 @@ mod tests {
         cfg.overlay.position_offset_x = -52;
         cfg.overlay.position_offset_y = 23;
         let saved = cfg.to_pretty_json().unwrap();
-        let restored = parse_config_str(&saved).unwrap().0.overlay;
+        let restored = parse_config_str(&saved).unwrap().overlay;
         assert_eq!(restored, cfg.overlay);
         assert_eq!((restored.offset_x, restored.offset_y), (10, 10));
     }
 
     #[test]
     fn v5_overlay_theme_falls_back_and_sparse_designs_round_trip() {
-        let (cfg, report) = parse_config_str(r#"{"SchemaVersion":5,"Overlay":{
+        let cfg = parse_config_str(r#"{"SchemaVersion":5,"Overlay":{
             "Theme":"FutureTheme", "ActivePreset":"my_panel",
             "PresetOverrides":{"empty":{}, "panel":{"ShowLabels":false,"Theme":"FutureTheme"}},
             "CustomPresets":[{"Id":"my_panel","Name":"My Panel","BasePreset":"panel","Overrides":{"EntryGapPixels":0}}]
         }}"#).unwrap();
-        assert!(report.is_none());
         assert_eq!(cfg.overlay.theme, OverlayTheme::MatchApplication);
         let value = serde_json::to_value(&cfg).unwrap();
         assert_eq!(value["Overlay"]["PresetOverrides"], serde_json::json!({
             "panel":{"ShowLabels":false,"Theme":"MatchApplication"}
         }));
         assert_eq!(value["Overlay"]["CustomPresets"][0]["Overrides"], serde_json::json!({"EntryGapPixels":0}));
-        assert_eq!(parse_config_str(&cfg.to_pretty_json().unwrap()).unwrap().0, cfg);
+        assert_eq!(parse_config_str(&cfg.to_pretty_json().unwrap()).unwrap(), cfg);
         assert!(serde_json::to_value(PreySenseConfigV5::default()).unwrap().get("Overlay").is_none());
         assert!(parse_config_str(r#"{"SchemaVersion":5,"Overlay":{"PresetOverrides":{"panel":{"ScalePercent":49}}}}"#).is_err());
         assert!(parse_config_str(r#"{"SchemaVersion":5,"Overlay":{"CustomPresets":[{"Id":"id","Name":"name","BasePreset":"panel","Overrides":{"Slots":[]}}]}}"#).is_err());
     }
 
     #[test]
-    fn rollback_strips_reserved_extensions_case_insensitively() {
-        let mut cfg = PreySenseConfigV5::default();
-        cfg.extra.insert("discoveryHints".into(), Value::Null);
-        cfg.extra.insert("Hotkeys".into(), serde_json::json!({"Lighting":{}}));
-        cfg.general.extra.insert("ReducedMotion".into(), Value::Bool(true));
-        cfg.hotkeys.extra.insert("LIGHTING".into(), Value::Null);
-        cfg.overlay.active_preset = Some("panel".into());
-        for key in ["activePreset", "PresetOverrides", "CustomPresets", "Other"] {
-            cfg.overlay.extra.insert(key.into(), Value::Bool(true));
+    fn rejects_v4_older_missing_and_future_schemas_and_ignores_unknown_keys() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "preysense-v5-only-{}-{nanos:x}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        for (tag, raw) in [
+            ("v4", r#"{"SchemaVersion": 4, "General": {"Theme": 5}}"#),
+            ("v0", r#"{"SchemaVersion": 0}"#),
+            ("missing", r#"{"General": {"Theme": 5}}"#),
+            ("future", r#"{"SchemaVersion": 6}"#),
+        ] {
+            let path = dir.join(format!("{tag}.json"));
+            fs::write(&path, raw).expect("write rejected config");
+            assert!(load_or_migrate_file(&path).is_err(), "expected error for {tag}");
+            assert_eq!(fs::read_to_string(&path).expect("read back"), raw);
         }
-        let v4 = cfg.to_v4_value().unwrap();
-        assert!(v4.get("discoveryHints").is_none());
-        assert!(v4.get("Hotkeys").is_none());
-        assert!(v4["General"].get("ReducedMotion").is_none());
-        assert!(v4["General"]["Hotkeys"].get("LIGHTING").is_none());
-        for key in ["ActivePreset", "activePreset", "PresetOverrides", "CustomPresets"] {
-            assert!(v4["Overlay"].get(key).is_none());
+
+        // Unknown keys at root and nested sections are silently ignored and omitted on save.
+        let unknown = r#"{
+            "SchemaVersion": 5,
+            "UnknownRootKey": { "nested": true },
+            "General": { "Theme": 5, "LegacyFlag": 123 },
+            "Overlay": { "Enabled": true, "DroppedKey": "abc" },
+            "Games": { "SteamGridDbApiKey": "ignored-plaintext" }
+        }"#;
+        let cfg = parse_config_str(unknown).expect("parse v5 with unknown keys");
+        assert_eq!(cfg.general.theme, ApplicationTheme::Midnight);
+        assert!(cfg.overlay.enabled);
+        let saved = cfg.to_pretty_json().expect("serialize");
+        for dropped in [
+            "UnknownRootKey",
+            "LegacyFlag",
+            "DroppedKey",
+            "ignored-plaintext",
+            "SteamGridDbApiKey",
+        ] {
+            assert!(!saved.contains(dropped), "expected {dropped} to be omitted");
         }
-        assert_eq!(v4["Overlay"]["Other"], true);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -7228,7 +4702,7 @@ mod tests {
         fs::create_dir_all(&dir).expect("create temp dir");
         let path = dir.join(CONFIG_FILE_NAME);
 
-        let (store, _) = ConfigurationStore::open(&path).expect("open store");
+        let store = ConfigurationStore::open(&path).expect("open store");
         let t0 = Instant::now();
         store
             .mark_dirty_update(t0, |cfg| {
@@ -7289,7 +4763,7 @@ mod tests {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("preysense-shared-{}-{nanos}", std::process::id()));
         let path = dir.join(CONFIG_FILE_NAME);
-        let (store, _) = ConfigurationStore::open(&path).unwrap();
+        let store = ConfigurationStore::open(&path).unwrap();
         store.update(|cfg| cfg.general.theme = ApplicationTheme::Midnight).unwrap();
 
         let first = store.shared_snapshot();
@@ -7331,7 +4805,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_hints_omitted_when_empty_fingerprinted_and_excluded_from_v4_export() {
+    fn discovery_hints_omitted_when_empty_and_fingerprinted() {
         let empty = PreySenseConfigV5::default();
         let json = empty.to_pretty_json().expect("serialize empty");
         assert!(!json.contains("DiscoveryHints"));
@@ -7363,10 +4837,10 @@ mod tests {
         let parsed: PreySenseConfigV5 =
             serde_json::from_str(&pretty).expect("deserialize with hints");
         assert_eq!(parsed.discovery_hints, cfg.discovery_hints);
-        let v4 = cfg.export_to_v4_json().expect("export v4");
-        assert!(!v4.contains("DiscoveryHints"));
         let err = parse_config_str(r#"{"SchemaVersion":0}"#).unwrap_err();
         assert!(matches!(err, ConfigError::UnsupportedOlderSchema(0)));
+        let err_v4 = parse_config_str(r#"{"SchemaVersion":4}"#).unwrap_err();
+        assert!(matches!(err_v4, ConfigError::UnsupportedOlderSchema(4)));
     }
 
     #[test]
@@ -7425,140 +4899,11 @@ mod tests {
             (14, ApplicationTheme::Dusk),
         ] {
             let raw = format!(r#"{{"SchemaVersion":5,"General":{{"Theme":{idx}}}}}"#);
-            let (cfg, _) = parse_config_str(&raw).unwrap();
+            let cfg = parse_config_str(&raw).unwrap();
             assert_eq!(cfg.general.theme, expected);
             let saved = serde_json::to_string(&cfg).unwrap();
-            assert_eq!(parse_config_str(&saved).unwrap().0.general.theme, expected);
+            assert_eq!(parse_config_str(&saved).unwrap().general.theme, expected);
         }
-    }
-
-    #[test]
-    fn v4_theme_migration_preserves_numeric_indices_9_to_14() {
-        for (idx, expected) in [
-            (9, ApplicationTheme::Dusk),
-            (10, ApplicationTheme::Obsidian),
-            (11, ApplicationTheme::Ember),
-            (12, ApplicationTheme::Forest),
-            (13, ApplicationTheme::Paper),
-        ] {
-            let raw = format!(r#"{{"SchemaVersion":4,"General":{{"Theme":{idx}}}}}"#);
-            let (cfg, _) = parse_config_str(&raw).unwrap();
-            assert_eq!(cfg.general.theme, expected, "v4 theme index {idx}");
-        }
-
-        let custom_v4 = r##"{
-            "SchemaVersion": 4,
-            "General": {
-                "Theme": 14,
-                "CustomTheme": {
-                    "Background": "#101010",
-                    "Surface": "#181818",
-                    "Control": "#202020",
-                    "Text": "#F5F5F5",
-                    "Secondary": "#C0C0C0",
-                    "Border": "#333333",
-                    "Accent": "#00AEC7"
-                }
-            }
-        }"##;
-        let (custom_cfg, _) = parse_config_str(custom_v4).unwrap();
-        assert_eq!(custom_cfg.general.theme, ApplicationTheme::Custom);
-        assert!(custom_cfg.general.custom_theme.is_some());
-    }
-
-    #[test]
-    fn v4_migration_rejects_truncating_integers_and_normalizes_fan_bounds() {
-        assert!(parse_config_str(r#"{"SchemaVersion":4,"Session":{"ActivePowerMode":256}}"#).is_err());
-        assert!(
-            parse_config_str(
-                r#"{"SchemaVersion":4,"Games":{"Profiles":[{"Id":"1","PowerMode":256}]}}"#
-            )
-            .is_err()
-        );
-        assert!(
-            parse_config_str(r#"{"SchemaVersion":4,"Tuning":{"Balanced":{"CpuBoostMode":256}}}"#)
-                .is_err()
-        );
-        assert!(
-            parse_config_str(
-                r#"{"SchemaVersion":4,"Fans":{"Calibration":{"CpuMeasuredMaxRpm":4294970000}}}"#
-            )
-            .is_err()
-        );
-
-        let (sat_cfg, _) = parse_config_str(
-            r#"{"SchemaVersion":4,"Tuning":{"Balanced":{"CpuPl1Watts":4294967306}}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            sat_cfg.profiles.balanced.tuning.cpu_pl1_watts,
-            SparseOverride::Value(USER_POWER_LIMIT_MAX_WATTS)
-        );
-
-        let bad_fan = r#"{
-            "SchemaVersion": 4,
-            "Fans": {
-                "Balanced": {
-                    "NativeLeadInPercent": 150,
-                    "NativeTransitionCounter": 0,
-                    "NativeStages": [{
-                        "CpuRiseC": 50, "CpuFallC": 45, "GpuRiseC": 50, "GpuFallC": 45,
-                        "CpuTargetRpm": 2500, "GpuTargetRpm": 2500,
-                        "TransitionCounter": 3, "FilterEnabled": true
-                    }],
-                    "SoftwareCoolingPoints": [{
-                        "CpuTempC": 65540, "GpuTempC": 60,
-                        "CpuTargetRpm": 70000, "GpuTargetRpm": 3000
-                    }]
-                }
-            }
-        }"#;
-        let (fan_cfg, report) = parse_config_str(bad_fan).unwrap();
-        assert!(fan_cfg.profiles.balanced.fan.software_curve.is_none());
-        assert_eq!(fan_cfg.profiles.balanced.fan.native_lead_in_percent, 100);
-        assert_eq!(fan_cfg.profiles.balanced.fan.native_transition_counter, 1);
-        assert!(
-            report
-                .unwrap()
-                .warnings
-                .iter()
-                .any(|w| w.contains("SoftwareCoolingPoints was invalid"))
-        );
-    }
-
-    #[test]
-    fn v4_rollback_export_unwraps_fans_extra_and_raw_tuning_fallbacks() {
-        let v4_in = r#"{
-            "SchemaVersion": 4,
-            "Tuning": {
-                "CpuThermalLimit": "not-an-object",
-                "ProcessorPolicySnapshot": "not-an-object",
-                "IntelEpoOverride": "not-an-object",
-                "KeepTuning": true
-            },
-            "Fans": {
-                "FutureFanFlag": "keep-in-fans",
-                "Calibration": {
-                    "CpuMeasuredMaxRpm": 5200,
-                    "FutureCalFlag": 7
-                }
-            }
-        }"#;
-        let (v5, _) = parse_config_str(v4_in).unwrap();
-        let exported = v5.export_to_v4_json().unwrap();
-        let val: Value = serde_json::from_str(&exported).unwrap();
-
-        assert_eq!(val["Fans"]["FutureFanFlag"], "keep-in-fans");
-        assert_eq!(val["Fans"]["Calibration"]["FutureCalFlag"], 7);
-        assert!(val["Tuning"].get("_v4FansExtra").is_none());
-        assert!(val["Tuning"].get("_v4FansCalibrationExtra").is_none());
-        assert!(val["Tuning"].get("_v4RawCpuThermalLimit").is_none());
-        assert_eq!(val["Tuning"]["CpuThermalLimit"], "not-an-object");
-        assert_eq!(val["Tuning"]["ProcessorPolicySnapshot"], "not-an-object");
-        assert_eq!(val["Tuning"]["IntelEpoOverride"], "not-an-object");
-        assert_eq!(val["Tuning"]["KeepTuning"], true);
-        assert!(val["Session"].get("_v4RawProcessorPolicySnapshot").is_none());
-        assert!(val["Session"].get("_v4RawIntelEpoOverride").is_none());
     }
 
     #[test]
@@ -7566,7 +4911,7 @@ mod tests {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("preysense-durable-fail-{}-{nanos}", std::process::id()));
         let path = dir.join(CONFIG_FILE_NAME);
-        let (store, _) = ConfigurationStore::open(&path).unwrap();
+        let store = ConfigurationStore::open(&path).unwrap();
         // Make parent a regular file so atomic writes fail deterministically even when elevated.
         fs::write(&dir, b"block").unwrap();
 
@@ -7617,33 +4962,6 @@ mod tests {
     }
 
     #[test]
-    fn mark_dirty_update_seals_plaintext_api_key_and_never_persists_plaintext() {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("preysense-dirty-key-{}-{nanos}", std::process::id()));
-        let path = dir.join(CONFIG_FILE_NAME);
-        let (store, _) = ConfigurationStore::open(&path).unwrap();
-
-        store
-            .mark_dirty_update(Instant::now(), |cfg| {
-                cfg.games
-                    .extra
-                    .insert("SteamGridDbApiKey".to_owned(), Value::from("dirty-secret-789"));
-            })
-            .unwrap();
-        assert_eq!(store.flush().unwrap(), AtomicWriteOutcome::Written);
-
-        let on_disk = fs::read_to_string(&path).unwrap();
-        assert!(!on_disk.contains("dirty-secret-789"));
-        assert!(on_disk.contains("SteamGridDbApiKeyProtected"));
-        assert_eq!(
-            store.read_steam_grid_db_api_key().unwrap().as_deref(),
-            Some("dirty-secret-789")
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn three_way_merge_preserves_concurrent_update_and_dirty_edits() {
         let base = PreySenseConfigV5::default();
         let mut ours = base.clone();
@@ -7659,5 +4977,13 @@ mod tests {
         assert_eq!(merged.overlay.active_preset.as_deref(), Some("compact"));
         assert!(merged.display.auto_refresh_rate);
         assert!(merged.overlay.enabled);
+    }
+
+    #[test]
+    fn normalizes_out_of_range_promoted_studio_fields_for_v5_compat() {
+        let raw = r#"{"SchemaVersion":5,"Overlay":{"StudioOpacityPercent":150,"StudioCornerRadiusDip":96.0}}"#;
+        let cfg = parse_config_str(raw).expect("previously loadable v5 config must load");
+        assert_eq!(cfg.overlay.studio_opacity_percent, Some(100));
+        assert_eq!(cfg.overlay.studio_corner_radius_dip, Some(64.0));
     }
 }

@@ -14,11 +14,13 @@ use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE,
     D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
+#[cfg(any(debug_assertions, feature = "d2d-debug"))]
+use preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_DEBUG_LEVEL_INFORMATION;
 use preysense_platform::windows::Win32::Graphics::Direct2D::{
     CLSID_D2D1GaussianBlur, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES,
     D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DASH_STYLE_SOLID,
-    D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_OPTIONS, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED,
     D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION,
     D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, D2D1_HWND_RENDER_TARGET_PROPERTIES,
@@ -68,6 +70,41 @@ use crate::theme::Rgba;
 /// Direct2D `D2DERR_RECREATE_TARGET` HRESULT (`0x8899000C`).
 pub const D2DERR_RECREATE_TARGET: HRESULT = HRESULT(0x8899000Cu32 as i32);
 
+/// Returns opt-in `D2D1_DEBUG_LEVEL_INFORMATION` factory options in debug or
+/// `d2d-debug` builds when `PREYSENSE_D2D_DEBUG=1|true|info` is set.
+/// Normal release builds compile to `None` with zero runtime overhead.
+#[inline]
+fn d2d_factory_options() -> Option<*const D2D1_FACTORY_OPTIONS> {
+    #[cfg(any(debug_assertions, feature = "d2d-debug"))]
+    {
+        use std::sync::OnceLock;
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        static OPTS: D2D1_FACTORY_OPTIONS = D2D1_FACTORY_OPTIONS {
+            debugLevel: D2D1_DEBUG_LEVEL_INFORMATION,
+        };
+        let on = *ENABLED.get_or_init(|| {
+            std::env::var("PREYSENSE_D2D_DEBUG").is_ok_and(|v| {
+                let t = v.trim();
+                t == "1" || t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("info")
+            })
+        });
+        if on { Some(&OPTS) } else { None }
+    }
+    #[cfg(not(any(debug_assertions, feature = "d2d-debug")))]
+    {
+        None
+    }
+}
+
+/// Overhang metrics returned alongside [`TextMeasurement`] from DirectWrite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextOverhangMetrics {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
 /// PCI vendor IDs used for positive integrated-adapter qualification.
 pub const VENDOR_INTEL: u16 = preysense_defs::pci::INTEL_VENDOR_ID;
 pub const VENDOR_AMD: u16 = 0x1002;
@@ -76,6 +113,7 @@ pub const VENDOR_MICROSOFT_WARP: u16 = 0x1414;
 
 /// Maximum cached `IDWriteTextLayout` entries before LRU eviction.
 const MAX_TEXT_LAYOUT_CACHE: usize = 256;
+const MAX_STYLED_LAYOUT_CACHE: usize = 64;
 /// Maximum cached color-wheel BGRA bitmaps (matches `ColorWheelControl.MaxCachedBitmaps`).
 const MAX_COLOR_WHEEL_CACHE: usize = 8;
 /// Maximum cached linear gradient brushes per attached surface.
@@ -603,6 +641,27 @@ struct CachedLayoutEntry {
     key: TextLayoutKey,
     layout: IDWriteTextLayout,
     measurement: Option<TextMeasurement>,
+    last_used: u64,
+}
+
+impl CachedLayoutEntry {
+    fn measure(&mut self) -> Result<TextMeasurement, RenderError> {
+        if let Some(cached) = self.measurement {
+            return Ok(cached);
+        }
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        // SAFETY: `metrics` is a valid mutable stack struct receiving layout metrics.
+        unsafe {
+            self.layout.GetMetrics(&mut metrics)?;
+        }
+        let measured = TextMeasurement {
+            width: metrics.widthIncludingTrailingWhitespace.max(metrics.width),
+            height: metrics.height,
+            line_count: metrics.lineCount,
+        };
+        self.measurement = Some(measured);
+        Ok(measured)
+    }
 }
 
 /// Factory-only DirectWrite helper (creates NO GPU device / HWND surface).
@@ -614,7 +673,7 @@ pub struct DirectWriteTextCache {
     formats: HashMap<u64, Vec<(TextFormatKey, IDWriteTextFormat)>>,
     format_count: usize,
     layouts: HashMap<u64, Vec<CachedLayoutEntry>>,
-    layout_order: VecDeque<u64>,
+    layout_tick: u64,
     layout_count: usize,
     utf16_scratch: Vec<u16>,
 }
@@ -638,7 +697,7 @@ impl DirectWriteTextCache {
             formats: HashMap::new(),
             format_count: 0,
             layouts: HashMap::new(),
-            layout_order: VecDeque::new(),
+            layout_tick: 0,
             layout_count: 0,
             utf16_scratch: Vec::new(),
         })
@@ -655,8 +714,7 @@ impl DirectWriteTextCache {
     pub fn clear_layouts(&mut self) {
         self.layouts.clear();
         self.layouts.shrink_to_fit();
-        self.layout_order.clear();
-        self.layout_order.shrink_to_fit();
+        self.layout_tick = 0;
         self.layout_count = 0;
         self.utf16_scratch.clear();
         self.utf16_scratch.shrink_to_fit();
@@ -748,35 +806,16 @@ impl DirectWriteTextCache {
         self.get_or_create_format_spec(key.as_spec()).cloned()
     }
 
-    fn get_or_create_layout_entry_spec(
+    // Styled layouts also need the same UTF-16 scratch space, tabular figures and line
+    // spacing. Give them a separate layout so their brushes never affect plain text.
+    fn create_layout(
         &mut self,
         text: &str,
         spec: TextFormatSpec<'_>,
         max_width: f32,
         max_height: f32,
         line_height: Option<f32>,
-    ) -> Result<&mut CachedLayoutEntry, RenderError> {
-        let max_w_bits = max_width.to_bits();
-        let max_h_bits = max_height.to_bits();
-        let line_height_bits = line_height.map(f32::to_bits);
-        let hash = hash_text_layout_spec(text, spec, max_w_bits, max_h_bits, line_height_bits);
-        let found_idx = self.layouts.get(&hash).and_then(|bucket| {
-            bucket.iter().position(|e| {
-                e.key
-                    .matches_spec(text, spec, max_w_bits, max_h_bits, line_height_bits)
-            })
-        });
-        if let Some(idx) = found_idx {
-            // Promote hit entry to the back of `layout_order` for true LRU eviction.
-            if self.layout_order.back().copied() != Some(hash) {
-                if let Some(pos) = self.layout_order.iter().position(|&h| h == hash) {
-                    self.layout_order.remove(pos);
-                }
-                self.layout_order.push_back(hash);
-            }
-            return Ok(&mut self.layouts.get_mut(&hash).expect("bucket exists")[idx]);
-        }
-
+    ) -> Result<(IDWriteTextLayout, u32), RenderError> {
         let format = self.get_or_create_format_spec(spec)?.clone();
         let mut stack_wide = [0u16; 128];
         let wide: &[u16] = if text.len() <= stack_wide.len() {
@@ -814,12 +853,44 @@ impl DirectWriteTextCache {
                 layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lh, lh * 0.8)?;
             }
         }
+        Ok((layout, wide.len() as u32))
+    }
+
+    fn get_or_create_layout_entry_spec(
+        &mut self,
+        text: &str,
+        spec: TextFormatSpec<'_>,
+        max_width: f32,
+        max_height: f32,
+        line_height: Option<f32>,
+    ) -> Result<&mut CachedLayoutEntry, RenderError> {
+        let max_w_bits = max_width.to_bits();
+        let max_h_bits = max_height.to_bits();
+        let line_height_bits = line_height.map(f32::to_bits);
+        let hash = hash_text_layout_spec(text, spec, max_w_bits, max_h_bits, line_height_bits);
+        self.layout_tick = self.layout_tick.wrapping_add(1);
+        let found_idx = self.layouts.get(&hash).and_then(|bucket| {
+            bucket.iter().position(|e| {
+                e.key
+                    .matches_spec(text, spec, max_w_bits, max_h_bits, line_height_bits)
+            })
+        });
+        if let Some(idx) = found_idx {
+            let entry = &mut self.layouts.get_mut(&hash).expect("bucket exists")[idx];
+            entry.last_used = self.layout_tick;
+            return Ok(entry);
+        }
+
+        let (layout, _) = self.create_layout(text, spec, max_width, max_height, line_height)?;
+        // Search only on a full-cache miss. Hits never scan or shift the LRU list.
         if self.layout_count >= MAX_TEXT_LAYOUT_CACHE
-            && let Some(oldest_hash) = self.layout_order.pop_front()
+            && let Some((oldest_hash, index, _)) = self.layouts.iter()
+                .flat_map(|(&hash, bucket)| bucket.iter().enumerate()
+                    .map(move |(i, entry)| (hash, i, entry.last_used)))
+                .min_by_key(|&(_, _, tick)| tick)
             && let Some(bucket) = self.layouts.get_mut(&oldest_hash)
-            && !bucket.is_empty()
         {
-            bucket.remove(0);
+            bucket.swap_remove(index);
             self.layout_count -= 1;
             if bucket.is_empty() {
                 self.layouts.remove(&oldest_hash);
@@ -832,12 +903,12 @@ impl DirectWriteTextCache {
             max_h_bits,
             line_height_bits,
         };
-        self.layout_order.push_back(hash);
         let bucket = self.layouts.entry(hash).or_default();
         bucket.push(CachedLayoutEntry {
             key: layout_key,
             layout,
             measurement: None,
+            last_used: self.layout_tick,
         });
         self.layout_count += 1;
         Ok(bucket.last_mut().expect("pushed"))
@@ -877,21 +948,7 @@ impl DirectWriteTextCache {
     ) -> Result<TextMeasurement, RenderError> {
         let entry =
             self.get_or_create_layout_entry_spec(text, spec, max_width, max_height, line_height)?;
-        if let Some(cached) = entry.measurement {
-            return Ok(cached);
-        }
-        let mut metrics = DWRITE_TEXT_METRICS::default();
-        // SAFETY: `metrics` is a valid mutable stack struct receiving layout metrics.
-        unsafe {
-            entry.layout.GetMetrics(&mut metrics)?;
-        }
-        let measured = TextMeasurement {
-            width: metrics.widthIncludingTrailingWhitespace.max(metrics.width),
-            height: metrics.height,
-            line_count: metrics.lineCount,
-        };
-        entry.measurement = Some(measured);
-        Ok(measured)
+        entry.measure()
     }
 
     /// Measures text with optional uniform line height (e.g., 20 DIP for `PortraitGameCard`).
@@ -904,6 +961,36 @@ impl DirectWriteTextCache {
         line_height: Option<f32>,
     ) -> Result<TextMeasurement, RenderError> {
         self.measure_text_spec(text, key.as_spec(), max_width, max_height, line_height)
+    }
+
+    /// Returns exact DirectWrite layout metrics and visible glyph overhang extents.
+    pub fn measure_text_with_overhangs(
+        &mut self,
+        text: &str,
+        key: &TextFormatKey,
+        max_width: f32,
+        max_height: f32,
+        line_height: Option<f32>,
+    ) -> Result<(TextMeasurement, TextOverhangMetrics), RenderError> {
+        let entry = self.get_or_create_layout_entry_spec(
+            text,
+            key.as_spec(),
+            max_width,
+            max_height,
+            line_height,
+        )?;
+        let measured = entry.measure()?;
+        // SAFETY: The cached DirectWrite layout is valid for this call.
+        let overhang = unsafe { entry.layout.GetOverhangMetrics()? };
+        Ok((
+            measured,
+            TextOverhangMetrics {
+                left: overhang.left,
+                top: overhang.top,
+                right: overhang.right,
+                bottom: overhang.bottom,
+            },
+        ))
     }
 }
 
@@ -986,6 +1073,13 @@ impl ColorWheelBitmapCache {
 
 type CachedIconGeometry = (ID2D1PathGeometry, (f32, f32, f32, f32));
 
+// Layout drawing effects own target-specific brushes, so keep them with the surface.
+struct StyledLayout {
+    key: TextLayoutKey,
+    spans: Vec<TextStyleSpan>,
+    layout: IDWriteTextLayout,
+}
+
 /// Active Direct2D surface attached to a visible HWND.
 /// Dropped completely when the window hides/closes so tray mode holds ZERO GPU surfaces.
 struct AttachedSurface {
@@ -998,6 +1092,7 @@ struct AttachedSurface {
     solid_brush: ID2D1SolidColorBrush,
     last_brush_color: Rgba,
     styled_brushes: HashMap<Rgba, ID2D1SolidColorBrush>,
+    styled_layouts: VecDeque<StyledLayout>,
     gradient_brushes: Vec<(Vec<(u32, Rgba)>, ID2D1LinearGradientBrush)>,
     geometries: HashMap<&'static str, CachedIconGeometry>,
     wheel_bitmaps: HashMap<(u32, u32, u32), ID2D1Bitmap>,
@@ -1127,8 +1222,9 @@ impl DashboardRenderer {
     ) -> Result<(), RenderError> {
         if self.d2d_factory.is_none() {
             // SAFETY: Creates a standard single-threaded Direct2D 1.1 factory.
-            let factory: ID2D1Factory1 =
-                unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+            let factory: ID2D1Factory1 = unsafe {
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_factory_options())?
+            };
             self.d2d_factory = Some(factory);
         }
         let _ = self.text_cache_mut()?;
@@ -1228,6 +1324,7 @@ impl DashboardRenderer {
             solid_brush,
             last_brush_color: init_color,
             styled_brushes: HashMap::new(),
+            styled_layouts: VecDeque::new(),
             gradient_brushes: Vec::new(),
             geometries: HashMap::new(),
             wheel_bitmaps: HashMap::new(),
@@ -1290,8 +1387,9 @@ impl DashboardRenderer {
     {
         if self.d2d_factory.is_none() {
             // SAFETY: Creates a standard single-threaded Direct2D 1.1 factory.
-            let factory: ID2D1Factory1 =
-                unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+            let factory: ID2D1Factory1 = unsafe {
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d_factory_options())?
+            };
             self.d2d_factory = Some(factory);
         }
         let _ = self.text_cache_mut()?;
@@ -1403,6 +1501,7 @@ impl DashboardRenderer {
                 solid_brush,
                 last_brush_color: init_color,
                 styled_brushes: HashMap::new(),
+                styled_layouts: VecDeque::new(),
                 gradient_brushes: Vec::new(),
                 geometries: HashMap::new(),
                 wheel_bitmaps: HashMap::new(),
@@ -2218,35 +2317,77 @@ impl<'a> Canvas<'a> {
         if text.is_empty() || base_color.a == 0 {
             return Ok(());
         }
-        let format = self
-            .text_cache
-            .get_or_create_format_spec(base_key.as_spec())?
-            .clone();
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        // SAFETY: `wide` and `format` are valid for the duration of `CreateTextLayout`.
-        let layout = unsafe {
-            self.text_cache.factory.CreateTextLayout(
-                &wide,
-                &format,
-                rect.width.max(1.0),
-                rect.height.max(1.0),
-            )?
-        };
-        if let Some(lh) = line_height {
-            // SAFETY: Uniform line spacing applied before span formatting and draw.
-            unsafe {
-                let _ = layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lh, lh * 0.8);
-            }
+        if spans.is_empty() {
+            return self.draw_text(text, rect, base_key, base_color, line_height);
         }
-        apply_style_spans(&layout, wide.len() as u32, spans);
+        let width = rect.width.max(1.0);
+        let height = rect.height.max(1.0);
+        let spec = base_key.as_spec();
+        let line_height_bits = line_height.map(f32::to_bits);
+        let cache = &mut self.surface.styled_layouts;
+        if let Some(index) = cache.iter().position(|entry| {
+            entry.key.matches_spec(text, spec, width.to_bits(), height.to_bits(), line_height_bits)
+                && entry.spans == spans
+        }) {
+            if index + 1 != cache.len() {
+                let entry = cache.remove(index).expect("matched styled layout");
+                cache.push_back(entry);
+            }
+        } else {
+            let layout = self.create_styled_layout(text, rect, base_key, spans, line_height)?;
+            let cache = &mut self.surface.styled_layouts;
+            if cache.len() >= MAX_STYLED_LAYOUT_CACHE {
+                cache.pop_front();
+            }
+            cache.push_back(StyledLayout {
+                key: TextLayoutKey {
+                    text: text.to_owned(),
+                    format: base_key.clone(),
+                    max_w_bits: width.to_bits(),
+                    max_h_bits: height.to_bits(),
+                    line_height_bits,
+                },
+                spans: spans.to_vec(),
+                layout,
+            });
+        }
+        self.surface.prepare_brush(base_color);
+        let entry = self.surface.styled_layouts.back().expect("styled layout");
+        // SAFETY: Valid origin, layout, and brush inside `BeginDraw`/`EndDraw`.
+        unsafe {
+            self.surface.target.DrawTextLayout(
+                D2D_POINT_2F {
+                    x: rect.x,
+                    y: rect.y,
+                },
+                &entry.layout,
+                &self.surface.solid_brush,
+                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+        Ok(())
+    }
+
+    fn create_styled_layout(
+        &mut self,
+        text: &str,
+        rect: DipRect,
+        base_key: &TextFormatKey,
+        spans: &[TextStyleSpan],
+        line_height: Option<f32>,
+    ) -> Result<IDWriteTextLayout, RenderError> {
+        let (layout, total_utf16) = self.text_cache.create_layout(
+            text, base_key.as_spec(), rect.width.max(1.0), rect.height.max(1.0), line_height,
+        )?;
+        apply_style_spans(&layout, total_utf16, spans);
         for span in spans {
             let Some(color) = span.color else {
                 continue;
             };
-            if span.length_utf16 == 0 || span.start_utf16 >= wide.len() as u32 {
+            if span.length_utf16 == 0 || span.start_utf16 >= total_utf16 {
                 continue;
             }
-            let len = span.length_utf16.min(wide.len() as u32 - span.start_utf16);
+            let len = span.length_utf16.min(total_utf16 - span.start_utf16);
             let range = DWRITE_TEXT_RANGE {
                 startPosition: span.start_utf16,
                 length: len,
@@ -2273,20 +2414,7 @@ impl<'a> Canvas<'a> {
                 }
             }
         }
-        self.surface.prepare_brush(base_color);
-        // SAFETY: Valid origin, layout, and brush inside `BeginDraw`/`EndDraw`.
-        unsafe {
-            self.surface.target.DrawTextLayout(
-                D2D_POINT_2F {
-                    x: rect.x,
-                    y: rect.y,
-                },
-                &layout,
-                &self.surface.solid_brush,
-                preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
-            );
-        }
-        Ok(())
+        Ok(layout)
     }
 
     /// Draws the cached premultiplied-BGRA HSV color wheel bitmap into `rect`.
@@ -3017,6 +3145,25 @@ mod tests {
     }
 
     #[test]
+    fn layout_cache_evicts_least_recently_used_after_a_hit() {
+        let mut cache = DirectWriteTextCache::new().unwrap();
+        let fmt = TextFormatKey::new("Segoe UI", 12.0, TextWeight::Normal, "en-US");
+        let mut layout = |n: usize| {
+            cache.get_or_create_layout(&n.to_string(), &fmt, 60.0, 20.0).unwrap()
+        };
+        let first = layout(0);
+        let second = layout(1);
+        for i in 2..MAX_TEXT_LAYOUT_CACHE {
+            layout(i);
+        }
+        assert_eq!(layout(0), first);
+        layout(MAX_TEXT_LAYOUT_CACHE);
+        assert_eq!(layout(0), first);
+        assert_ne!(layout(1), second);
+        assert_eq!(cache.cached_layout_count(), MAX_TEXT_LAYOUT_CACHE);
+    }
+
+    #[test]
     fn text_layout_cache_separates_line_height_and_caches_measurements() {
         let mut cache = DirectWriteTextCache::new().expect("DirectWrite factory must initialize");
         let fmt = TextFormatKey::new("Segoe UI", 16.0, TextWeight::SemiBold, "en-US")
@@ -3046,6 +3193,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(m_uniform, m_uniform_again);
+        let (measured, overhangs) = cache
+            .measure_text_with_overhangs(
+                "Cyberpunk 2077: Phantom Liberty",
+                &fmt,
+                141.0,
+                40.0,
+                Some(20.0),
+            )
+            .unwrap();
+        assert_eq!(measured, m_uniform);
+        assert!([overhangs.left, overhangs.top, overhangs.right, overhangs.bottom]
+            .into_iter().all(f32::is_finite));
         assert_eq!(cache.cached_layout_count(), 2);
         assert!(m_default.width > 0.0 && m_uniform.height > 0.0);
     }
@@ -3094,6 +3253,40 @@ mod tests {
             false,
             Rgba::from_rgb(0x18, 0x1A, 0x1D),
             |canvas| {
+                let fmt = TextFormatKey::new("Segoe UI", 12.0, TextWeight::Normal, "en-US");
+                let mut span = TextStyleSpan {
+                    start_utf16: 0,
+                    length_utf16: 2,
+                    weight: Some(TextWeight::Bold),
+                    italic: false,
+                    monospace: false,
+                    font_size: None,
+                    color: Some(Rgba::WHITE),
+                };
+                let mut rect = DipRect::new(4.0, 4.0, 50.0, 20.0);
+                canvas.draw_styled_text("Hi", rect, &fmt, Rgba::WHITE, &[span], None)?;
+                let first = canvas.surface.styled_layouts[0].layout.clone();
+                rect.y += 3.0;
+                canvas.draw_styled_text("Hi", rect, &fmt, Rgba::WHITE, &[span], None)?;
+                assert_eq!(canvas.surface.styled_layouts.len(), 1);
+                assert_eq!(canvas.surface.styled_layouts[0].layout, first);
+                span.color = None;
+                canvas.draw_styled_text("Hi", rect, &fmt, Rgba::WHITE, &[span], None)?;
+                assert_eq!(canvas.surface.styled_layouts.len(), 2);
+                let cold = canvas.surface.styled_layouts[1].layout.clone();
+                let tabular = fmt.clone().with_tabular(true);
+                canvas.draw_styled_text("42", rect, &tabular, Rgba::WHITE, &[], None)?;
+                assert_eq!(canvas.surface.styled_layouts.len(), 2);
+                for i in 2..MAX_STYLED_LAYOUT_CACHE {
+                    canvas.draw_styled_text(&i.to_string(), rect, &tabular, Rgba::WHITE, &[span], None)?;
+                }
+                span.color = Some(Rgba::WHITE);
+                canvas.draw_styled_text("Hi", rect, &fmt, Rgba::WHITE, &[span], None)?;
+                canvas.draw_styled_text("New", rect, &fmt, Rgba::WHITE, &[span], None)?;
+                let cache = &canvas.surface.styled_layouts;
+                assert_eq!(cache.len(), MAX_STYLED_LAYOUT_CACHE);
+                assert!(cache.iter().any(|entry| entry.layout == first));
+                assert!(!cache.iter().any(|entry| entry.layout == cold));
                 canvas.fill_rounded_rect(
                     DipRect::new(8.0, 8.0, 48.0, 48.0),
                     6.0,

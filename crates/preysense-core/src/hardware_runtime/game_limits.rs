@@ -436,16 +436,22 @@ fn restore_owned_limits(
     }
 
     if let Some((base, r1, r2, t1, t2)) = mmio.filter(|_| write_mmio) {
-        let verified = (t1 == r1 || backend.write_physical_dword(base + MMIO_PL1_OFFSET, t1))
+        let first_ok = t1 == r1 || backend.write_physical_dword(base + MMIO_PL1_OFFSET, t1);
+        let verified = first_ok
             && (t2 == r2 || backend.write_physical_dword(base + MMIO_PL2_OFFSET, t2))
-            && backend.read_physical_dword(base + MMIO_PL1_OFFSET) == Some(t1)
-            && backend.read_physical_dword(base + MMIO_PL2_OFFSET) == Some(t2);
+            && (t1 == r1 || backend.read_physical_dword(base + MMIO_PL1_OFFSET) == Some(t1))
+            && (t2 == r2 || backend.read_physical_dword(base + MMIO_PL2_OFFSET) == Some(t2));
         if !verified {
-            let mmio_ok = CpuPowerLimitController::rollback_mmio_verified(backend, base, r1, r2);
+            let (reg1_ok, reg2_ok) = CpuPowerLimitController::rollback_mmio_fields(
+                backend,
+                base,
+                (t1 != r1).then_some(r1),
+                (first_ok && t2 != r2).then_some(r2),
+            );
             let msr_ok =
                 !write_msr || CpuPowerLimitController::rollback_msr_verified(backend, msr_now);
             return Err(GameCpuLimitRestoreError::NotApplied {
-                rolled_back: mmio_ok && msr_ok,
+                rolled_back: reg1_ok && reg2_ok && msr_ok,
             });
         }
     }
@@ -796,6 +802,24 @@ mod tests {
             Ok(GameCpuLimitRestore::AlreadyRestored)
         );
         assert_eq!(cpu.writes.get(), writes);
+    }
+
+    #[test]
+    fn failed_pl2_only_restore_does_not_rewrite_pl1() {
+        let mut cpu = FakeCpu::phn16s();
+        let base = capture(&cpu);
+        cpu.game_write(100, 140, 56.0);
+        cpu.stuck_dwords.insert(BASE + MMIO_PL2_OFFSET);
+        cpu.writes.set(0);
+        let pl2 = GameCpuLimitFields {
+            pl2: true,
+            ..GameCpuLimitFields::NONE
+        };
+        assert_eq!(
+            restore_owned_limits(&cpu, &base, GameCpuLimitFields::NONE, pl2, Some(BASE)),
+            Err(GameCpuLimitRestoreError::NotApplied { rolled_back: true })
+        );
+        assert_eq!(cpu.writes.get(), 2, "PL2 attempt and PL2 rollback only");
     }
 
     #[test]

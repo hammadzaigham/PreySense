@@ -733,6 +733,37 @@ fn engine_skips_redundant_writes_rate_limits_and_manages_lazy_resources() {
     assert!(!engine.is_hardware_timeout_suppressed());
 }
 
+#[test]
+fn independent_screen_mirror_follows_capture_rate_without_throttling_animated_peers() {
+    let mut engine = UnifiedLightingEngine::new();
+    engine.set_screen_capture_factory(|| {
+        Ok(Box::new(FakeScreenCapture {
+            next_fresh: false,
+            fill_color: 0,
+            fail_with: None,
+            calls: Arc::new(AtomicUsize::new(0)),
+        }))
+    });
+    let mut config = EngineSinkConfig::default();
+    config.base.sync_mode = LightingSinkSyncMode::IndependentSoftwareEffect;
+    config.software_effect = EffectRegistry::create("nitro-screen-mirror");
+    engine.add_sink(
+        Box::new(NamedRecordingSink::new("mirror-bar", LightingSinkKind::LightBar, 4, 60)),
+        config,
+    );
+    engine.start();
+    assert_eq!(engine.step_once(0.0).effective_fps, ScreenGrid::MAX_FPS);
+    assert_eq!(engine.step_once(0.7).effective_fps, ScreenGrid::STILL_FPS);
+    engine.set_display_off(true);
+    assert_eq!(engine.effective_render_fps(), 1);
+    engine.add_sink(
+        Box::new(NamedRecordingSink::new("animated-kb", LightingSinkKind::PerKeyKeyboard, 128, 60)),
+        EngineSinkConfig::sync_with_keyboard(),
+    );
+    engine.set_effect(EffectRegistry::create("rainbow").unwrap());
+    assert_eq!(engine.effective_render_fps(), 60);
+}
+
 // ── 6. Transport Protocol Byte-for-Byte Encoders & Decoders ──────────────────
 
 #[test]

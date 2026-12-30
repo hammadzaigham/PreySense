@@ -83,6 +83,7 @@ fn main() {
                 "PreySense {} — native Windows hardware and gaming utility\n\
                  Usage: PreySense.exe [--minimized] [--open=<surface>] [--trace-actions] [--config=<path>] [--log-dir=<dir>] [--simulate=<scenario>]\n\
                  \x20      PreySense.exe --selftest | --dump-state | --dump-ui-tree=<surface|all> | --render-bmp=<surface|all> --out=<dir>\n\
+                 \x20      PreySense.exe --dump-layout=<surface|all> | --validate-layout=<surface|all> | --debug-layout[=<surface|all>] [--dpi=96|120|144|192]\n\
                  \x20      PreySense.exe --tune [--simulate=<scenario>] [--pl1 W] [--pl2 W] [--tau S] [--gpu-power-limit W | --clear-gpu-power-limit]\n\
                  \x20      PreySense.exe --version | --help",
                 preysense_defs::APP_VERSION
@@ -120,6 +121,87 @@ fn main() {
                         serde_json::to_string_pretty(&report)
                             .unwrap_or_else(|_| report.to_string())
                     );
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(64);
+                }
+            }
+        }
+        cli::StartupAction::DumpLayout { target, dpi } => {
+            match services::agent_tools::build_layout_report_json(
+                &make_opts(true),
+                &target,
+                dpi,
+                false,
+            ) {
+                Ok(report) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report)
+                            .unwrap_or_else(|_| report.to_string())
+                    );
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(64);
+                }
+            }
+        }
+        cli::StartupAction::ValidateLayout { target, dpi } => {
+            match services::agent_tools::build_layout_report_json(
+                &make_opts(true),
+                &target,
+                dpi,
+                true,
+            ) {
+                Ok(report) => {
+                    let ok = report
+                        .get("ok")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report)
+                            .unwrap_or_else(|_| report.to_string())
+                    );
+                    if !ok {
+                        std::process::exit(1);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(64);
+                }
+            }
+        }
+        cli::StartupAction::DebugLayout { target, dpi } => {
+            // Enable opt-in D2D1_DEBUG_LEVEL_INFORMATION for diagnostic/debug builds.
+            if std::env::var_os("PREYSENSE_D2D_DEBUG").is_none() {
+                // SAFETY: Single-threaded startup before spawning worker threads.
+                unsafe {
+                    std::env::set_var("PREYSENSE_D2D_DEBUG", "1");
+                }
+            }
+            match services::agent_tools::build_layout_report_json(
+                &make_opts(true),
+                &target,
+                dpi,
+                true,
+            ) {
+                Ok(report) => {
+                    let ok = report
+                        .get("ok")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&report)
+                            .unwrap_or_else(|_| report.to_string())
+                    );
+                    if !ok {
+                        std::process::exit(1);
+                    }
                 }
                 Err(err) => {
                     eprintln!("{err}");
@@ -175,7 +257,7 @@ fn main() {
                 if cmd.pl1_watts.is_some() || cmd.pl2_watts.is_some() || cmd.tau_seconds.is_some() {
                     match std::fs::read_to_string(make_opts(true).config_path) {
                         Ok(text) => match preysense_config::schema::parse_config_str(&text) {
-                            Ok((saved, _)) => {
+                            Ok(saved) => {
                                 services::factory_limits::apply_static_floors(&mut cfg, &saved)
                             }
                             Err(_) => {

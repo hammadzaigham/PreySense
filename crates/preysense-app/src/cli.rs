@@ -29,6 +29,18 @@ pub enum StartupAction {
     DumpUiTree {
         target: String,
     },
+    DumpLayout {
+        target: String,
+        dpi: u32,
+    },
+    ValidateLayout {
+        target: String,
+        dpi: u32,
+    },
+    DebugLayout {
+        target: String,
+        dpi: u32,
+    },
     RenderBmp {
         target: String,
         out_dir: Option<String>,
@@ -228,6 +240,28 @@ pub fn parse_startup_args(args: &[String], experimental_enabled: bool) -> Startu
         if let Some(target) = find_flag_value(args, "--dump-ui-tree") {
             return StartupAction::DumpUiTree { target };
         }
+        if let Some(target) = find_flag_value(args, "--dump-layout") {
+            return StartupAction::DumpLayout {
+                target,
+                dpi: parse_layout_dpi(args),
+            };
+        }
+        if let Some(target) = find_flag_value(args, "--validate-layout") {
+            return StartupAction::ValidateLayout {
+                target,
+                dpi: parse_layout_dpi(args),
+            };
+        }
+        if args.iter().any(|a| {
+            a.eq_ignore_ascii_case("--debug-layout")
+                || a.to_ascii_lowercase().starts_with("--debug-layout=")
+        }) {
+            let target = find_flag_value(args, "--debug-layout").unwrap_or_else(|| "all".to_owned());
+            return StartupAction::DebugLayout {
+                target,
+                dpi: parse_layout_dpi(args),
+            };
+        }
         if let Some(target) = find_flag_value(args, "--render-bmp") {
             return StartupAction::RenderBmp {
                 target,
@@ -258,6 +292,13 @@ pub fn parse_startup_args(args: &[String], experimental_enabled: bool) -> Startu
 }
 
 /// Extracts `--flag=value` or `--flag value` (case-insensitive) from `args`.
+fn parse_layout_dpi(args: &[String]) -> u32 {
+    find_flag_value(args, "--dpi")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&d| matches!(d, 96 | 120 | 144 | 168 | 192))
+        .unwrap_or(96)
+}
+
 pub fn find_flag_value(args: &[String], flag: &str) -> Option<String> {
     let prefix = format!("{flag}=");
     let mut i = 0;
@@ -271,7 +312,7 @@ pub fn find_flag_value(args: &[String], flag: &str) -> Option<String> {
             && let Some(next) = args.get(i + 1)
         {
             let val = next.trim();
-            return (!val.is_empty()).then(|| val.to_owned());
+            return (!val.is_empty() && !val.starts_with("--")).then(|| val.to_owned());
         }
         i += 1;
     }
@@ -440,6 +481,48 @@ mod tests {
         assert_eq!(
             parse_startup_args(&s(&["--diagnose-gpu-power"]), true),
             StartupAction::Diagnostic(DiagnosticCommand::DiagnoseGpuPower)
+        );
+    }
+
+    #[test]
+    fn parses_layout_and_dpi_flags() {
+        assert_eq!(
+            parse_startup_args(&s(&["--dump-layout=OverlaySettings", "--dpi=144"]), false),
+            StartupAction::DumpLayout {
+                target: "OverlaySettings".to_string(),
+                dpi: 144,
+            }
+        );
+        assert_eq!(
+            parse_startup_args(&s(&["--validate-layout", "all", "--dpi=999"]), false),
+            StartupAction::ValidateLayout {
+                target: "all".to_string(),
+                dpi: 96,
+            }
+        );
+        assert_eq!(
+            parse_startup_args(&s(&["--debug-layout"]), false),
+            StartupAction::DebugLayout {
+                target: "all".to_string(),
+                dpi: 96,
+            }
+        );
+        assert_eq!(
+            parse_startup_args(
+                &s(&["--debug-layout", "--dpi=144", "--simulate=phn16s-71"]),
+                false
+            ),
+            StartupAction::DebugLayout {
+                target: "all".to_string(),
+                dpi: 144,
+            }
+        );
+        assert_eq!(
+            parse_startup_args(&s(&["--debug-layout=Games", "--dpi", "192"]), false),
+            StartupAction::DebugLayout {
+                target: "Games".to_string(),
+                dpi: 192,
+            }
         );
     }
 }

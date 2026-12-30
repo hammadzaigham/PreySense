@@ -1,0 +1,230 @@
+﻿{
+    "timestampUtc":  "2026-12-30T19:26:42.4689732Z",
+    "executablePath":  "D:\\Development\\PreySense\\target\\release\\PreySense.exe",
+    "fileSizeBytes":  8928768,
+    "fileVersion":  "4.0.3.5",
+    "sha256":  "4BEA9C440442A6B987F994DB0E44378CD3C984851A595DC4E05AFB64DF51D882",
+    "arguments":  "--simulate=phn16s-71",
+    "warmupSeconds":  3,
+    "sampleSeconds":  21.61,
+    "sampleCount":  12,
+    "privateMB":  {
+                      "avg":  21.25,
+                      "min":  19.22,
+                      "max":  23.05
+                  },
+    "workingSetMB":  {
+                         "avg":  36.98,
+                         "min":  36.44,
+                         "max":  37.47
+                     },
+    "threads":  {
+                    "avg":  16.92,
+                    "min":  16,
+                    "max":  18
+                },
+    "handles":  {
+                    "avg":  290,
+                    "min":  290,
+                    "max":  290
+                },
+    "avgProcessCpuPct":  0.0813,
+    "avgWmiPrvSeCpuPct":  1.2349,
+    "avgDwmCpuPct":  0.1235,
+    "avgBatteryWatts":  0,
+    "dgpuD0Samples":  12,
+    "samples":  [
+                    {
+                        "elapsedSec":  0.99,
+                        "privateBytesMB":  22.2,
+                        "workingSetMB":  36.61,
+                        "pagedMemoryMB":  22.2,
+                        "threadCount":  16,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  2.78,
+                        "privateBytesMB":  19.22,
+                        "workingSetMB":  36.44,
+                        "pagedMemoryMB":  19.22,
+                        "threadCount":  16,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  4.61,
+                        "privateBytesMB":  21.32,
+                        "workingSetMB":  36.72,
+                        "pagedMemoryMB":  21.32,
+                        "threadCount":  16,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  6.4,
+                        "privateBytesMB":  19.48,
+                        "workingSetMB":  36.59,
+                        "pagedMemoryMB":  19.48,
+                        "threadCount":  16,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  8.38,
+                        "privateBytesMB":  22.22,
+                        "workingSetMB":  36.98,
+                        "pagedMemoryMB":  22.22,
+                        "threadCount":  16,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  10.27,
+                        "privateBytesMB":  20.65,
+                        "workingSetMB":  36.95,
+                        "pagedMemoryMB":  20.65,
+                        "threadCount":  16,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  12.28,
+                        "privateBytesMB":  22.25,
+                        "workingSetMB":  37.16,
+                        "pagedMemoryMB":  22.25,
+                        "threadCount":  17,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  14.1,
+                        "privateBytesMB":  21.73,
+                        "workingSetMB":  37.16,
+                        "pagedMemoryMB":  21.73,
+                        "threadCount":  18,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  15.92,
+                        "privateBytesMB":  20.51,
+                        "workingSetMB":  37.11,
+                        "pagedMemoryMB":  20.51,
+                        "threadCount":  18,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  17.68,
+                        "privateBytesMB":  21.94,
+                        "workingSetMB":  37.35,
+                        "pagedMemoryMB":  21.94,
+                        "threadCount":  18,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  19.65,
+                        "privateBytesMB":  20.39,
+                        "workingSetMB":  37.24,
+                        "pagedMemoryMB":  20.39,
+                        "threadCount":  18,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    },
+                    {
+                        "elapsedSec":  21.61,
+                        "privateBytesMB":  23.05,
+                        "workingSetMB":  37.47,
+                        "pagedMemoryMB":  23.05,
+                        "threadCount":  18,
+                        "handleCount":  290,
+                        "batteryDischargeW":  0,
+                        "ioWriteBytesPerSec":  0,
+                        "perfPctCpu":  0,
+                        "dgpu":  {
+                                     "friendlyName":  "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
+                                     "status":  "OK",
+                                     "powerState":  "D0"
+                                 }
+                    }
+                ]
+}

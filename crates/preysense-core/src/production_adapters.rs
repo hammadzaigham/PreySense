@@ -741,8 +741,13 @@ pub trait NvpcfSessionOps: Send + Sync + fmt::Debug {
         all_physical: &[AdapterIdentity],
     ) -> Result<NvmlAdapterSnapshot, String>;
     fn probe_pcf_and_rm(&self, bdf: &str, driver_binding: &str) -> Result<PcfSessionProbe, String>;
-    fn set_pcf_bank5(&self, bdf: &str, driver_binding: &str, target_mw: u32) -> Result<(), String>;
-    fn clear_pcf_bank5(&self, bdf: &str, driver_binding: &str) -> Result<(), String>;
+    fn write_pcf_bank5(
+        &self,
+        bdf: &str,
+        driver_binding: &str,
+        expected_mw: u32,
+        target_mw: Option<u32>,
+    ) -> Result<(), String>;
     fn set_pcf_bank5_sleep_safe(&self, target_mw: u32) -> Result<(), String>;
     fn clear_pcf_bank5_sleep_safe(&self) -> Result<(), String>;
 }
@@ -1509,17 +1514,14 @@ impl NvpcfSessionOps for Win32NvpcfSessionOps {
         })
     }
 
-    fn set_pcf_bank5(
+    fn write_pcf_bank5(
         &self,
         bdf: &str,
         _driver_binding: &str,
-        target_mw: u32,
+        expected_mw: u32,
+        target_mw: Option<u32>,
     ) -> Result<(), String> {
-        execute_d0_pcf_bank5_write(bdf, Some(target_mw))
-    }
-
-    fn clear_pcf_bank5(&self, bdf: &str, _driver_binding: &str) -> Result<(), String> {
-        execute_d0_pcf_bank5_write(bdf, None)
+        execute_d0_pcf_bank5_write(bdf, expected_mw, target_mw)
     }
 
     fn set_pcf_bank5_sleep_safe(&self, target_mw: u32) -> Result<(), String> {
@@ -1531,7 +1533,11 @@ impl NvpcfSessionOps for Win32NvpcfSessionOps {
     }
 }
 
-fn execute_d0_pcf_bank5_write(bdf: &str, target_mw: Option<u32>) -> Result<(), String> {
+fn execute_d0_pcf_bank5_write(
+    bdf: &str,
+    expected_mw: u32,
+    target_mw: Option<u32>,
+) -> Result<(), String> {
     let meta = ensure_d0_nvapi_impl_cached()?;
     // SAFETY: `meta.qi_addr` is the process-pinned `nvapi_QueryInterface` pointer.
     let qi: NvapiQueryInterfaceFn = unsafe { std::mem::transmute(meta.qi_addr as *const c_void) };
@@ -1571,8 +1577,10 @@ fn execute_d0_pcf_bank5_write(bdf: &str, target_mw: Option<u32>) -> Result<(), S
     }
 
     let mut request = match target_mw {
-        Some(mw) => RuntimePcfPacket::prepare_bank5_runtime_override(&b5_before, mw, None)?,
-        None => RuntimePcfPacket::prepare_bank5_runtime_clear(&b5_before, None)?,
+        Some(mw) => {
+            RuntimePcfPacket::prepare_bank5_runtime_override(&b5_before, mw, Some(expected_mw))?
+        }
+        None => RuntimePcfPacket::prepare_bank5_runtime_clear(&b5_before, Some(expected_mw))?,
     };
     let set_status = invoke_pcf_packet(set_fn, &mut request);
     if set_status != 0 {
@@ -1744,22 +1752,17 @@ impl WindowsNvpcfRuntimeTransport {
             rows.push(self.ops.query_nvml_adapter(adapter, &all_ids)?);
         }
 
-        let mut matches: Vec<NvmlAdapterSnapshot> = rows
-            .iter()
-            .filter(|r| {
-                r.binding_readable
-                    && identity.is_none_or(|wanted| r.physical.instance_hash == wanted)
-            })
-            .cloned()
-            .collect();
-        if matches.len() == 1 {
-            return Ok(matches.remove(0));
+        let mut matches = rows.iter().enumerate().filter(|(_, r)| {
+            r.binding_readable && identity.is_none_or(|wanted| r.physical.instance_hash == wanted)
+        });
+        let first = matches.next().map(|(index, _)| index);
+        let count = usize::from(first.is_some()) + matches.count();
+        if let Some(index) = first
+            && count == 1
+        {
+            return Ok(rows.swap_remove(index));
         }
-        Err(describe_binding_failure(
-            &rows,
-            matches.len(),
-            identity.is_some(),
-        ))
+        Err(describe_binding_failure(&rows, count, identity.is_some()))
     }
 
     fn execute_sleep_safe(
@@ -2262,43 +2265,36 @@ impl RuntimeTransport for WindowsNvpcfRuntimeTransport {
         })
     }
 
-    fn set_pcf_runtime(&self, identity: &str, target_mw: u32) -> Result<(), String> {
+    fn write_pcf_runtime(
+        &self,
+        identity: &str,
+        expected_mw: u32,
+        target_mw: Option<u32>,
+    ) -> Result<(), String> {
         if !self.authorized_experiment {
-            return Err("Live PCF Runtime SET has not been authorized.".to_string());
+            return Err("Live PCF Runtime write has not been authorized.".to_string());
         }
         if !self.ops.is_elevated() {
             return Err("Administrator elevation is required to apply or clear.".to_string());
         }
         let bound = self.read_single_gpu(Some(identity))?;
-        let (Some(min_w), Some(max_w)) = (
-            bound.minimum_watts.filter(|&v| v > 0.0),
-            bound.maximum_watts,
-        ) else {
-            return Err("Runtime target exceeds the freshly read active GPU limits.".to_string());
-        };
-        let target_w = target_mw as f64 / 1000.0;
-        if max_w < min_w || target_w < min_w || target_w > max_w {
-            return Err("Runtime target exceeds the freshly read active GPU limits.".to_string());
+        if let Some(mw) = target_mw {
+            let target = f64::from(mw) / 1000.0;
+            if !matches!((bound.minimum_watts, bound.maximum_watts),
+                (Some(min), Some(max)) if min > 0.0 && max.is_finite() && min <= target && target <= max)
+            {
+                return Err(
+                    "Runtime target exceeds the freshly read active GPU limits.".to_string()
+                );
+            }
         }
         let binding = bound.physical.driver_binding.as_deref().unwrap_or("");
         self.ops
-            .set_pcf_bank5(&bound.physical.bdf, binding, target_mw)
+            .write_pcf_bank5(&bound.physical.bdf, binding, expected_mw, target_mw)
     }
 
     fn set_raw_f7(&self, _identity: &str, _target_mw: u32) -> Result<(), String> {
         Err("Direct raw Runtime writes are unavailable.".to_string())
-    }
-
-    fn clear_pcf_runtime(&self, identity: &str) -> Result<(), String> {
-        if !self.authorized_experiment {
-            return Err("Live PCF Runtime clear has not been authorized.".to_string());
-        }
-        if !self.ops.is_elevated() {
-            return Err("Administrator elevation is required to apply or clear.".to_string());
-        }
-        let bound = self.read_single_gpu(Some(identity))?;
-        let binding = bound.physical.driver_binding.as_deref().unwrap_or("");
-        self.ops.clear_pcf_bank5(&bound.physical.bdf, binding)
     }
 
     fn set_pcf_runtime_sleep_safe(
@@ -5079,20 +5075,23 @@ mod tests {
             })
         }
 
-        fn set_pcf_bank5(
+        fn write_pcf_bank5(
             &self,
             _bdf: &str,
             _driver_binding: &str,
-            target_mw: u32,
+            expected_mw: u32,
+            target_mw: Option<u32>,
         ) -> Result<(), String> {
-            self.set_calls.fetch_add(1, Ordering::SeqCst);
-            *self.pcf_override_mw.lock().unwrap() = Some(target_mw);
-            Ok(())
-        }
-
-        fn clear_pcf_bank5(&self, _bdf: &str, _driver_binding: &str) -> Result<(), String> {
-            self.clear_calls.fetch_add(1, Ordering::SeqCst);
-            *self.pcf_override_mw.lock().unwrap() = Some(0);
+            let mut current = self.pcf_override_mw.lock().unwrap();
+            if *current != Some(expected_mw) {
+                return Err("Bank 5 override changed.".into());
+            }
+            if target_mw.is_some() {
+                self.set_calls.fetch_add(1, Ordering::SeqCst);
+            } else {
+                self.clear_calls.fetch_add(1, Ordering::SeqCst);
+            }
+            *current = Some(target_mw.unwrap_or(0));
             Ok(())
         }
 

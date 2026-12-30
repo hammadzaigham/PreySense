@@ -1647,6 +1647,7 @@ impl HwViewSurface for GameConfigView {
             || self.launch_target_box.focused
             || self.launch_args_box.focused
             || self.working_dir_box.focused
+            || self.additional_exes_box.focused
         {
             self.sync_fields();
         }
@@ -1825,15 +1826,28 @@ impl HwViewSurface for GameConfigView {
     }
 
     fn handle_uia_edit(&mut self, id: &str, value: Option<&str>) -> bool {
-        if self.active_tab != GameConfigTab::General || id != "GameConfiguration.DisplayNameBox" {
+        if self.active_tab != GameConfigTab::General {
             return false;
         }
-        self.focus(Some(Target::Field(0)));
-        if let Some(name) = value {
-            self.display_name_box.set_text(name.to_owned());
-            self.sync_fields();
+        match id {
+            "GameConfiguration.DisplayNameBox" => {
+                self.focus(Some(Target::Field(0)));
+                if let Some(name) = value {
+                    self.display_name_box.set_text(name.to_owned());
+                    self.sync_fields();
+                }
+                true
+            }
+            "GameConfiguration.LaunchArgsBox" if self.editor.launch_detection_expanded => {
+                self.focus(Some(Target::Field(4)));
+                if let Some(args) = value {
+                    self.launch_args_box.set_text(args.to_owned());
+                    self.sync_fields();
+                }
+                true
+            }
+            _ => false,
         }
-        true
     }
 
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect) {
@@ -1895,6 +1909,22 @@ impl HwViewSurface for GameConfigView {
             None,
             None,
         );
+        let launch_open = general && self.editor.launch_detection_expanded;
+        push_uia_node(
+            store,
+            root_id,
+            &mut children,
+            1823,
+            "GameConfiguration.ExePathBox",
+            ctx.tr(StringKey::Game_Executable),
+            UiaControlKind::Edit,
+            body(l.fields[2], general),
+            general,
+            Some(self.exe_path_box.text().to_string()).filter(|s| !s.is_empty()),
+            None,
+            None,
+            None,
+        );
         push_uia_node(
             store,
             root_id,
@@ -1914,12 +1944,72 @@ impl HwViewSurface for GameConfigView {
             store,
             root_id,
             &mut children,
+            1824,
+            "GameConfiguration.LaunchArgsBox",
+            ctx.tr(StringKey::Launch_Arguments),
+            UiaControlKind::Edit,
+            body(l.fields[4], launch_open),
+            launch_open,
+            Some(self.launch_args_box.text().to_string()).filter(|s| !s.is_empty()),
+            None,
+            None,
+            None,
+        );
+        push_uia_node(
+            store,
+            root_id,
+            &mut children,
+            1825,
+            "GameConfiguration.WorkingDirButton",
+            ctx.tr(StringKey::Working_Directory),
+            UiaControlKind::Button,
+            body(l.fields[5], launch_open),
+            launch_open,
+            Some(self.working_dir_box.text().to_string()).filter(|s| !s.is_empty()),
+            None,
+            None,
+            None,
+        );
+        push_uia_node(
+            store,
+            root_id,
+            &mut children,
+            1826,
+            "GameConfiguration.LaunchTargetButton",
+            ctx.tr(StringKey::Launch_Target),
+            UiaControlKind::Button,
+            body(l.fields[3], launch_open),
+            launch_open,
+            Some(self.launch_target_box.text().to_string()).filter(|s| !s.is_empty()),
+            None,
+            None,
+            None,
+        );
+        push_uia_node(
+            store,
+            root_id,
+            &mut children,
+            1827,
+            "GameConfiguration.AdditionalExesButton",
+            ctx.tr(StringKey::Additional_Executables),
+            UiaControlKind::Button,
+            body(l.fields[6], launch_open),
+            launch_open,
+            Some(self.additional_exes_box.text().to_string()).filter(|s| !s.is_empty()),
+            None,
+            None,
+            None,
+        );
+        push_uia_node(
+            store,
+            root_id,
+            &mut children,
             1806,
             "GameConfiguration.RunAsAdminSwitch",
             ctx.tr(StringKey::Run_as_Administrator),
             UiaControlKind::CheckBox,
-            body(l.admin, general && self.editor.launch_detection_expanded),
-            general && self.editor.launch_detection_expanded,
+            body(l.admin, launch_open),
+            launch_open,
             None,
             Some(self.editor.draft.run_as_admin),
             None,
@@ -2453,7 +2543,8 @@ impl HwViewSurface for GameConfigView {
                                 };
                                 canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
                                 canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, border, 1.0)?;
-                                let display_text = if bx.text().trim().is_empty() {
+                                let is_placeholder = bx.text().trim().is_empty();
+                                let display_text = if is_placeholder {
                                     placeholder_text
                                 } else {
                                     bx.text()
@@ -2475,7 +2566,11 @@ impl HwViewSurface for GameConfigView {
                                         rect.height,
                                     ),
                                     &val_fmt,
-                                    theme.text_primary,
+                                    if is_placeholder {
+                                        theme.text_muted
+                                    } else {
+                                        theme.text_primary
+                                    },
                                     None,
                                 )?;
                             }
@@ -3375,5 +3470,36 @@ mod tests {
             ),
             preysense_ui::window::CursorKind::Arrow
         );
+    }
+
+    #[test]
+    fn launch_detection_fields_register_uia_and_support_uia_edit() {
+        let mut view = GameConfigView::new(
+            "g-launch-uia",
+            GameConfigView::default_draft("Demo", r"D:\demo.exe"),
+        );
+        view.editor.launch_detection_expanded = true;
+        let ctx = HwViewContext::default();
+        let origin = PxRect::new(0, 0, 700, 620);
+        let mut store = UiaTreeStore::new(Default::default(), 1801);
+        view.register_uia(&mut store, &ctx, origin);
+        store
+            .validate_integrity()
+            .expect("GameConfig UIA tree must stay valid when Launch & Detection is expanded");
+
+        for (id, expected_aid) in [
+            (1823, "GameConfiguration.ExePathBox"),
+            (1824, "GameConfiguration.LaunchArgsBox"),
+            (1825, "GameConfiguration.WorkingDirButton"),
+            (1826, "GameConfiguration.LaunchTargetButton"),
+            (1827, "GameConfiguration.AdditionalExesButton"),
+        ] {
+            let node = store.get(id).expect("expected launch UIA node");
+            assert_eq!(node.automation_id, expected_aid);
+            assert!(node.is_enabled);
+        }
+
+        assert!(view.handle_uia_edit("GameConfiguration.LaunchArgsBox", Some("-windowed")));
+        assert_eq!(view.editor.draft.launch_arguments, "-windowed");
     }
 }

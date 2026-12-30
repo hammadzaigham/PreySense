@@ -5,7 +5,7 @@
 //! - Hardware: LCD Overdrive (capability-gated).
 //!   Battery Charge Limit and USB Power-Off Charging live in `Battery.Window`.
 //! - Automatic Performance Mode: AC/Battery default mode selectors.
-//! - Subwindow links: Personalization, Hotkeys, Hardware Diagnostics.
+//! - Subwindow navigation rows: Personalization, Hotkeys, Hardware Diagnostics.
 //! - Inset footer: equal `Check for Updates` and `Quit` actions (no duplicate version footer).
 
 use std::time::Instant;
@@ -14,12 +14,14 @@ use preysense_contracts::UpdateCheckFrequency;
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, DropdownPopup, DropdownPopupState, InteractionState, RectangularSwitch,
-    ScrollViewState, SettingActionRow, SettingDropdownRow, SettingSwitchRow, WindowFooterSurface,
+    ScrollViewState, SettingDropdownRow, SettingSwitchRow, ThemedIcon, WindowFooterSurface,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
-use preysense_ui::motion::{MotionEngine, animations_allowed_for};
-use preysense_ui::renderer::{Canvas, RenderError};
-use preysense_ui::theme::{RadiiTokens, SpacingTokens};
+use preysense_ui::motion::{AnimatedProperty, MotionEngine, TrackKey, animations_allowed_for};
+use preysense_ui::renderer::{
+    Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
+};
+use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
 use preysense_ui::window::MouseButton;
 
 use crate::automation_ids::settings as ids;
@@ -83,6 +85,16 @@ struct SettingsLayout {
 
 const SETTINGS_POPUP_NODE_BASE: u64 = 0x2100;
 const SETTINGS_FOOTER_NODE_BASE: u64 = 0x2140;
+
+fn nav_row_bg(st: InteractionState, theme: &preysense_ui::theme::ThemeTokens) -> preysense_ui::theme::Rgba {
+    if st.pressed {
+        theme.button_second
+    } else if st.hovered {
+        theme.button_hover
+    } else {
+        theme.card_bg.with_alpha(0)
+    }
+}
 
 fn hash_control_id(id: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -285,9 +297,10 @@ impl SettingsWindowView {
             None
         };
 
-        // Card 3: Secondary links
-        let link_gap = SpacingTokens::STANDARD_ROW_MARGIN_V;
-        let links_h = cp * 2.0 + row_h * 3.0 + link_gap * 2.0;
+        // Card 3: Navigation rows (42 DIP tall, full-row clickable, 1 DIP separators)
+        let nav_row_h = 42.0_f32;
+        let nav_pad_v = 4.0_f32;
+        let links_h = nav_pad_v * 2.0 + nav_row_h * 3.0 + 2.0;
         let links_rel = DipRect::new(pad_x, y, card_w, links_h);
         y += links_h;
 
@@ -322,19 +335,27 @@ impl SettingsWindowView {
         };
 
         let links_card = shift(links_rel);
-        let personalization_row =
-            DipRect::new(links_card.x + cp, links_card.y + cp, inner_w, row_h);
+        let nav_pad_v = 4.0_f32;
+        let nav_row_h = 42.0_f32;
+        let nav_pad_x = 6.0_f32;
+        let nav_w = card_w - nav_pad_x * 2.0;
+        let personalization_row = DipRect::new(
+            links_card.x + nav_pad_x,
+            links_card.y + nav_pad_v,
+            nav_w,
+            nav_row_h,
+        );
         let hotkeys_row = DipRect::new(
-            links_card.x + cp,
-            links_card.y + cp + row_h + link_gap,
-            inner_w,
-            row_h,
+            links_card.x + nav_pad_x,
+            personalization_row.bottom() + 1.0,
+            nav_w,
+            nav_row_h,
         );
         let diagnostics_row = DipRect::new(
-            links_card.x + cp,
-            links_card.y + cp + (row_h + link_gap) * 2.0,
-            inner_w,
-            row_h,
+            links_card.x + nav_pad_x,
+            hotkeys_row.bottom() + 1.0,
+            nav_w,
+            nav_row_h,
         );
 
         let footer = WindowFooterSurface {
@@ -578,35 +599,81 @@ impl NativeView for SettingsWindowView {
             )?;
         }
 
-        // Card 3: Subwindow links
+        // Card 3: Navigation rows (leading icon, title, right chevron, subtle separators)
         canvas.fill_rounded_rect(l.links_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        for (rect, title_key, id) in [
+        let nav_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
+            TextWeight::Medium,
+            ctx.locale.code(),
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let nav_rows = [
             (
                 l.personalization_row,
+                "Lucide.Palette",
                 StringKey::Personalization,
                 ids::PERSONALIZATION,
             ),
-            (l.hotkeys_row, StringKey::Hotkeys, ids::HOTKEYS),
+            (
+                l.hotkeys_row,
+                "Lucide.Keyboard",
+                StringKey::Hotkeys,
+                ids::HOTKEYS,
+            ),
             (
                 l.diagnostics_row,
+                "Lucide.Activity",
                 StringKey::Hardware_Diagnostics,
                 ids::HARDWARE_DIAGNOSTICS,
             ),
-        ] {
-            let mut btn = Button::new(ctx.tr(StringKey::Open), ButtonVariant::Standard);
-            btn.state = self.state_for(id, true);
-            SettingActionRow {
-                title: ctx.tr(title_key).to_string(),
-                button: btn,
+        ];
+        for (idx, (rect, icon_key, title_key, id)) in nav_rows.into_iter().enumerate() {
+            let st = self.state_for(id, true);
+            let node_id = hash_control_id(id);
+            let default_bg = nav_row_bg(st, &ctx.theme);
+            let bg = self
+                .motion
+                .current_color(TrackKey::new(node_id, AnimatedProperty::Background))
+                .unwrap_or(default_bg);
+            if bg.a > 0 {
+                canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
             }
-            .draw_with_motion(
-                canvas,
-                rect,
-                &ctx.theme,
-                ctx.locale.code(),
-                &self.motion,
-                hash_control_id(id),
+            let icon_color = if st.hovered || st.pressed {
+                ctx.theme.text_primary
+            } else {
+                ctx.theme.text_secondary
+            };
+            let chevron_color = if st.hovered || st.pressed {
+                ctx.theme.text_secondary
+            } else {
+                ctx.theme.text_muted
+            };
+            let icon_rect = DipRect::new(rect.x + 12.0, rect.center_y() - 8.0, 16.0, 16.0);
+            ThemedIcon::stroke(icon_key).draw(canvas, icon_rect, icon_color)?;
+            let chevron_rect = DipRect::new(rect.right() - 26.0, rect.center_y() - 7.0, 14.0, 14.0);
+            ThemedIcon::stroke("Lucide.ChevronRight").draw(canvas, chevron_rect, chevron_color)?;
+            let text_x = icon_rect.right() + 10.0;
+            let text_w = (chevron_rect.x - text_x - 8.0).max(0.0);
+            canvas.draw_text(
+                ctx.tr(title_key),
+                DipRect::new(text_x, rect.y, text_w, rect.height),
+                &nav_fmt,
+                ctx.theme.text_primary,
+                None,
             )?;
+            if idx < 2 {
+                canvas.fill_rect(
+                    DipRect::new(
+                        l.links_card.x + 16.0,
+                        rect.bottom(),
+                        (l.links_card.width - 32.0).max(0.0),
+                        1.0,
+                    ),
+                    ctx.theme.separator,
+                )?;
+            }
         }
 
         canvas.pop_clip();
@@ -680,6 +747,9 @@ impl NativeView for SettingsWindowView {
         self.hovered_id = None;
         self.pressed_id = None;
         self.popup = DropdownPopupState::default();
+        for id in [ids::PERSONALIZATION, ids::HOTKEYS, ids::HARDWARE_DIAGNOSTICS] {
+            self.motion.cancel_node(hash_control_id(id));
+        }
     }
 
     fn on_hidden(&mut self) -> Vec<ViewAction> {
@@ -770,15 +840,11 @@ impl NativeView for SettingsWindowView {
                         dd.animate_interaction(&mut self.motion, node_id, prev_st, &ctx.theme, now);
                     }
                     ids::PERSONALIZATION | ids::HOTKEYS | ids::HARDWARE_DIAGNOSTICS => {
-                        let mut btn = Button::new("", ButtonVariant::Standard);
-                        btn.state = next_st;
-                        btn.animate_interaction(
-                            &mut self.motion,
-                            node_id,
-                            prev_st,
-                            &ctx.theme,
-                            now,
-                        );
+                        let from_bg = nav_row_bg(prev_st, &ctx.theme);
+                        let to_bg = nav_row_bg(next_st, &ctx.theme);
+                        if from_bg != to_bg {
+                            self.motion.trigger_hover_color(node_id, from_bg, to_bg, now);
+                        }
                     }
                     ids::CHECK_UPDATES => {
                         let mut btn = Button::new(
@@ -866,6 +932,18 @@ impl NativeView for SettingsWindowView {
                 };
                 let next_st = self.state_for(&id, true);
                 match id.as_str() {
+                    ids::PERSONALIZATION | ids::HOTKEYS | ids::HARDWARE_DIAGNOSTICS => {
+                        let from_bg = nav_row_bg(prev_st, &ctx.theme);
+                        let to_bg = nav_row_bg(next_st, &ctx.theme);
+                        if from_bg != to_bg {
+                            self.motion.trigger_hover_color(
+                                hash_control_id(&id),
+                                from_bg,
+                                to_bg,
+                                now,
+                            );
+                        }
+                    }
                     ids::CHECK_UPDATES => {
                         let mut btn = Button::new(
                             "",
@@ -929,6 +1007,18 @@ impl NativeView for SettingsWindowView {
             };
             let next_st = self.state_for(pid, true);
             match pid.as_str() {
+                ids::PERSONALIZATION | ids::HOTKEYS | ids::HARDWARE_DIAGNOSTICS => {
+                    let from_bg = nav_row_bg(prev_st, &ctx.theme);
+                    let to_bg = nav_row_bg(next_st, &ctx.theme);
+                    if from_bg != to_bg {
+                        self.motion.trigger_hover_color(
+                            hash_control_id(pid),
+                            from_bg,
+                            to_bg,
+                            now,
+                        );
+                    }
+                }
                 ids::CHECK_UPDATES => {
                     let mut btn = Button::new(
                         "",
@@ -1130,6 +1220,27 @@ mod tests {
             view.handle_pointer_up(qp, MouseButton::Left, &ctx),
             vec![ViewAction::QuitApplication]
         );
+
+        // Entire navigation row (not just the right chevron) is clickable and ~42 DIP tall.
+        for (aid, target) in [
+            (ids::PERSONALIZATION, WindowSurfaceId::Personalization),
+            (ids::HOTKEYS, WindowSurfaceId::Hotkeys),
+            (ids::HARDWARE_DIAGNOSTICS, WindowSurfaceId::Diagnostics),
+        ] {
+            let r = frame.find_control(aid).unwrap().rect;
+            assert!((40.0..=44.0).contains(&r.height));
+            let left_pt = DipPoint::new(r.x + 20.0, r.center_y());
+            assert!(view.handle_pointer_move(left_pt, &ctx));
+            let background = TrackKey::new(hash_control_id(aid), AnimatedProperty::Background);
+            assert!(view.motion.current_color(background).is_some());
+            view.cancel_pointer();
+            assert!(view.motion.current_color(background).is_none());
+            let _ = view.handle_pointer_down(left_pt, MouseButton::Left, &ctx);
+            assert_eq!(
+                view.handle_pointer_up(left_pt, MouseButton::Left, &ctx),
+                vec![ViewAction::OpenWindow(target)]
+            );
+        }
 
         // At clamped work-area height (shorter than full natural height), footer hit-testing matches clamped frame.
         let mut clamped_ctx = ctx.clone();

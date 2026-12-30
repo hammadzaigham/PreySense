@@ -389,13 +389,13 @@ fn shared_mode_palette_and_brightness_survive_without_overwriting_device_profile
             }
         }
     }"##;
-    let (mut config, _) = parse_config_str(json).unwrap();
+    let mut config = parse_config_str(json).unwrap();
     config.lighting.mode_brightness = 25;
     config
         .lighting
         .power_mode_colors
         .insert("05".into(), "#123456".into());
-    let (reloaded, _) = parse_config_str(&config.to_pretty_json().unwrap()).unwrap();
+    let reloaded = parse_config_str(&config.to_pretty_json().unwrap()).unwrap();
     let saved = reloaded.lighting;
     assert_eq!(saved.mode_brightness, 25);
     assert_eq!(saved.power_mode_colors["05"], "#123456");

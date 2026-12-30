@@ -53,9 +53,9 @@ use crate::lighting_editor_state::{
 use crate::window_specs::{WindowSurfaceId, spec_for};
 
 use super::common::{
-    HwViewAction, HwViewContext, HwViewSurface, LightingTargetDevice, dip_rect_to_screen_px,
-    draw_localized_title_bar, finish_uia_root, is_ctrl_held, is_shift_held, push_close_button_uia,
-    push_uia_node, standard_content_rect,
+    EditorViewport, HwViewAction, HwViewContext, HwViewSurface, LightingTargetDevice,
+    dip_rect_to_screen_px, draw_localized_title_bar, finish_uia_root, is_ctrl_held,
+    is_shift_held, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 use super::effect_thumbnail::{
     DEFAULT_THUMBNAIL_HEIGHT_DIP, EffectThumbnail, ThumbnailTopology, draw_mini_keyboard_cells,
@@ -859,6 +859,7 @@ pub struct KeyboardLightingView {
     hovered_gallery_pill_index: Option<usize>,
     last_bounds: Cell<Option<DipRect>>,
     last_locale: Cell<Locale>,
+    body_scroll_y: f32,
     last_anim_now_ms: Option<u64>,
     anim_origin_ms: Option<u64>,
     next_sample_press_ms: u64,
@@ -1112,6 +1113,7 @@ impl KeyboardLightingView {
             hovered_gallery_pill_index: None,
             last_bounds: Cell::new(None),
             last_locale: Cell::new(Locale::EnUs),
+            body_scroll_y: 0.0,
             last_anim_now_ms: None,
             anim_origin_ms: None,
             next_sample_press_ms: 0,
@@ -2186,6 +2188,86 @@ impl KeyboardLightingView {
                 true
             }
             _ => false,
+        }
+    }
+
+    fn body_content_height_dip(&self, bounds_width: f32) -> f32 {
+        if self.editor.device_tab == LightingDeviceTab::Keyboard {
+            match self.editor.workspace_tab {
+                LightingWorkspaceTab::Lighting => {
+                    let pad = SpacingTokens::CARD_PADDING;
+                    let deck_w =
+                        (bounds_width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal()).max(120.0);
+                    let canvas_h = self
+                        .keyboard_canvas
+                        .preferred_height((deck_w - 16.0).max(100.0))
+                        .clamp(160.0, 292.0);
+                    let deck_h = 8.0 + HEADER_HEIGHT + 6.0 + canvas_h + 8.0;
+                    let vis = self.visibility();
+                    let mut left_body_h = 30.0;
+                    if self.active_effect == KeyboardEffectKind::StaticColor {
+                        left_body_h += 10.0 + 30.0;
+                    }
+                    left_body_h += 10.0 + 22.0 + 30.0;
+                    if self.show_keyboard_direction_selector() {
+                        left_body_h += 10.0 + 30.0;
+                    }
+                    if vis.show_speed_slider {
+                        left_body_h += 8.0 + 22.0 + 30.0;
+                    }
+                    if self.show_typing_overlay() {
+                        left_body_h += 10.0 + 30.0;
+                    }
+                    let min_right_h = if vis.show_colors_section { 196.0 } else { 0.0 };
+                    let controls_h = (pad * 2.0 + left_body_h).max(min_right_h);
+                    deck_h + SpacingTokens::MAIN_SECTION_MARGIN + controls_h
+                }
+                LightingWorkspaceTab::EffectGallery => 0.0,
+                LightingWorkspaceTab::Animations => {
+                    if self.editor.frames.is_empty() {
+                        50.0 + 8.0 + 360.0
+                    } else {
+                        let deck_w =
+                            (bounds_width - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal())
+                                .max(120.0);
+                        let canvas_h = self
+                            .keyboard_canvas
+                            .preferred_height((deck_w - ANIM_DECK_PAD * 2.0).max(100.0))
+                            .clamp(160.0, 292.0);
+                        let deck_h = ANIM_DECK_PAD + 32.0 + 8.0 + canvas_h + ANIM_DECK_PAD;
+                        50.0 + 8.0 + deck_h + 8.0 + 104.0 + 8.0 + 286.0
+                    }
+                }
+            }
+        } else {
+            SECONDARY_PREVIEW_CARD_H
+                + SpacingTokens::MAIN_SECTION_MARGIN
+                + self.secondary_controls_card_h()
+        }
+    }
+
+    fn body_viewport(&self, bounds: DipRect, content_y: f32) -> Option<EditorViewport> {
+        if self.editor.device_tab == LightingDeviceTab::Keyboard
+            && self.editor.workspace_tab == LightingWorkspaceTab::EffectGallery
+        {
+            return None;
+        }
+        let body_h = self.body_content_height_dip(bounds.width);
+        Some(EditorViewport::with_footer_height(
+            bounds,
+            content_y - bounds.y,
+            body_h + 4.0,
+            self.body_scroll_y,
+            0.0,
+        ))
+    }
+
+    fn body_top_y(&self, bounds: DipRect, content_y: f32) -> (Option<EditorViewport>, f32) {
+        if let Some(vp) = self.body_viewport(bounds, content_y) {
+            let top = content_y - vp.scroll.scroll_y;
+            (Some(vp), top)
+        } else {
+            (None, content_y)
         }
     }
 
@@ -4256,6 +4338,7 @@ impl KeyboardLightingView {
             }
         }
         self.close_all_popups();
+        self.body_scroll_y = 0.0;
         self.hex_input.focused = false;
         self.anim_rename_index = None;
         self.anim_rename_box.focused = false;
@@ -4319,6 +4402,7 @@ impl KeyboardLightingView {
         self.editor.select_workspace_tab(tab);
         self.restore_keyboard_preview();
         self.close_all_popups();
+        self.body_scroll_y = 0.0;
         self.hex_input.focused = false;
         self.anim_rename_index = None;
         self.anim_rename_box.focused = false;
@@ -4491,6 +4575,22 @@ impl KeyboardLightingView {
         self.sync_canvas_interactivity();
         self.ensure_selected_frame_visible();
         self.emit_commit_animation(self.editor.playing);
+    }
+
+    fn has_open_popup(&self) -> bool {
+        self.effect_popup_open
+            || self.preset_popup_open
+            || self.typing_overlay_popup_open
+            || self.overlay_settings_popup_open
+            || self.anim_picker_open
+            || self.anim_doc_menu_open
+            || self.anim_frame_menu_open
+            || self.anim_music_popup_open
+            || self.anim_typing_popup_open
+            || self.gallery_anim_menu_open
+            || self.secondary_mode_popup_open
+            || self.secondary_direction_popup_open
+            || self.direction_popup_open
     }
 
     pub fn close_all_popups(&mut self) {
@@ -4760,7 +4860,8 @@ impl KeyboardLightingView {
             return;
         }
         let (_, _, _, content_top) = self.nav_geometry(bounds);
-        let al = self.animations_layout(bounds, content_top);
+        let (_, body_top) = self.body_top_y(bounds, content_top);
+        let al = self.animations_layout(bounds, body_top);
         let sel = frame_idx.min(self.editor.frames.len() - 1);
         let thumb_w = 88.0_f32;
         let thumb_gap = 6.0_f32;
@@ -5510,35 +5611,6 @@ impl HwViewSurface for KeyboardLightingView {
         if self.editor.device_tab == LightingDeviceTab::Keyboard {
             h += SpacingTokens::COMPACT_SELECTION_HEIGHT + 8.0; // secondary workspace tabs
             h += match self.editor.workspace_tab {
-                LightingWorkspaceTab::Lighting => {
-                    let spec_w = spec_for(WindowSurfaceId::Keyboard).width_dip as f32;
-                    let deck_w =
-                        (spec_w - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal()).max(120.0);
-                    let canvas_h = self
-                        .keyboard_canvas
-                        .preferred_height((deck_w - 16.0).max(100.0))
-                        .clamp(160.0, 292.0);
-                    let deck_h = 8.0 + HEADER_HEIGHT + 6.0 + canvas_h + 8.0;
-                    let pad = SpacingTokens::CARD_PADDING;
-                    let vis = self.visibility();
-                    let mut left_body_h = 30.0;
-                    if self.active_effect == KeyboardEffectKind::StaticColor {
-                        left_body_h += 10.0 + 30.0;
-                    }
-                    left_body_h += 10.0 + 22.0 + 30.0;
-                    if self.show_keyboard_direction_selector() {
-                        left_body_h += 10.0 + 30.0;
-                    }
-                    if vis.show_speed_slider {
-                        left_body_h += 8.0 + 22.0 + 30.0;
-                    }
-                    if self.show_typing_overlay() {
-                        left_body_h += 10.0 + 30.0;
-                    }
-                    let min_right_h = if vis.show_colors_section { 196.0 } else { 0.0 };
-                    let controls_h = (pad * 2.0 + left_body_h).max(min_right_h);
-                    deck_h + SpacingTokens::MAIN_SECTION_MARGIN + controls_h + 18.0
-                }
                 LightingWorkspaceTab::EffectGallery => {
                     let pad = SpacingTokens::CARD_PADDING;
                     let pill_rows = self.estimated_gallery_pill_rows();
@@ -5552,27 +5624,14 @@ impl HwViewSurface for KeyboardLightingView {
                         + GALLERY_VIEWPORT_TARGET_H
                         + SpacingTokens::WINDOW_CONTENT_MARGIN.bottom
                 }
-                LightingWorkspaceTab::Animations => {
-                    if self.editor.frames.is_empty() {
-                        50.0 + 8.0 + 360.0 + 18.0
-                    } else {
-                        let spec_w = spec_for(WindowSurfaceId::Keyboard).width_dip as f32;
-                        let deck_w =
-                            (spec_w - SpacingTokens::WINDOW_CONTENT_MARGIN.horizontal()).max(120.0);
-                        let canvas_h = self
-                            .keyboard_canvas
-                            .preferred_height((deck_w - ANIM_DECK_PAD * 2.0).max(100.0))
-                            .clamp(160.0, 292.0);
-                        let deck_h = ANIM_DECK_PAD + 32.0 + 8.0 + canvas_h + ANIM_DECK_PAD;
-                        50.0 + 8.0 + deck_h + 8.0 + 104.0 + 8.0 + 286.0 + 18.0
-                    }
+                LightingWorkspaceTab::Lighting | LightingWorkspaceTab::Animations => {
+                    let spec_w = spec_for(WindowSurfaceId::Keyboard).width_dip as f32;
+                    self.body_content_height_dip(spec_w) + 18.0
                 }
             };
         } else {
-            h += SECONDARY_PREVIEW_CARD_H
-                + SpacingTokens::MAIN_SECTION_MARGIN
-                + self.secondary_controls_card_h()
-                + 18.0;
+            let spec_w = spec_for(WindowSurfaceId::Keyboard).width_dip as f32;
+            h += self.body_content_height_dip(spec_w) + 18.0;
         }
         h.min(ctx.max_work_height_dip())
     }
@@ -5664,16 +5723,16 @@ impl HwViewSurface for KeyboardLightingView {
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect) {
         let root_id = 1501;
         let mut children = Vec::new();
-        let bounds = self.last_bounds.get().unwrap_or_else(|| {
-            DipRect::new(
-                0.0,
-                0.0,
-                spec_for(WindowSurfaceId::Keyboard).width_dip as f32,
-                self.measure_height_dip(ctx),
-            )
-        });
+        let bounds = ctx.client_bounds(origin_px);
         let (bar, dt_rect_opt, ws_rect_opt, content_y) = self.nav_geometry(bounds);
+        let (vp_opt, body_top) = self.body_top_y(bounds, content_y);
         let to_px = |r: DipRect| dip_rect_to_screen_px(r, origin_px, ctx.dpi);
+        let to_body_px = |r: DipRect| {
+            let clipped = vp_opt
+                .as_ref()
+                .map_or(r, |vp| r.intersect(vp.rect).unwrap_or(DipRect::ZERO));
+            to_px(clipped)
+        };
         let tab_rect = |row: DipRect, idx: usize, count: usize| {
             let n = count.max(1) as f32;
             let gap = SpacingTokens::CONTROL_GAP;
@@ -5758,20 +5817,20 @@ impl HwViewSurface for KeyboardLightingView {
         }
         let (paint_px, erase_px, off_px, slider_px) =
             if self.editor.device_tab == LightingDeviceTab::Keyboard {
-                let kl = self.lighting_card_layout(bounds, content_y);
+                let kl = self.lighting_card_layout(bounds, body_top);
                 (
-                    to_px(kl.paint_btn),
-                    to_px(kl.erase_btn),
-                    to_px(kl.off_btn),
-                    to_px(kl.brightness_track),
+                    to_body_px(kl.paint_btn),
+                    to_body_px(kl.erase_btn),
+                    to_body_px(kl.off_btn),
+                    to_body_px(kl.brightness_track),
                 )
             } else {
-                let sl = self.secondary_layout(bounds, content_y);
+                let sl = self.secondary_layout(bounds, body_top);
                 (
                     origin_px,
                     origin_px,
-                    to_px(sl.off_btn),
-                    to_px(sl.brightness_track),
+                    to_body_px(sl.off_btn),
+                    to_body_px(sl.brightness_track),
                 )
             };
         if self.editor.device_tab == LightingDeviceTab::Keyboard
@@ -5886,7 +5945,7 @@ impl HwViewSurface for KeyboardLightingView {
                 );
             }
             if !is_secondary {
-                let kl = self.lighting_card_layout(bounds, content_y);
+                let kl = self.lighting_card_layout(bounds, body_top);
                 if let Some(demo_rect) = kl.demo_beat_btn {
                     push_uia_node(
                         store,
@@ -5896,7 +5955,7 @@ impl HwViewSurface for KeyboardLightingView {
                         "Lighting.BtnDemoAudio",
                         ctx.tr(StringKey::Lighting_Demo_Audio),
                         UiaControlKind::Button,
-                        to_px(demo_rect),
+                        to_body_px(demo_rect),
                         true,
                         None,
                         Some(self.demo_beat_enabled),
@@ -5919,7 +5978,7 @@ impl HwViewSurface for KeyboardLightingView {
                         self.keyboard_direction_automation_id(),
                         ctx.tr(StringKey::Direction),
                         UiaControlKind::ComboBox,
-                        to_px(dir_combo),
+                        to_body_px(dir_combo),
                         true,
                         cur_label,
                         None,
@@ -5928,7 +5987,7 @@ impl HwViewSurface for KeyboardLightingView {
                     );
                 }
             } else {
-                let sl = self.secondary_layout(bounds, content_y);
+                let sl = self.secondary_layout(bounds, body_top);
                 if let Some(st) = sl.speed_track {
                     let (min, max) = self.secondary_speed_bounds(self.editor.device_tab);
                     let draft = self.secondary_speed_slider.draft_value;
@@ -5940,7 +5999,7 @@ impl HwViewSurface for KeyboardLightingView {
                         "Lighting.SliderSecondarySpeed",
                         ctx.tr(StringKey::Animation_Speed),
                         UiaControlKind::Slider,
-                        to_px(st),
+                        to_body_px(st),
                         true,
                         Some(format!("{draft:.0}")),
                         None,
@@ -5972,7 +6031,7 @@ impl HwViewSurface for KeyboardLightingView {
                         "Lighting.ComboSecondaryDirection",
                         ctx.tr(StringKey::Direction),
                         UiaControlKind::ComboBox,
-                        to_px(dc),
+                        to_body_px(dc),
                         true,
                         cur_label,
                         None,
@@ -5991,7 +6050,7 @@ impl HwViewSurface for KeyboardLightingView {
                         "Lighting.SwitchSecondaryRandomColors",
                         ctx.tr(StringKey::Random_colors),
                         UiaControlKind::CheckBox,
-                        to_px(rr),
+                        to_body_px(rr),
                         true,
                         None,
                         Some(checked),
@@ -6024,7 +6083,7 @@ impl HwViewSurface for KeyboardLightingView {
         if self.editor.device_tab == LightingDeviceTab::Keyboard
             && self.editor.workspace_tab == LightingWorkspaceTab::Animations
         {
-            let al = self.animations_layout(bounds, content_y);
+            let al = self.animations_layout(bounds, body_top);
             push_uia_node(
                 store,
                 root_id,
@@ -6033,7 +6092,7 @@ impl HwViewSurface for KeyboardLightingView {
                 "Lighting.AnimPicker",
                 self.active_animation_name(),
                 UiaControlKind::ComboBox,
-                to_px(al.doc_combo),
+                to_body_px(al.doc_combo),
                 !self.animation_documents.is_empty(),
                 Some(self.active_animation_name().to_owned()),
                 None,
@@ -6048,7 +6107,7 @@ impl HwViewSurface for KeyboardLightingView {
                 "Lighting.AnimNew",
                 ctx.tr(StringKey::Lighting_Anim_New),
                 UiaControlKind::Button,
-                to_px(al.doc_new_btn),
+                to_body_px(al.doc_new_btn),
                 true,
                 None,
                 None,
@@ -6063,7 +6122,7 @@ impl HwViewSurface for KeyboardLightingView {
                 "Lighting.AnimMenu",
                 "Animation actions",
                 UiaControlKind::Button,
-                to_px(al.doc_menu_btn),
+                to_body_px(al.doc_menu_btn),
                 true,
                 None,
                 None,
@@ -6079,7 +6138,7 @@ impl HwViewSurface for KeyboardLightingView {
                     "Lighting.AnimEmptyNew",
                     ctx.tr(StringKey::Lighting_Anim_New),
                     UiaControlKind::Button,
-                    to_px(al.empty_new_btn),
+                    to_body_px(al.empty_new_btn),
                     true,
                     None,
                     None,
@@ -6094,7 +6153,7 @@ impl HwViewSurface for KeyboardLightingView {
                     "Lighting.AnimEmptyImport",
                     ctx.tr(StringKey::Import),
                     UiaControlKind::Button,
-                    to_px(al.empty_import_btn),
+                    to_body_px(al.empty_import_btn),
                     true,
                     None,
                     None,
@@ -6198,7 +6257,7 @@ impl HwViewSurface for KeyboardLightingView {
                         aid,
                         name,
                         UiaControlKind::Button,
-                        to_px(rect),
+                        to_body_px(rect),
                         enabled,
                         None,
                         None,
@@ -6251,7 +6310,7 @@ impl HwViewSurface for KeyboardLightingView {
             canvas,
             bar,
             self.hovered_id == Some("Lighting.BtnSettings"),
-            false,
+            self.pressed_id == Some("Lighting.BtnSettings"),
             theme,
         )?;
 
@@ -6324,9 +6383,45 @@ impl HwViewSurface for KeyboardLightingView {
                 )?;
             }
 
+            let (vp_opt, body_y) = self.body_top_y(bounds, y);
             match self.editor.workspace_tab {
                 LightingWorkspaceTab::Lighting => {
-                    let layout = self.lighting_card_layout(bounds, y);
+                    let layout = self.lighting_card_layout(bounds, body_y);
+                    let effect_label = self.effect_label(ctx);
+                    let effect_choices = self.effect_choices();
+                    let effect_items: Vec<String> = effect_choices
+                        .iter()
+                        .map(|(id, label, _)| {
+                            if id.eq_ignore_ascii_case("static") {
+                                ctx.tr(StringKey::Lighting_Fx_static).to_string()
+                            } else {
+                                label.clone()
+                            }
+                        })
+                        .collect();
+                    let effect_selected = effect_choices
+                        .iter()
+                        .position(|(id, _, _)| id.eq_ignore_ascii_case(&self.selected_effect_id))
+                        .unwrap_or(0);
+                    let preset_items: Vec<String> = STATIC_PRESET_CHOICES
+                        .iter()
+                        .map(|&(_, label, _)| label.to_string())
+                        .collect();
+                    let kbd_dirs = self.keyboard_lighting_directions();
+                    let kbd_dir_items: Vec<String> = kbd_dirs
+                        .iter()
+                        .map(|&(_, k)| ctx.tr(k).to_string())
+                        .collect();
+                    let kbd_dir_sel = kbd_dirs
+                        .iter()
+                        .position(|(d, _)| *d == self.keyboard_direction)
+                        .unwrap_or(0);
+                    let kbd_dir_id = self.keyboard_direction_automation_id();
+
+                    if let Some(vp) = &vp_opt {
+                        canvas.push_clip(vp.rect);
+                    }
+                    let body_res = (|| -> Result<(), RenderError> {
                     canvas.fill_rounded_rect(layout.deck, RadiiTokens::CARD, theme.card_bg)?;
 
                     // Header bar matching C# KeyboardWindow: icon + effect + topology badge | Paint / Erase toggles.
@@ -6341,7 +6436,6 @@ impl HwViewSurface for KeyboardLightingView {
                         icon_rect,
                         theme.text_primary,
                     )?;
-                    let effect_label = self.effect_label(ctx);
                     let header_title_fmt = TextFormatKey::new(
                         TypographyTokens::FONT_FAMILY,
                         TypographyTokens::FONT_SIZE_SECTION,
@@ -6401,11 +6495,10 @@ impl HwViewSurface for KeyboardLightingView {
                     draw_header_off_button(
                         canvas,
                         layout.off_btn,
-                        ctx.tr(StringKey::Lighting_Keyboard_Off),
                         !self.keyboard_off,
                         self.hovered_id == Some("Lighting.BtnKeyboardOff"),
+                        self.pressed_id == Some("Lighting.BtnKeyboardOff"),
                         theme,
-                        loc,
                     )?;
                     if let Some(demo_rect) = layout.demo_beat_btn {
                         let mut demo_btn = Button::new(
@@ -6429,6 +6522,7 @@ impl HwViewSurface for KeyboardLightingView {
                             "Lucide.Paintbrush",
                             paint_active,
                             self.hovered_id == Some("Lighting.BtnPaint"),
+                            self.pressed_id == Some("Lighting.BtnPaint"),
                             theme,
                         )?;
                         draw_tool_toggle_button(
@@ -6437,6 +6531,7 @@ impl HwViewSurface for KeyboardLightingView {
                             "Lucide.Eraser",
                             erase_active,
                             self.hovered_id == Some("Lighting.BtnErase"),
+                            self.pressed_id == Some("Lighting.BtnErase"),
                             theme,
                         )?;
                     }
@@ -6446,21 +6541,6 @@ impl HwViewSurface for KeyboardLightingView {
 
                     let left_card = layout.left_card;
                     canvas.fill_rounded_rect(left_card, RadiiTokens::CARD, theme.card_bg)?;
-                    let effect_choices = self.effect_choices();
-                    let effect_items: Vec<String> = effect_choices
-                        .iter()
-                        .map(|(id, label, _)| {
-                            if id.eq_ignore_ascii_case("static") {
-                                ctx.tr(StringKey::Lighting_Fx_static).to_string()
-                            } else {
-                                label.clone()
-                            }
-                        })
-                        .collect();
-                    let effect_selected = effect_choices
-                        .iter()
-                        .position(|(id, _, _)| id.eq_ignore_ascii_case(&self.selected_effect_id))
-                        .unwrap_or(0);
                     let mut effect_dd = SettingDropdownRow {
                         title: ctx.tr(StringKey::Effect).to_string(),
                         state_text: effect_label.to_string(),
@@ -6476,10 +6556,6 @@ impl HwViewSurface for KeyboardLightingView {
                     effect_dd.state.hovered = self.hovered_id == Some("Lighting.ComboEffect");
                     effect_dd.draw(canvas, layout.effect_row, theme, loc)?;
 
-                    let preset_items: Vec<String> = STATIC_PRESET_CHOICES
-                        .iter()
-                        .map(|&(_, label, _)| label.to_string())
-                        .collect();
                     if let Some(pr) = layout.preset_row {
                         let mut preset_dd = SettingDropdownRow {
                             title: ctx.tr(StringKey::Preset_Themes).to_string(),
@@ -6514,16 +6590,6 @@ impl HwViewSurface for KeyboardLightingView {
                         theme,
                         loc,
                     )?;
-                    let kbd_dirs = self.keyboard_lighting_directions();
-                    let kbd_dir_items: Vec<String> = kbd_dirs
-                        .iter()
-                        .map(|&(_, k)| ctx.tr(k).to_string())
-                        .collect();
-                    let kbd_dir_sel = kbd_dirs
-                        .iter()
-                        .position(|(d, _)| *d == self.keyboard_direction)
-                        .unwrap_or(0);
-                    let kbd_dir_id = self.keyboard_direction_automation_id();
                     if let (Some(dr), Some(dc)) = (layout.direction_row, layout.direction_combo) {
                         let mut dir_dd = SettingDropdownRow {
                             title: ctx.tr(StringKey::Direction).to_string(),
@@ -6680,6 +6746,15 @@ impl HwViewSurface for KeyboardLightingView {
                         if controls_layer {
                             canvas.pop_opacity_layer();
                         }
+                    }
+                    Ok(())
+                    })();
+                    if let Some(vp) = &vp_opt {
+                        canvas.pop_clip();
+                        body_res?;
+                        vp.draw_scrollbar(canvas, theme)?;
+                    } else {
+                        body_res?;
                     }
 
                     // Draw open dropdown popups LAST so they layer cleanly above all cards.
@@ -7222,7 +7297,11 @@ impl HwViewSurface for KeyboardLightingView {
                     }
                 }
                 LightingWorkspaceTab::Animations => {
-                    let al = self.animations_layout(bounds, y);
+                    let al = self.animations_layout(bounds, body_y);
+                    if let Some(vp) = &vp_opt {
+                        canvas.push_clip(vp.rect);
+                    }
+                    let body_res = (|| -> Result<(), RenderError> {
 
                     // (1) Document toolbar card (Document selector, + New, ...)
                     canvas.fill_rounded_rect(al.doc_card, RadiiTokens::CARD, theme.card_bg)?;
@@ -7735,6 +7814,15 @@ impl HwViewSurface for KeyboardLightingView {
                             loc,
                         )?;
                     }
+                    Ok(())
+                    })();
+                    if let Some(vp) = &vp_opt {
+                        canvas.pop_clip();
+                        body_res?;
+                        vp.draw_scrollbar(canvas, theme)?;
+                    } else {
+                        body_res?;
+                    }
 
                     // Draw open Animations tab popups LAST so they layer above cards cleanly.
                     if self.anim_picker_open {
@@ -7841,7 +7929,34 @@ impl HwViewSurface for KeyboardLightingView {
                 }
             }
         } else {
-            let sec_layout = self.secondary_layout(bounds, y);
+            let (vp_opt, body_y) = self.body_top_y(bounds, y);
+            let sec_layout = self.secondary_layout(bounds, body_y);
+            let sec_items: Vec<String> = self
+                .secondary_mode_options_for(self.editor.device_tab)
+                .iter()
+                .map(|o| o.label.clone())
+                .collect();
+            let sec_sel = Self::secondary_device_index(self.editor.device_tab)
+                .map(|idx| self.secondary_mode_selected_index[idx])
+                .unwrap_or(0)
+                .min(sec_items.len().saturating_sub(1));
+            let sec_dirs = self.secondary_lighting_directions(self.editor.device_tab);
+            let sec_dir_items: Vec<String> = sec_dirs
+                .iter()
+                .map(|&(_, k)| ctx.tr(k).to_string())
+                .collect();
+            let sec_dir_cur = Self::secondary_device_index(self.editor.device_tab)
+                .map(|idx| self.secondary_devices[idx].direction)
+                .unwrap_or(1);
+            let sec_dir_sel = sec_dirs
+                .iter()
+                .position(|(d, _)| *d == sec_dir_cur)
+                .unwrap_or(0);
+
+            if let Some(vp) = &vp_opt {
+                canvas.push_clip(vp.rect);
+            }
+            let body_res = (|| -> Result<(), RenderError> {
             let preview_card = sec_layout.preview_card;
             canvas.fill_rounded_rect(preview_card, RadiiTokens::CARD, theme.card_bg)?;
 
@@ -7909,11 +8024,10 @@ impl HwViewSurface for KeyboardLightingView {
             draw_header_off_button(
                 canvas,
                 sec_layout.off_btn,
-                ctx.tr(StringKey::Lighting_Keyboard_Off),
                 !is_off,
                 self.hovered_id == Some("Lighting.BtnSecondaryOff"),
+                self.pressed_id == Some("Lighting.BtnSecondaryOff"),
                 theme,
-                loc,
             )?;
 
             if self.secondary_preview.device_kind != SecondaryDevicePreviewKind::BaseLogo {
@@ -7945,15 +8059,6 @@ impl HwViewSurface for KeyboardLightingView {
                 theme.text_primary,
                 None,
             )?;
-            let sec_items: Vec<String> = self
-                .secondary_mode_options_for(self.editor.device_tab)
-                .iter()
-                .map(|o| o.label.clone())
-                .collect();
-            let sec_sel = Self::secondary_device_index(self.editor.device_tab)
-                .map(|idx| self.secondary_mode_selected_index[idx])
-                .unwrap_or(0)
-                .min(sec_items.len().saturating_sub(1));
             let mut mode_dd = SettingDropdownRow {
                 title: ctx.tr(StringKey::Effect).to_string(),
                 state_text: sec_items
@@ -7994,18 +8099,6 @@ impl HwViewSurface for KeyboardLightingView {
                 spd_slider.state.pressed = self.active_drag == Some(ActiveDrag::SecondarySpeed);
                 spd_slider.draw(canvas, sh, st, theme, loc)?;
             }
-            let sec_dirs = self.secondary_lighting_directions(self.editor.device_tab);
-            let sec_dir_items: Vec<String> = sec_dirs
-                .iter()
-                .map(|&(_, k)| ctx.tr(k).to_string())
-                .collect();
-            let sec_dir_cur = Self::secondary_device_index(self.editor.device_tab)
-                .map(|idx| self.secondary_devices[idx].direction)
-                .unwrap_or(1);
-            let sec_dir_sel = sec_dirs
-                .iter()
-                .position(|(d, _)| *d == sec_dir_cur)
-                .unwrap_or(0);
             if let (Some(dr), Some(dc)) = (sec_layout.direction_row, sec_layout.direction_combo) {
                 let mut dir_dd = SettingDropdownRow {
                     title: ctx.tr(StringKey::Direction).to_string(),
@@ -8094,6 +8187,15 @@ impl HwViewSurface for KeyboardLightingView {
                 gbtn.state.pressed = self.pressed_id == Some("Lighting.BtnGradient");
                 gbtn.draw(canvas, grect, theme, loc)?;
             }
+            Ok(())
+            })();
+            if let Some(vp) = &vp_opt {
+                canvas.pop_clip();
+                body_res?;
+                vp.draw_scrollbar(canvas, theme)?;
+            } else {
+                body_res?;
+            }
 
             if self.secondary_mode_popup_open && !sec_items.is_empty() {
                 let popup = preysense_ui::controls::DropdownPopup::compute(
@@ -8163,14 +8265,18 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         let (_, _, _, content_top) = self.nav_geometry(bounds);
+        let (vp_opt, body_top) = self.body_top_y(bounds, content_top);
         if self.overlay_settings_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             return !self.overlay_manual_colors_disabled()
                 && layout.overlay_hex_rect.is_some_and(|r| r.contains(pt));
         }
+        if vp_opt.as_ref().is_some_and(|vp| !vp.rect.contains(pt)) {
+            return false;
+        }
         if self.editor.device_tab != LightingDeviceTab::Keyboard {
             return self
-                .secondary_layout(bounds, content_top)
+                .secondary_layout(bounds, body_top)
                 .swatch_area()
                 .is_some_and(|(origin, width)| swatch_hex_rect(origin, width).contains(pt));
         }
@@ -8178,7 +8284,7 @@ impl HwViewSurface for KeyboardLightingView {
             LightingWorkspaceTab::Lighting => {
                 !self.manual_colors_disabled()
                     && self
-                        .lighting_card_layout(bounds, content_top)
+                        .lighting_card_layout(bounds, body_top)
                         .hex_rect
                         .is_some_and(|r| r.contains(pt))
             }
@@ -8187,7 +8293,7 @@ impl HwViewSurface for KeyboardLightingView {
                 .search_rect
                 .contains(pt),
             LightingWorkspaceTab::Animations => {
-                let al = self.animations_layout(bounds, content_top);
+                let al = self.animations_layout(bounds, body_top);
                 (self.anim_rename_index.is_some() && al.doc_combo.contains(pt))
                     || (!self.editor.frames.is_empty()
                         && (al.hold_box.contains(pt)
@@ -8222,10 +8328,11 @@ impl HwViewSurface for KeyboardLightingView {
             return Some(CursorKind::Hand);
         }
         let (_, _, _, content_top) = self.nav_geometry(bounds);
+        let (vp_opt, body_top) = self.body_top_y(bounds, content_top);
         if self.overlay_settings_popup_open {
             if !self.overlay_manual_colors_disabled()
                 && self
-                    .lighting_card_layout(bounds, content_top)
+                    .lighting_card_layout(bounds, body_top)
                     .overlay_wheel_rect
                     .is_some_and(|r| r.contains(pt))
             {
@@ -8248,8 +8355,11 @@ impl HwViewSurface for KeyboardLightingView {
         {
             return Some(CursorKind::Arrow);
         }
+        if vp_opt.as_ref().is_some_and(|vp| !vp.rect.contains(pt)) {
+            return None;
+        }
         if self.editor.device_tab != LightingDeviceTab::Keyboard {
-            let sec = self.secondary_layout(bounds, content_top);
+            let sec = self.secondary_layout(bounds, body_top);
             if sec.wheel.is_some_and(|r| r.contains(pt)) {
                 return Some(CursorKind::Hand);
             }
@@ -8257,7 +8367,7 @@ impl HwViewSurface for KeyboardLightingView {
         }
         match self.editor.workspace_tab {
             LightingWorkspaceTab::Lighting => {
-                let layout = self.lighting_card_layout(bounds, content_top);
+                let layout = self.lighting_card_layout(bounds, body_top);
                 if !self.manual_colors_disabled()
                     && layout.wheel_rect.is_some_and(|r| r.contains(pt))
                 {
@@ -8269,7 +8379,7 @@ impl HwViewSurface for KeyboardLightingView {
                 None
             }
             LightingWorkspaceTab::Animations if !self.editor.frames.is_empty() => {
-                let al = self.animations_layout(bounds, content_top);
+                let al = self.animations_layout(bounds, body_top);
                 if al.brush_wheel.contains(pt)
                     || (al.strip_viewport.contains(pt)
                         && al.thumb_rects.iter().any(|r| r.contains(pt)))
@@ -8284,6 +8394,7 @@ impl HwViewSurface for KeyboardLightingView {
 
     fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
         let (bar, dt_rect_opt, ws_rect_opt, content_top) = self.nav_geometry(bounds);
+        let (vp_opt, body_top) = self.body_top_y(bounds, content_top);
 
         if let Some(drag) = self.active_drag {
             let now = Instant::now();
@@ -8291,10 +8402,10 @@ impl HwViewSurface for KeyboardLightingView {
                 ActiveDrag::KeyboardCanvas => {
                     let canvas_rect = match self.editor.workspace_tab {
                         LightingWorkspaceTab::Lighting => {
-                            self.lighting_card_layout(bounds, content_top).canvas_rect
+                            self.lighting_card_layout(bounds, body_top).canvas_rect
                         }
                         LightingWorkspaceTab::Animations if !self.editor.frames.is_empty() => {
-                            self.animations_layout(bounds, content_top).canvas_rect
+                            self.animations_layout(bounds, body_top).canvas_rect
                         }
                         _ => return false,
                     };
@@ -8305,7 +8416,7 @@ impl HwViewSurface for KeyboardLightingView {
                     return true;
                 }
                 ActiveDrag::ColorWheel => {
-                    let layout = self.lighting_card_layout(bounds, content_top);
+                    let layout = self.lighting_card_layout(bounds, body_top);
                     if let Some(wr) = layout.wheel_rect.filter(|_| !self.manual_colors_disabled()) {
                         let picked = self.color_wheel.pick_at(wr, pt, false);
                         self.hex_input.set_text(picked.to_rgb_hex());
@@ -8314,7 +8425,7 @@ impl HwViewSurface for KeyboardLightingView {
                     return false;
                 }
                 ActiveDrag::OverlayColorWheel => {
-                    let layout = self.lighting_card_layout(bounds, content_top);
+                    let layout = self.lighting_card_layout(bounds, body_top);
                     if let Some(wr) = layout
                         .overlay_wheel_rect
                         .filter(|_| !self.overlay_manual_colors_disabled())
@@ -8327,30 +8438,30 @@ impl HwViewSurface for KeyboardLightingView {
                     return false;
                 }
                 ActiveDrag::AnimColorWheel => {
-                    let al = self.animations_layout(bounds, content_top);
+                    let al = self.animations_layout(bounds, body_top);
                     let picked = self.color_wheel.pick_at(al.brush_wheel, pt, false);
                     self.hex_input.set_text(picked.to_rgb_hex());
                     return true;
                 }
                 ActiveDrag::HexInput => {
-                    if let Some(hr) = self.active_hex_rect(bounds, content_top) {
+                    if let Some(hr) = self.active_hex_rect(bounds, body_top) {
                         return self.hex_input.handle_pointer_drag(hr, pt);
                     }
                     return false;
                 }
                 ActiveDrag::OverlayHexInput => {
-                    let layout = self.lighting_card_layout(bounds, content_top);
+                    let layout = self.lighting_card_layout(bounds, body_top);
                     if let Some(hr) = layout.overlay_hex_rect {
                         return self.overlay_hex_input.handle_pointer_drag(hr, pt);
                     }
                     return false;
                 }
                 ActiveDrag::AnimHoldBox => {
-                    let al = self.animations_layout(bounds, content_top);
+                    let al = self.animations_layout(bounds, body_top);
                     return self.anim_hold_box.handle_pointer_drag(al.hold_box, pt);
                 }
                 ActiveDrag::AnimFadeBox => {
-                    let al = self.animations_layout(bounds, content_top);
+                    let al = self.animations_layout(bounds, body_top);
                     return self.anim_fade_box.handle_pointer_drag(al.fade_box, pt);
                 }
                 ActiveDrag::GallerySearch => {
@@ -8367,17 +8478,17 @@ impl HwViewSurface for KeyboardLightingView {
                         .handle_pointer_drag(menu.custom_box, pt);
                 }
                 ActiveDrag::KeyboardBrightness => {
-                    let layout = self.lighting_card_layout(bounds, content_top);
+                    let layout = self.lighting_card_layout(bounds, body_top);
                     self.drag_keyboard_brightness_to(layout.brightness_track, pt.x, now);
                     return true;
                 }
                 ActiveDrag::AnimBrightness => {
-                    let al = self.animations_layout(bounds, content_top);
+                    let al = self.animations_layout(bounds, body_top);
                     self.drag_keyboard_brightness_to(al.brush_bri_track, pt.x, now);
                     return true;
                 }
                 ActiveDrag::Speed => {
-                    let layout = self.lighting_card_layout(bounds, content_top);
+                    let layout = self.lighting_card_layout(bounds, body_top);
                     if let Some(st) = layout.speed_track {
                         self.speed_slider.drag_to_x(st, pt.x, now);
                         return true;
@@ -8385,18 +8496,18 @@ impl HwViewSurface for KeyboardLightingView {
                     return false;
                 }
                 ActiveDrag::SecondaryWheel => {
-                    if let Some(wr) = self.secondary_layout(bounds, content_top).wheel {
+                    if let Some(wr) = self.secondary_layout(bounds, body_top).wheel {
                         self.pick_secondary_color(wr, pt, false);
                     }
                     return true;
                 }
                 ActiveDrag::SecondaryBrightness => {
-                    let sec = self.secondary_layout(bounds, content_top);
+                    let sec = self.secondary_layout(bounds, body_top);
                     self.drag_secondary_brightness_to(sec.brightness_track, pt.x, now);
                     return true;
                 }
                 ActiveDrag::SecondarySpeed => {
-                    let sec = self.secondary_layout(bounds, content_top);
+                    let sec = self.secondary_layout(bounds, body_top);
                     if let Some(st) = sec.speed_track {
                         self.drag_secondary_speed_to(st, pt.x, now);
                         return true;
@@ -8413,7 +8524,7 @@ impl HwViewSurface for KeyboardLightingView {
                     );
                 }
                 ActiveDrag::AnimStripScrollbar => {
-                    let al = self.animations_layout(bounds, content_top);
+                    let al = self.animations_layout(bounds, body_top);
                     return self.scroll_anim_strip_to_pointer_x(
                         &al,
                         pt.x - self.anim_strip_scrollbar_drag_offset,
@@ -8424,7 +8535,7 @@ impl HwViewSurface for KeyboardLightingView {
 
         // Open dropdown popup hover takes precedence.
         if self.effect_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             let labels: Vec<String> = self
                 .effect_choices()
                 .iter()
@@ -8439,7 +8550,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.preset_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             let Some(pc) = layout.preset_combo else {
                 return false;
             };
@@ -8457,7 +8568,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.typing_overlay_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             if let Some(typing_combo) = layout.typing_combo {
                 let popup = preysense_ui::controls::DropdownPopup::compute(
                     typing_combo,
@@ -8488,7 +8599,7 @@ impl HwViewSurface for KeyboardLightingView {
             return changed;
         }
         if self.secondary_mode_popup_open {
-            let sec = self.secondary_layout(bounds, content_top);
+            let sec = self.secondary_layout(bounds, body_top);
             let count = self
                 .secondary_mode_options_for(self.editor.device_tab)
                 .len();
@@ -8508,7 +8619,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.direction_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             let Some(dc) = layout.direction_combo else {
                 return false;
             };
@@ -8529,7 +8640,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.secondary_direction_popup_open {
-            let sec = self.secondary_layout(bounds, content_top);
+            let sec = self.secondary_layout(bounds, body_top);
             let Some(dc) = sec.direction_combo else {
                 return false;
             };
@@ -8553,7 +8664,7 @@ impl HwViewSurface for KeyboardLightingView {
         }
 
         if self.overlay_settings_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             let prev_id = self.hovered_id;
             let prev_sw = self.hovered_overlay_swatch_index;
             let prev_add = self.hovered_overlay_add_swatch;
@@ -8595,7 +8706,7 @@ impl HwViewSurface for KeyboardLightingView {
         }
 
         if self.anim_typing_popup_open {
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             let popup = preysense_ui::controls::DropdownPopup::compute(
                 al.typing_combo,
                 bounds,
@@ -8617,7 +8728,7 @@ impl HwViewSurface for KeyboardLightingView {
             || self.anim_frame_menu_open
             || self.anim_music_popup_open
         {
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             let (popup, count) = self.active_anim_popup_rect(&al, bounds, ctx.locale);
             let next_idx = if popup.contains(pt) {
                 let disabled = self.anim_doc_menu_open.then(|| self.anim_doc_menu_disabled());
@@ -8698,10 +8809,11 @@ impl HwViewSurface for KeyboardLightingView {
                         next_hover = Some(ws_ids[idx]);
                     }
                 }
-                if next_hover.is_none() {
+                let in_body = vp_opt.as_ref().is_none_or(|vp| vp.rect.contains(pt));
+                if next_hover.is_none() && in_body {
                     match self.editor.workspace_tab {
                         LightingWorkspaceTab::Lighting => {
-                            let layout = self.lighting_card_layout(bounds, content_top);
+                            let layout = self.lighting_card_layout(bounds, body_top);
                             let can_paint = self.show_paint_tools();
                             if layout.off_btn.contains(pt) {
                                 next_hover = Some("Lighting.BtnKeyboardOff");
@@ -8795,7 +8907,7 @@ impl HwViewSurface for KeyboardLightingView {
                             }
                         }
                         LightingWorkspaceTab::Animations => {
-                            let al = self.animations_layout(bounds, content_top);
+                            let al = self.animations_layout(bounds, body_top);
                             if al.doc_combo.contains(pt) {
                                 next_hover = Some("Lighting.AnimPicker");
                             } else if al.doc_new_btn.contains(pt) {
@@ -8882,8 +8994,10 @@ impl HwViewSurface for KeyboardLightingView {
                         }
                     }
                 }
-            } else if next_hover.is_none() {
-                let sec = self.secondary_layout(bounds, content_top);
+            } else if next_hover.is_none()
+                && vp_opt.as_ref().is_none_or(|vp| vp.rect.contains(pt))
+            {
+                let sec = self.secondary_layout(bounds, body_top);
                 if sec.off_btn.contains(pt) {
                     next_hover = Some("Lighting.BtnSecondaryOff");
                 } else if sec.mode_combo.contains(pt) {
@@ -8955,6 +9069,7 @@ impl HwViewSurface for KeyboardLightingView {
         ctx: &HwViewContext,
     ) -> bool {
         let (bar, dt_rect_opt, ws_rect_opt, content_top) = self.nav_geometry(bounds);
+        let (vp_opt, body_top) = self.body_top_y(bounds, content_top);
 
         // Right-click opens Edit as Animation on compatible gallery cards,
         // or removes custom swatches on Lighting / Animations tabs.
@@ -8998,25 +9113,27 @@ impl HwViewSurface for KeyboardLightingView {
                 return false;
             }
             let swatch_area = if self.overlay_settings_popup_open {
-                let layout = self.lighting_card_layout(bounds, content_top);
+                let layout = self.lighting_card_layout(bounds, body_top);
                 layout
                     .overlay_swatch_origin
                     .filter(|_| !self.overlay_manual_colors_disabled())
                     .map(|o| (o, layout.overlay_swatch_width))
+            } else if vp_opt.as_ref().is_some_and(|vp| !vp.rect.contains(pt)) {
+                None
             } else {
                 match self.editor.workspace_tab {
                     _ if self.editor.device_tab != LightingDeviceTab::Keyboard => {
-                        self.secondary_layout(bounds, content_top).swatch_area()
+                        self.secondary_layout(bounds, body_top).swatch_area()
                     }
                     LightingWorkspaceTab::Lighting => {
-                        let layout = self.lighting_card_layout(bounds, content_top);
+                        let layout = self.lighting_card_layout(bounds, body_top);
                         layout
                             .swatch_origin
                             .filter(|_| !self.manual_colors_disabled())
                             .map(|o| (o, layout.swatch_width))
                     }
                     LightingWorkspaceTab::Animations if !self.editor.frames.is_empty() => {
-                        let al = self.animations_layout(bounds, content_top);
+                        let al = self.animations_layout(bounds, body_top);
                         Some((al.brush_swatch_origin, al.brush_swatch_width))
                     }
                     _ => None,
@@ -9039,10 +9156,10 @@ impl HwViewSurface for KeyboardLightingView {
         }
         self.active_drag = None;
 
-        let hitting_add_swatch = self.is_clicking_add_swatch(pt, bounds, content_top);
+        let hitting_add_swatch = self.is_clicking_add_swatch(pt, bounds, body_top);
         if self.hex_input.focused
             && !self
-                .active_hex_rect(bounds, content_top)
+                .active_hex_rect(bounds, body_top)
                 .is_some_and(|r| r.contains(pt))
         {
             if hitting_add_swatch {
@@ -9064,7 +9181,7 @@ impl HwViewSurface for KeyboardLightingView {
             self.hex_input.focused = false;
         }
         if self.overlay_hex_input.focused {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             let hitting_ov_hex = !self.overlay_manual_colors_disabled()
                 && layout.overlay_hex_rect.is_some_and(|r| r.contains(pt));
             if !hitting_ov_hex {
@@ -9082,7 +9199,7 @@ impl HwViewSurface for KeyboardLightingView {
             }
         }
         if self.anim_rename_index.is_some() {
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             if al.doc_combo.contains(pt) {
                 self.anim_rename_box.focused = true;
                 self.anim_rename_box
@@ -9092,7 +9209,7 @@ impl HwViewSurface for KeyboardLightingView {
             let _ = self.commit_inline_rename_animation();
         }
         if self.anim_hold_box.focused || self.anim_fade_box.focused {
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             let same_hold = self.anim_hold_box.focused && al.hold_box.contains(pt);
             let same_fade = self.anim_fade_box.focused && al.fade_box.contains(pt);
             if !same_hold && !same_fade {
@@ -9104,7 +9221,7 @@ impl HwViewSurface for KeyboardLightingView {
 
         // 1. Handle open dropdown popups first so clicks layer cleanly above cards.
         if self.effect_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             let labels: Vec<String> = self
                 .effect_choices()
                 .iter()
@@ -9121,7 +9238,7 @@ impl HwViewSurface for KeyboardLightingView {
             return true;
         }
         if self.preset_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             if let Some(pc) = layout.preset_combo {
                 let popup = dropdown_popup_rect(pc, STATIC_PRESET_CHOICES.len(), bounds.bottom());
                 if popup.contains(pt) {
@@ -9159,7 +9276,7 @@ impl HwViewSurface for KeyboardLightingView {
             return true;
         }
         if self.secondary_mode_popup_open {
-            let sec = self.secondary_layout(bounds, content_top);
+            let sec = self.secondary_layout(bounds, body_top);
             let count = self
                 .secondary_mode_options_for(self.editor.device_tab)
                 .len();
@@ -9181,7 +9298,7 @@ impl HwViewSurface for KeyboardLightingView {
             return true;
         }
         if self.direction_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             if let Some(dc) = layout.direction_combo {
                 let count = self.keyboard_lighting_directions().len();
                 let popup = preysense_ui::controls::DropdownPopup::compute(
@@ -9206,7 +9323,7 @@ impl HwViewSurface for KeyboardLightingView {
             return true;
         }
         if self.secondary_direction_popup_open {
-            let sec = self.secondary_layout(bounds, content_top);
+            let sec = self.secondary_layout(bounds, body_top);
             if let Some(dc) = sec.direction_combo {
                 let count = self
                     .secondary_lighting_directions(self.editor.device_tab)
@@ -9233,7 +9350,7 @@ impl HwViewSurface for KeyboardLightingView {
             return true;
         }
         if self.typing_overlay_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             if let Some(typing_combo) = layout.typing_combo {
                 let popup = preysense_ui::controls::DropdownPopup::compute(
                     typing_combo,
@@ -9257,7 +9374,7 @@ impl HwViewSurface for KeyboardLightingView {
             return true;
         }
         if self.overlay_settings_popup_open {
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             if let Some(pop) = layout.overlay_settings_popup
                 && pop.contains(pt)
             {
@@ -9326,7 +9443,7 @@ impl HwViewSurface for KeyboardLightingView {
             return true;
         }
         if self.anim_typing_popup_open {
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             let popup = preysense_ui::controls::DropdownPopup::compute(
                 al.typing_combo,
                 bounds,
@@ -9347,7 +9464,7 @@ impl HwViewSurface for KeyboardLightingView {
             || self.anim_frame_menu_open
             || self.anim_music_popup_open
         {
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             let (popup, count) = self.active_anim_popup_rect(&al, bounds, ctx.locale);
             let hit = if popup.contains(pt) {
                 (0..count).find(|&i| dropdown_item_rect_for_count(popup, count, i).contains(pt))
@@ -9484,7 +9601,10 @@ impl HwViewSurface for KeyboardLightingView {
 
         // 4. Secondary device panel.
         if self.editor.device_tab != LightingDeviceTab::Keyboard {
-            let sec = self.secondary_layout(bounds, content_top);
+            if vp_opt.as_ref().is_some_and(|vp| !vp.rect.contains(pt)) {
+                return false;
+            }
+            let sec = self.secondary_layout(bounds, body_top);
             if let Some((origin, width)) = sec.swatch_area() {
                 let hex_r = swatch_hex_rect(origin, width);
                 if hex_r.contains(pt) {
@@ -9542,6 +9662,7 @@ impl HwViewSurface for KeyboardLightingView {
                 return true;
             }
             if sec.off_btn.contains(pt) {
+                self.pressed_id = Some("Lighting.BtnSecondaryOff");
                 let next = !self.is_current_device_off();
                 self.set_device_off(next);
                 return true;
@@ -9596,15 +9717,20 @@ impl HwViewSurface for KeyboardLightingView {
         }
 
         // 6. Active workspace tab contents.
+        if vp_opt.as_ref().is_some_and(|vp| !vp.rect.contains(pt)) {
+            return false;
+        }
         match self.editor.workspace_tab {
             LightingWorkspaceTab::Lighting => {
-                let layout = self.lighting_card_layout(bounds, content_top);
+                let layout = self.lighting_card_layout(bounds, body_top);
                 if self.show_paint_tools() {
                     if layout.paint_btn.contains(pt) {
+                        self.pressed_id = Some("Lighting.BtnPaint");
                         self.set_tool(LightingTool::Paint);
                         return true;
                     }
                     if layout.erase_btn.contains(pt) {
+                        self.pressed_id = Some("Lighting.BtnErase");
                         self.set_tool(LightingTool::Erase);
                         return true;
                     }
@@ -9718,6 +9844,7 @@ impl HwViewSurface for KeyboardLightingView {
                     return true;
                 }
                 if layout.off_btn.contains(pt) {
+                    self.pressed_id = Some("Lighting.BtnKeyboardOff");
                     self.set_device_off(!self.keyboard_off);
                     return true;
                 }
@@ -9837,7 +9964,7 @@ impl HwViewSurface for KeyboardLightingView {
                 return was_focused;
             }
             LightingWorkspaceTab::Animations => {
-                let al = self.animations_layout(bounds, content_top);
+                let al = self.animations_layout(bounds, body_top);
                 if al.doc_combo.contains(pt) {
                     self.close_all_popups();
                     self.anim_picker_open = true;
@@ -10091,6 +10218,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         let (_, _, _, content_top) = self.nav_geometry(bounds);
+        let (_, body_top) = self.body_top_y(bounds, content_top);
 
         if let Some(drag) = self.active_drag.take() {
             match drag {
@@ -10106,7 +10234,7 @@ impl HwViewSurface for KeyboardLightingView {
                     return true;
                 }
                 ActiveDrag::ColorWheel => {
-                    let layout = self.lighting_card_layout(bounds, content_top);
+                    let layout = self.lighting_card_layout(bounds, body_top);
                     if let Some(wr) = layout.wheel_rect.filter(|_| !self.manual_colors_disabled()) {
                         let picked = self.color_wheel.pick_at(wr, pt, true);
                         self.hex_input.set_text(picked.to_rgb_hex());
@@ -10118,7 +10246,7 @@ impl HwViewSurface for KeyboardLightingView {
                     return true;
                 }
                 ActiveDrag::OverlayColorWheel => {
-                    let layout = self.lighting_card_layout(bounds, content_top);
+                    let layout = self.lighting_card_layout(bounds, body_top);
                     if let Some(wr) = layout
                         .overlay_wheel_rect
                         .filter(|_| !self.overlay_manual_colors_disabled())
@@ -10132,7 +10260,7 @@ impl HwViewSurface for KeyboardLightingView {
                     return true;
                 }
                 ActiveDrag::AnimColorWheel => {
-                    let al = self.animations_layout(bounds, content_top);
+                    let al = self.animations_layout(bounds, body_top);
                     let picked = self.color_wheel.pick_at(al.brush_wheel, pt, true);
                     self.hex_input.set_text(picked.to_rgb_hex());
                     return true;
@@ -10159,7 +10287,7 @@ impl HwViewSurface for KeyboardLightingView {
                     return true;
                 }
                 ActiveDrag::SecondaryWheel => {
-                    if let Some(wr) = self.secondary_layout(bounds, content_top).wheel {
+                    if let Some(wr) = self.secondary_layout(bounds, body_top).wheel {
                         self.pick_secondary_color(wr, pt, true);
                     }
                     return true;
@@ -10219,7 +10347,7 @@ impl HwViewSurface for KeyboardLightingView {
         };
         match pressed {
             "Lighting.BtnGradient" => {
-                let sec = self.secondary_layout(bounds, content_top);
+                let sec = self.secondary_layout(bounds, body_top);
                 if sec.gradient_btn.is_some_and(|r| r.contains(pt)) {
                     self.sync_all_bar_leds = false;
                     self.secondary_preview.sync_all_leds = false;
@@ -10240,9 +10368,10 @@ impl HwViewSurface for KeyboardLightingView {
         bounds: DipRect,
         ctx: &HwViewContext,
     ) -> bool {
+        let (_, _, _, content_top) = self.nav_geometry(bounds);
+        let (vp_opt, body_top) = self.body_top_y(bounds, content_top);
         if self.effect_popup_open {
-            let (_, _, _, content_top) = self.nav_geometry(bounds);
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             let labels: Vec<String> = self
                 .effect_choices()
                 .iter()
@@ -10259,8 +10388,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.typing_overlay_popup_open {
-            let (_, _, _, content_top) = self.nav_geometry(bounds);
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             if let Some(typing_combo) = layout.typing_combo {
                 let popup = preysense_ui::controls::DropdownPopup::compute(
                     typing_combo,
@@ -10282,8 +10410,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.anim_typing_popup_open {
-            let (_, _, _, content_top) = self.nav_geometry(bounds);
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             let popup = preysense_ui::controls::DropdownPopup::compute(
                 al.typing_combo,
                 bounds,
@@ -10303,8 +10430,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.secondary_mode_popup_open {
-            let (_, _, _, content_top) = self.nav_geometry(bounds);
-            let sec = self.secondary_layout(bounds, content_top);
+            let sec = self.secondary_layout(bounds, body_top);
             let count = self
                 .secondary_mode_options_for(self.editor.device_tab)
                 .len();
@@ -10327,8 +10453,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.direction_popup_open {
-            let (_, _, _, content_top) = self.nav_geometry(bounds);
-            let layout = self.lighting_card_layout(bounds, content_top);
+            let layout = self.lighting_card_layout(bounds, body_top);
             if let Some(dc) = layout.direction_combo {
                 let count = self.keyboard_lighting_directions().len();
                 let popup = preysense_ui::controls::DropdownPopup::compute(
@@ -10351,8 +10476,7 @@ impl HwViewSurface for KeyboardLightingView {
             return false;
         }
         if self.secondary_direction_popup_open {
-            let (_, _, _, content_top) = self.nav_geometry(bounds);
-            let sec = self.secondary_layout(bounds, content_top);
+            let sec = self.secondary_layout(bounds, body_top);
             if let Some(dc) = sec.direction_combo {
                 let count = self
                     .secondary_lighting_directions(self.editor.device_tab)
@@ -10380,8 +10504,7 @@ impl HwViewSurface for KeyboardLightingView {
             && self.editor.workspace_tab == LightingWorkspaceTab::Animations
             && !self.editor.frames.is_empty()
         {
-            let (_, _, _, content_top) = self.nav_geometry(bounds);
-            let al = self.animations_layout(bounds, content_top);
+            let al = self.animations_layout(bounds, body_top);
             if al.strip_card.contains(pt) && al.strip_max_scroll > 0.5 {
                 let next = (self.anim_timeline_scroll_x - delta_notches * 94.0)
                     .clamp(0.0, al.strip_max_scroll);
@@ -10389,14 +10512,14 @@ impl HwViewSurface for KeyboardLightingView {
                 self.anim_timeline_scroll_x = next;
                 return changed;
             }
+            if let Some(vp) = vp_opt {
+                return vp.wheel(pt, delta_notches, &mut self.body_scroll_y);
+            }
             return false;
         }
-        if self.editor.device_tab != LightingDeviceTab::Keyboard
-            || self.editor.workspace_tab != LightingWorkspaceTab::EffectGallery
-        {
-            return false;
+        if let Some(vp) = vp_opt {
+            return vp.wheel(pt, delta_notches, &mut self.body_scroll_y);
         }
-        let (_, _, _, content_top) = self.nav_geometry(bounds);
         let gl = self.gallery_layout(bounds, content_top, ctx);
         if !gl.viewport.contains(pt) && !gl.card.contains(pt) {
             return false;
@@ -10412,6 +10535,10 @@ impl HwViewSurface for KeyboardLightingView {
     fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
         let ctrl = is_ctrl_held();
         let shift = is_shift_held();
+        if vk == 0x1B && self.has_open_popup() {
+            self.close_all_popups();
+            return true;
+        }
         if self.overlay_hex_input.focused {
             return match vk {
                 0x0D => {
@@ -10817,14 +10944,19 @@ fn zone_hardware_supports_color(id: &str) -> Option<bool> {
 fn header_power_button_visuals(
     is_on: bool,
     hovered: bool,
+    pressed: bool,
     theme: &preysense_ui::theme::ThemeTokens,
 ) -> (Rgba, Option<(Rgba, f32)>, Rgba) {
     let bg = if is_on {
-        if hovered {
+        if pressed {
+            theme.accent.mix(Rgba::BLACK, 0.12)
+        } else if hovered {
             theme.accent.mix(Rgba::from_rgb(255, 255, 255), 0.12)
         } else {
             theme.accent
         }
+    } else if pressed {
+        theme.button_second
     } else if hovered {
         theme.button_hover
     } else {
@@ -10832,14 +10964,14 @@ fn header_power_button_visuals(
     };
     let border = if is_on {
         None
-    } else if hovered {
+    } else if hovered || pressed {
         Some((theme.border_main, 1.0))
     } else {
         None
     };
     let fg = if is_on {
         theme.text_on_accent
-    } else if hovered {
+    } else if hovered || pressed {
         theme.text_primary
     } else {
         theme.text_muted
@@ -10850,13 +10982,12 @@ fn header_power_button_visuals(
 fn draw_header_off_button(
     canvas: &mut Canvas<'_>,
     rect: DipRect,
-    _label: &str,
     is_on: bool,
     hovered: bool,
+    pressed: bool,
     theme: &preysense_ui::theme::ThemeTokens,
-    _locale: &str,
 ) -> Result<(), RenderError> {
-    let (bg, border, fg) = header_power_button_visuals(is_on, hovered, theme);
+    let (bg, border, fg) = header_power_button_visuals(is_on, hovered, pressed, theme);
     canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
     if let Some((stroke, width)) = border {
         canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, stroke, width)?;
@@ -10874,10 +11005,13 @@ fn draw_tool_toggle_button(
     icon_key: &'static str,
     active: bool,
     hovered: bool,
+    pressed: bool,
     theme: &preysense_ui::theme::ThemeTokens,
 ) -> Result<(), RenderError> {
     let bg = if active {
-        theme.accent.with_alpha(0x28)
+        theme.accent.with_alpha(if pressed { 0x3C } else { 0x28 })
+    } else if pressed {
+        theme.button_second
     } else if hovered {
         theme.button_hover
     } else {
@@ -10886,13 +11020,13 @@ fn draw_tool_toggle_button(
     canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
     if active {
         canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, theme.accent, 1.2)?;
-    } else if hovered {
+    } else if hovered || pressed {
         canvas.stroke_rounded_rect(rect, RadiiTokens::CONTROL, theme.border_main, 1.0)?;
     }
     let icon_rect = DipRect::new(rect.center_x() - 7.0, rect.center_y() - 7.0, 14.0, 14.0);
     let fg = if active {
         theme.accent
-    } else if hovered {
+    } else if hovered || pressed {
         theme.text_primary
     } else {
         theme.text_secondary
@@ -11299,6 +11433,7 @@ mod tests {
 
         // 2. Paint / Erase toggle buttons switch tool (visible in Static Color mode).
         view.select_effect_by_index(1);
+        let bounds = DipRect::new(0.0, 0.0, 940.0, view.measure_height_dip(&ctx));
         let _ = view.drain_actions();
         let layout = view.lighting_card_layout(bounds, content_top);
         assert!(view.handle_pointer_down(
@@ -12384,10 +12519,13 @@ mod tests {
     #[test]
     fn header_power_button_is_inverted_and_secondary_modes_emit_action() {
         let theme = preysense_ui::theme::ThemeTokens::default();
-        let (on_bg, on_border, on_fg) = header_power_button_visuals(true, false, &theme);
-        let (off_bg, off_border, off_fg) = header_power_button_visuals(false, false, &theme);
+        let (on_bg, on_border, on_fg) = header_power_button_visuals(true, false, false, &theme);
+        let (off_bg, off_border, off_fg) = header_power_button_visuals(false, false, false, &theme);
+        let (pressed_bg, _, pressed_fg) = header_power_button_visuals(true, false, true, &theme);
         assert_eq!(on_bg, theme.accent);
         assert_eq!(on_fg, theme.text_on_accent);
+        assert_ne!(pressed_bg, on_bg);
+        assert_eq!(pressed_fg, theme.text_on_accent);
         assert!(on_border.is_none());
         assert_ne!(on_bg, off_bg);
         assert_eq!(off_fg, theme.text_muted);
@@ -13418,5 +13556,47 @@ mod tests {
         assert!(view.handle_pointer_down(p1, MouseButton::Left, bounds, &ctx));
         assert_eq!(view.editor.workspace_tab, LightingWorkspaceTab::EffectGallery);
         assert!(view.popup_motion.indicator_x(NODE_LIGHTING_WORKSPACE_TABS).is_some());
+    }
+
+    #[test]
+    fn clamped_high_dpi_lighting_scrolls_body_and_clips_uia_cleanly() {
+        let ctx = HwViewContext {
+            dpi: preysense_ui::dpi::DpiScale::uniform(192),
+            ..HwViewContext::default()
+        };
+        let mut view = KeyboardLightingView::new(4, true);
+        view.set_available_devices(vec![
+            LightingDeviceTab::Keyboard,
+            LightingDeviceTab::CoverLogo,
+        ]);
+        let clamped = DipRect::new(0.0, 0.0, 940.0, 500.0);
+
+        assert!(view.handle_mouse_wheel(
+            DipPoint::new(400.0, 300.0),
+            -2.0,
+            clamped,
+            &ctx,
+        ));
+        assert!(view.body_scroll_y > 0.0);
+
+        let mut store = UiaTreeStore::new(Default::default(), 1501);
+        view.register_uia(
+            &mut store,
+            &ctx,
+            ctx.dpi.dip_to_px_rect(clamped),
+        );
+        store.validate_integrity().unwrap();
+        let max_px_bottom = ctx.dpi.dip_to_px_y(500.0);
+        for &cid in &store.get(1501).unwrap().child_ids {
+            let n = store.get(cid).unwrap();
+            if !n.is_offscreen {
+                assert!(
+                    n.bounds_screen_px.bottom <= max_px_bottom,
+                    "node {} overflows 192 DPI height: {:?}",
+                    n.automation_id,
+                    n.bounds_screen_px
+                );
+            }
+        }
     }
 }

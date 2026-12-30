@@ -63,10 +63,7 @@ impl AppRuntimeCore {
 
     /// Success means accepted for reconciliation. Only a confirmed write changes ownership.
     pub(super) fn request_gpu_cap(&mut self, watts: Option<u32>) -> bool {
-        if self.shut_down
-            || self.suspended
-            || (watts.is_some() && self.live_mode_power_source() != PowerSourceKind::Ac)
-        {
+        if self.shut_down || self.suspended {
             return false;
         }
         self.gpu_cap_gen = self.gpu_cap_gen.wrapping_add(1);
@@ -140,7 +137,7 @@ impl AppRuntimeCore {
                 self.pending_gpu_cap = Some(target);
             }
             _ => self.log.logger().warn(&format!(
-                "GPU power cap could not be confirmed ({result:?}). The previous ownership was retained."
+                "GPU power cap could not be confirmed ({result:?}); existing ownership was retained unless an external cap replaced it."
             )),
         }
     }
@@ -167,10 +164,7 @@ impl AppRuntimeCore {
         let Some(target) = self.pending_gpu_cap else {
             return;
         };
-        if target.mode != self.state.active_mode
-            || target.game != self.cap_game()
-            || (target.watts.is_some() && self.live_mode_power_source() != PowerSourceKind::Ac)
-        {
+        if target.mode != self.state.active_mode || target.game != self.cap_game() {
             self.pending_gpu_cap = None;
             return;
         }

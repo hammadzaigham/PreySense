@@ -227,6 +227,7 @@ impl WmiSession for FakeWmi {
 
 #[derive(Debug)]
 struct CountingRuntimeTransport {
+    external_cap_before_write: Mutex<Option<u32>>,
     read_calls: AtomicUsize,
     last_allow_wake: Mutex<Option<bool>>,
     set_calls: AtomicUsize,
@@ -239,6 +240,7 @@ struct CountingRuntimeTransport {
 impl CountingRuntimeTransport {
     fn new(pcf_mw: u32) -> Self {
         Self {
+            external_cap_before_write: Mutex::new(None),
             read_calls: AtomicUsize::new(0),
             last_allow_wake: Mutex::new(None),
             set_calls: AtomicUsize::new(0),
@@ -307,20 +309,30 @@ impl RuntimeTransport for CountingRuntimeTransport {
         Err("unused".into())
     }
 
-    fn set_pcf_runtime(&self, _identity: &str, target_mw: u32) -> Result<(), String> {
-        self.set_calls.fetch_add(1, Ordering::SeqCst);
-        self.obs.lock().unwrap().pcf_runtime_mw = Some(target_mw);
+    fn write_pcf_runtime(
+        &self,
+        _identity: &str,
+        expected_mw: u32,
+        target_mw: Option<u32>,
+    ) -> Result<(), String> {
+        let mut obs = self.obs.lock().unwrap();
+        if let Some(external) = self.external_cap_before_write.lock().unwrap().take() {
+            obs.pcf_runtime_mw = Some(external);
+        }
+        if obs.pcf_runtime_mw != Some(expected_mw) {
+            return Err("Bank 5 override changed.".into());
+        }
+        if target_mw.is_some() {
+            self.set_calls.fetch_add(1, Ordering::SeqCst);
+        } else {
+            self.clear_calls.fetch_add(1, Ordering::SeqCst);
+        }
+        obs.pcf_runtime_mw = Some(target_mw.unwrap_or(0));
         Ok(())
     }
 
     fn set_raw_f7(&self, _identity: &str, _target_mw: u32) -> Result<(), String> {
         self.set_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-
-    fn clear_pcf_runtime(&self, _identity: &str) -> Result<(), String> {
-        self.clear_calls.fetch_add(1, Ordering::SeqCst);
-        self.obs.lock().unwrap().pcf_runtime_mw = Some(0);
         Ok(())
     }
 
@@ -1169,6 +1181,125 @@ fn power_mode_switch_battery_fallback_noop_and_stale_generation() {
     ));
     assert_eq!(r5.outcome, CommandOutcome::Applied);
     assert_eq!(mode_writes.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn battery_ec_sample_only_reads_verified_pack_bytes() {
+    use preysense_driver::driver_abi::IOCTL_PHYS_READ;
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let base = ERAM_PHN16S_71_BASE;
+    let mut inner = FakeDriverDeviceOps::new_running();
+    seed_phn16s71_eram(&mut inner);
+    inner.seed_physical_bytes(base + 0x7A, &3000u16.to_le_bytes());
+    inner.seed_physical_bytes(base + 0x7E, &(-700i16).to_le_bytes());
+    inner.seed_physical_bytes(base + 0x82, &12000u16.to_le_bytes());
+    for (i, cell) in [4000u16, 3999, 4001, 0].into_iter().enumerate() {
+        inner.seed_physical_bytes(base + 0x22 + i as u64 * 2, &cell.to_le_bytes());
+    }
+    let ops = Arc::new(Mutex::new(inner));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Battery),
+    );
+    sub.driver = Some(driver);
+    let mut rt = make_runtime(make_phn16s71_config(clock.clone()), sub);
+    let backend = rt.coordinator_mut().backend_mut();
+    let full = backend.sample_ec_diagnostics_lazy().unwrap();
+    ops.lock().unwrap().recorded_ioctls.clear();
+    let pack = backend.sample_battery_ec_lazy().unwrap();
+    assert_eq!(pack.battery_temperature_c, full.battery_temperature_c);
+    assert_eq!(pack.battery_voltage_mv, Some(12000));
+    assert_eq!(pack.battery_current_ma, Some(-700));
+    assert_eq!(pack.battery_cell_voltages_mv, [4000, 3999, 4001]);
+    {
+        let mut fake = ops.lock().unwrap();
+        // Eight signature bytes and two matching reads of each 16-bit pack value.
+        assert_eq!(fake.recorded_ioctls.len(), 8 + 2 * 14);
+        for call in &fake.recorded_ioctls {
+            assert_eq!(call.code, IOCTL_PHYS_READ);
+            let addr = u64::from_le_bytes(call.in_data.as_slice().try_into().unwrap());
+            assert!(
+                (ERM4_PHN16S_71_BASE..ERM4_PHN16S_71_BASE + 8).contains(&addr)
+                    || matches!(addr - base, 0x22..=0x29 | 0x7A..=0x7B | 0x7E..=0x7F | 0x82..=0x83)
+            );
+        }
+        fake.physical_bytes.remove(&(base + 0x82));
+    }
+    let invalid = backend.sample_battery_ec_lazy().unwrap();
+    assert_eq!(invalid.battery_voltage_mv, None);
+    assert_eq!(invalid.battery_current_ma, None);
+    ops.lock()
+        .unwrap()
+        .physical_bytes
+        .remove(&ERM4_PHN16S_71_BASE);
+    assert!(backend.sample_battery_ec_lazy().is_none());
+    ops.lock().unwrap().recorded_ioctls.clear();
+    clock.advance_ms(2_000);
+    assert!(backend.sample_battery_ec_lazy().is_none());
+    assert!(ops.lock().unwrap().recorded_ioctls.is_empty());
+    seed_phn16s71_eram(&mut ops.lock().unwrap());
+    clock.advance_ms(58_000);
+    assert!(backend.sample_battery_ec_lazy().is_some());
+    backend.notify_suspend();
+    ops.lock().unwrap().recorded_ioctls.clear();
+    assert!(backend.sample_battery_ec_lazy().is_none());
+    assert!(ops.lock().unwrap().recorded_ioctls.is_empty());
+}
+
+#[test]
+fn partial_cpu_write_does_not_claim_unattempted_mmio_on_shutdown() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    let initial = 0x0000_8208_0000_8168;
+    inner
+        .msr_registers
+        .insert(MSR_RAPL_POWER_UNIT, (10 << 16) | 3);
+    inner.msr_registers.insert(MSR_PKG_POWER_LIMIT, initial);
+    inner.pci_registers.insert(0, 0x7D14_8086);
+    inner.pci_registers.insert(0x48u64 << 32, 0xFED0_0001);
+    inner.pci_registers.insert(0x4Cu64 << 32, 0);
+    inner.physical_dwords.insert(0xFED0_59A0, 0x8168);
+    inner.physical_dwords.insert(0xFED0_59A4, 0x8208);
+    let mut fake = FakeDriverOps::new(inner);
+    fake.corrupt_msr_readback = Some((MSR_PKG_POWER_LIMIT, initial ^ 1));
+    fake.reject_msr_write_matching = Some((MSR_PKG_POWER_LIMIT, initial));
+    let ops = Arc::new(Mutex::new(fake));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    driver.initialize(false).unwrap();
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver);
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    let result = rt.handle_command(env(
+        1,
+        None,
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: Some(95),
+            pl2_watts: Some(60),
+            tau_seconds: None,
+        },
+    ));
+    assert_eq!(result.outcome, CommandOutcome::PartialFailure);
+    {
+        let mut fake = ops.lock().unwrap();
+        fake.reject_msr_write_matching = None;
+        // Firmware independently changed PL2 after the aborted MSR write.
+        fake.inner.physical_dwords.insert(0xFED0_59A4, 0x81E0);
+    }
+    rt.shutdown_and_restore().unwrap();
+    let fake = ops.lock().unwrap();
+    assert_eq!(fake.inner.msr_registers[&MSR_PKG_POWER_LIMIT], initial);
+    assert_eq!(fake.inner.physical_dwords[&0xFED0_59A4], 0x81E0);
 }
 
 #[test]
@@ -2207,6 +2338,187 @@ fn sleeping_gpu_uses_one_set_no_get_then_verifies_on_natural_wake() {
     assert_eq!(transport.total_calls(), calls);
 }
 
+fn gpu_cap_fixture(
+    source: Arc<Mutex<PowerSourceKind>>,
+    block_on_battery: bool,
+) -> (
+    HardwareRuntime,
+    Arc<FakePowerStateProvider>,
+    Arc<CountingRuntimeTransport>,
+) {
+    let clock = Arc::new(FakeClock::default());
+    let power = Arc::new(FakePowerStateProvider::with_power_state(Some(
+        POWER_DEVICE_D0,
+    )));
+    let transport = Arc::new(CountingRuntimeTransport::new(0));
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        power.clone(),
+        Arc::new(move || *source.lock().unwrap()),
+    );
+    sub.gpu_power_cap = Some(GpuPowerCap::new(
+        transport.clone(),
+        Arc::new(FakeRuntimeRecovery),
+        clock.clone(),
+        Box::new(|| "Running".into()),
+    ));
+    let mut cfg = make_phn16s71_config(clock);
+    cfg.allow_sleep_safe_gpu_cap_in_d3 = true;
+    if block_on_battery {
+        cfg.block_gpu_power_cap_on_battery = true;
+    }
+    (make_runtime(cfg, sub), power, transport)
+}
+
+#[test]
+fn battery_gpu_cap_survives_source_changes_and_defers_during_system_sleep() {
+    let source = Arc::new(Mutex::new(PowerSourceKind::Battery));
+    let (mut rt, power, transport) = gpu_cap_fixture(source.clone(), false);
+    let cap = |id, watts| env(id, None, HardwareCommand::SetGpuPowerCapWatts(watts));
+    assert_eq!(
+        rt.handle_command(cap(1, Some(90))).outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(transport.read_calls.load(Ordering::SeqCst), 2);
+    *source.lock().unwrap() = PowerSourceKind::Ac;
+    rt.notify_power_source(PowerSourceKind::Ac);
+    assert_eq!(
+        rt.handle_command(cap(2, Some(90))).outcome,
+        CommandOutcome::NoOp
+    );
+    *source.lock().unwrap() = PowerSourceKind::Battery;
+    power.set_power_state(Some(POWER_DEVICE_D3));
+    rt.notify_power_source(PowerSourceKind::Battery);
+    let before_sleep = transport.total_calls();
+    assert_eq!(
+        rt.handle_command(cap(3, Some(90))).outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    assert_eq!(
+        rt.handle_command(cap(6, Some(85))).outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    rt.notify_suspend();
+    power.set_power_state(Some(POWER_DEVICE_D0));
+    assert_eq!(rt.probe_gpu_power_cap_range_watts_with_wake(true), None);
+    assert_eq!(
+        rt.handle_command(cap(4, Some(85))).outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    assert_eq!(transport.total_calls(), before_sleep);
+    rt.notify_resume().unwrap();
+    assert_eq!(
+        rt.handle_command(cap(5, Some(85))).outcome,
+        CommandOutcome::Applied
+    );
+    rt.shutdown_and_restore().unwrap();
+    assert_eq!(transport.set_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.clear_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(transport.obs.lock().unwrap().pcf_runtime_mw, Some(0));
+}
+
+#[test]
+fn optional_battery_block_still_permits_owned_release_only_on_enabled_gpu() {
+    let source = Arc::new(Mutex::new(PowerSourceKind::Ac));
+    let (mut rt, power, transport) = gpu_cap_fixture(source.clone(), true);
+    let cap = |id, watts| env(id, None, HardwareCommand::SetGpuPowerCapWatts(watts));
+    assert_eq!(
+        rt.handle_command(cap(1, Some(90))).outcome,
+        CommandOutcome::Applied
+    );
+    *source.lock().unwrap() = PowerSourceKind::Battery;
+    rt.notify_power_source(PowerSourceKind::Battery);
+    let calls = transport.total_calls();
+    assert_eq!(
+        rt.handle_command(cap(2, Some(75))).outcome,
+        CommandOutcome::Rejected
+    );
+    for (id, disabled) in [(3, None), (4, Some(true))] {
+        power.state.lock().unwrap().nvidia_disabled = disabled;
+        assert_eq!(
+            rt.handle_command(cap(id, None)).outcome,
+            CommandOutcome::TemporarilyUnavailable
+        );
+    }
+    assert_eq!(transport.total_calls(), calls);
+    power.state.lock().unwrap().nvidia_disabled = Some(false);
+    assert_eq!(
+        rt.handle_command(cap(5, None)).outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(transport.clear_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn external_bank5_change_during_set_or_clear_prevents_write_and_sleeping_retry() {
+    for target in [Some(95), None] {
+        let (mut rt, power, transport) =
+            gpu_cap_fixture(Arc::new(Mutex::new(PowerSourceKind::Battery)), false);
+        let cap = |id, watts| env(id, None, HardwareCommand::SetGpuPowerCapWatts(watts));
+        assert_eq!(
+            rt.handle_command(cap(1, Some(90))).outcome,
+            CommandOutcome::Applied
+        );
+        *transport.external_cap_before_write.lock().unwrap() = Some(73_000);
+        assert_eq!(
+            rt.handle_command(cap(2, target)).outcome,
+            CommandOutcome::Failed
+        );
+        power.set_power_state(Some(POWER_DEVICE_D3));
+        let calls = transport.total_calls();
+        assert_eq!(
+            rt.handle_command(cap(3, target)).outcome,
+            CommandOutcome::TemporarilyUnavailable
+        );
+        assert_eq!(transport.total_calls(), calls);
+        power.set_power_state(Some(POWER_DEVICE_D0));
+        assert_eq!(
+            rt.handle_command(cap(4, None)).outcome,
+            CommandOutcome::Rejected
+        );
+        rt.shutdown_and_restore().unwrap();
+        assert_eq!(transport.obs.lock().unwrap().pcf_runtime_mw, Some(73_000));
+        assert_eq!(transport.set_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(transport.clear_calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn same_gpu_cap_rechecks_ownership_after_resume_and_external_changes() {
+    let (mut rt, power, transport) =
+        gpu_cap_fixture(Arc::new(Mutex::new(PowerSourceKind::Ac)), false);
+    let request = |id| env(id, None, HardwareCommand::SetGpuPowerCapWatts(Some(90)));
+    assert_eq!(
+        rt.handle_command(request(1)).outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(rt.handle_command(request(2)).outcome, CommandOutcome::NoOp);
+    assert_eq!(transport.set_calls.load(Ordering::SeqCst), 1);
+    power.set_power_state(Some(POWER_DEVICE_D3));
+    assert_eq!(
+        rt.handle_command(request(5)).outcome,
+        CommandOutcome::TemporarilyUnavailable
+    );
+    assert_eq!(transport.sleep_set_calls.load(Ordering::SeqCst), 0);
+    rt.notify_suspend();
+    power.set_power_state(Some(POWER_DEVICE_D0));
+    transport.obs.lock().unwrap().pcf_runtime_mw = Some(0);
+    rt.notify_resume().unwrap();
+    assert_eq!(
+        rt.handle_command(request(3)).outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(transport.set_calls.load(Ordering::SeqCst), 2);
+    transport.obs.lock().unwrap().pcf_runtime_mw = Some(75_000);
+    assert_eq!(
+        rt.handle_command(request(4)).outcome,
+        CommandOutcome::Rejected
+    );
+    rt.shutdown_and_restore().unwrap();
+    assert_eq!(transport.set_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(transport.clear_calls.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn gpu_power_cap_external_preservation_in_eco_and_d3_shutdown_honesty() {
     let clock = Arc::new(FakeClock::new(0, 0));
@@ -2724,6 +3036,42 @@ fn cpu_tau_validation_missing_platform_info_and_failed_baseline_hygiene() {
         .outcome,
         CommandOutcome::TemporarilyUnavailable
     );
+}
+
+#[test]
+fn shutdown_keeps_driver_for_retry_while_native_fan_table_is_owned() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let ops = Arc::new(Mutex::new(FakeDriverDeviceOps::new_running()));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops, None).unwrap());
+    driver.initialize(false).unwrap();
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock.clone(),
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver.clone());
+    sub.wmi_session = Some(Box::new(FakeWmi::new(PowerMode::Balanced)));
+    sub.fan_adapter = Some(Box::new(
+        Neo16SMacanFanAdapter::new(FanFamilyId::Neo16S).unwrap(),
+    ));
+    let mut rt = make_runtime(make_phn16s71_config(clock), sub);
+    let result = rt.apply_native_fan_profile(
+        RequestId(1),
+        PowerMode::Balanced.to_wmi_byte(),
+        &FanCurveProfile::generic_default(),
+    );
+    assert_eq!(result.outcome, CommandOutcome::Applied);
+    let busy = rt
+        .transport_health()
+        .try_acquire(preysense_contracts::TransportDomain::Ec, 0)
+        .unwrap();
+    assert!(rt.shutdown_and_restore().is_err());
+    assert!(driver.is_initialized());
+    busy.complete_ok(1);
+    rt.shutdown_and_restore().unwrap();
+    assert!(!driver.is_initialized());
 }
 
 #[test]
@@ -5549,6 +5897,136 @@ fn prochot_read_write_masks_minimum_floor_persisted_baseline_and_tcc_width() {
         .filter(|i| i.code == IOCTL_MSR_WRITE)
         .count();
     assert_eq!(writes_before_no_key, writes_after_no_key);
+}
+
+#[test]
+fn prochot_reapply_does_not_capture_stale_msr_and_preserves_verified_baseline() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let mut inner = FakeDriverDeviceOps::new_running();
+    // TjMax 105 C, offset 15 (90 C) simulating a pre-boot/external state before PreySense reapplies 97 C.
+    let stale_90 = (15u64 << 24) | (105u64 << 16);
+    inner.msr_registers.insert(MSR_TEMPERATURE_TARGET, stale_90);
+    inner
+        .msr_registers
+        .insert(MSR_PLATFORM_INFO, PLATFORM_INFO_PROGRAMMABLE_TCC_OFFSET_BIT);
+    let ops = Arc::new(Mutex::new(FakeDriverOps::new(inner)));
+    let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+    let mut cfg = HardwareRuntimeConfig::new("Predator PHN16S-71", clock.clone());
+    cfg.intel_cpu_family_model = Some((6, 0xC6));
+    cfg.epo_config_path = None;
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock,
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.driver = Some(driver.clone());
+    let mut rt = make_runtime(cfg, sub);
+
+    // 1. Reapplying saved 97 C with NO persisted baseline must NOT record 90 C as factory.
+    let reapplied =
+        rt.reapply_cpu_thermal_limit_with_baseline(RequestId(10), StateGeneration(0), 97, None);
+    assert_eq!(reapplied.outcome, CommandOutcome::Applied);
+    let status_after_reapply = rt.read_cpu_thermal_limit_status().expect("prochot status");
+    assert_eq!(status_after_reapply.effective_celsius, 97);
+    assert_eq!(status_after_reapply.factory_celsius, 97);
+
+    // 2. When a verified baseline (97 C, offset 8) is persisted, enabling a custom 88 C target
+    //    must NOT capture stale 90 C as the in-memory baseline; disabling restores 97 C.
+    ops.lock()
+        .unwrap()
+        .inner
+        .msr_registers
+        .insert(MSR_TEMPERATURE_TARGET, stale_90);
+    let verified_97 = preysense_core::hardware_runtime::PersistedProchotBaseline {
+        hardware_key: "6:c6".to_owned(),
+        tj_max_celsius: 105,
+        offset_celsius: 8,
+    };
+    let unchanged = rt.reapply_cpu_thermal_limit_with_baseline(
+        RequestId(15),
+        StateGeneration(0),
+        90,
+        Some(&verified_97),
+    );
+    assert_eq!(unchanged.outcome, CommandOutcome::NoOp);
+    assert_eq!(
+        rt.read_cpu_thermal_limit_status().unwrap().factory_celsius,
+        97
+    );
+    let set_custom = rt.set_cpu_thermal_limit_with_baseline(
+        RequestId(11),
+        StateGeneration(0),
+        true,
+        Some(88),
+        None,
+    );
+    assert_eq!(set_custom.outcome, CommandOutcome::Applied);
+    let status_custom = rt.read_cpu_thermal_limit_status().expect("custom status");
+    assert_eq!(status_custom.effective_celsius, 88);
+    assert_eq!(status_custom.factory_celsius, 97);
+
+    // Updating target 88 -> 85 keeps verified 97 C baseline.
+    let set_custom2 = rt.set_cpu_thermal_limit_with_baseline(
+        RequestId(12),
+        StateGeneration(0),
+        true,
+        Some(85),
+        Some(&verified_97),
+    );
+    assert_eq!(set_custom2.outcome, CommandOutcome::Applied);
+    assert_eq!(
+        rt.read_cpu_thermal_limit_status().unwrap().factory_celsius,
+        97
+    );
+
+    let restored = rt.set_cpu_thermal_limit_with_baseline(
+        RequestId(13),
+        StateGeneration(0),
+        false,
+        None,
+        Some(&verified_97),
+    );
+    assert_eq!(restored.outcome, CommandOutcome::Applied);
+    assert_eq!(
+        rt.read_cpu_thermal_limit_status()
+            .unwrap()
+            .effective_celsius,
+        97
+    );
+
+    // 3. Mismatched hardware key still refuses restoration with zero MSR 0x1A2 writes.
+    let bad_key = preysense_core::hardware_runtime::PersistedProchotBaseline {
+        hardware_key: "6:b7".to_owned(),
+        tj_max_celsius: 105,
+        offset_celsius: 8,
+    };
+    let writes_before = ops
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    let refused = rt.set_cpu_thermal_limit_with_baseline(
+        RequestId(14),
+        StateGeneration(0),
+        false,
+        None,
+        Some(&bad_key),
+    );
+    assert_eq!(refused.outcome, CommandOutcome::Rejected);
+    let writes_after = ops
+        .lock()
+        .unwrap()
+        .inner
+        .recorded_ioctls
+        .iter()
+        .filter(|i| i.code == IOCTL_MSR_WRITE)
+        .count();
+    assert_eq!(writes_before, writes_after);
 }
 
 #[test]

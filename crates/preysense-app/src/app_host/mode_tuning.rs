@@ -36,9 +36,7 @@ impl AppRuntimeCore {
     }
 
     pub(super) fn apply_mode_gpu_cap(&mut self, saved: Overrides) -> bool {
-        let cap = saved
-            .gpu_watts
-            .filter(|_| saved.gpu && self.live_mode_power_source() == PowerSourceKind::Ac);
+        let cap = saved.gpu_watts.filter(|_| saved.gpu);
         let verifying = matches!(&self.backend,HardwareBackendSlot::Production {runtime,..}
             if runtime.coordinator().backend().gpu_cap_verification_pending());
         if cap.is_none() && !self.mode_gpu_cap_applied && !verifying {

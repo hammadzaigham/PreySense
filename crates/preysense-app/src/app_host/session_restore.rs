@@ -336,12 +336,13 @@ fn restore(
                 // Clear stale v4.0.2 restore_pending flags without reverting an enabled limit.
                 prochot_clear_pending = true;
             }
-            let res = command(
-                rt,
-                HardwareCommand::SetCpuThermalLimit {
-                    enabled: true,
-                    target_celsius: Some(target),
-                },
+            let next = id.get().wrapping_add(1);
+            id.set(next);
+            let res = rt.reapply_cpu_thermal_limit_with_baseline(
+                RequestId(next),
+                rt.coordinator().state().generation,
+                target,
+                baseline.as_ref(),
             );
             record_command_result(
                 "CPU thermal limit",
