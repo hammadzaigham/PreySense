@@ -74,7 +74,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          # The push base can be many commits behind HEAD. Keep the history
+          # for the path comparison without downloading old binaries and images.
+          fetch-depth: 0
+          filter: blob:none
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -87,15 +90,14 @@ jobs:
           $before = '${{ github.event.before }}'
           $changed = $true
           if ($before -and $before -notmatch '^0+$') {
-            $files = @(git diff --name-only $before '${{ github.sha }}')
-            if ($LASTEXITCODE -eq 0) {
-              $changed = [bool]($files | Where-Object {
-                $_ -like 'tools/hardware-research/*' -or
-                $_ -eq 'tools/Prepare-ProbePackage.ps1' -or
-                $_ -eq 'tools/extract_factory_fans.py' -or
-                $_ -eq 'resources/HardwareDefinitions.json'
-              })
-            }
+            $files = @(git diff --no-renames --name-only $before '${{ github.sha }}')
+            if ($LASTEXITCODE -ne 0) { throw 'Could not compare Probe package sources.' }
+            $changed = [bool]($files | Where-Object {
+              $_ -like 'tools/hardware-research/*' -or
+              $_ -eq 'tools/Prepare-ProbePackage.ps1' -or
+              $_ -eq 'tools/extract_factory_fans.py' -or
+              $_ -eq 'resources/HardwareDefinitions.json'
+            })
           }
           "changed=$($changed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Build and verify the standalone Probe package
