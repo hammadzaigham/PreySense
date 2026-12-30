@@ -1904,6 +1904,7 @@ pub struct AppRuntimeCore {
     adapter_power_limit_gen: u64,
     cpu_thermal_limit_gen: u64,
     dashboard_sync_pending: bool,
+    settings_hw_sync_pending: bool,
     startup_query: OsQuery<Result<bool, String>>,
     boot_query: OsQuery<BootLogoProbeResult>,
     boot_animation_rx: Option<Receiver<Result<bool, HardwareBackendError>>>,
@@ -2179,6 +2180,7 @@ impl AppRuntimeCore {
             adapter_power_limit_gen: 0,
             cpu_thermal_limit_gen: 0,
             dashboard_sync_pending: false,
+            settings_hw_sync_pending: false,
             startup_query: OsQuery::default(),
             boot_query: OsQuery::default(),
             boot_animation_rx: None,
@@ -6545,6 +6547,11 @@ impl AppRuntimeCore {
             self.sync_lighting_devices_to_view();
             self.sync_open_window_snapshots(WindowSurfaceId::Keyboard);
         }
+        if surface == WindowSurfaceId::Settings && !was_visible {
+            self.settings_hw_sync_pending = false;
+            let snap = self.build_settings_snapshot(&self.store.shared_snapshot());
+            self.windows.ensure_settings_slot(snap, view_ctx(surface));
+        }
         if surface == WindowSurfaceId::Diagnostics && !was_visible {
             self.windows.ensure_diagnostics_slot(view_ctx(surface));
             self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
@@ -6627,7 +6634,11 @@ impl AppRuntimeCore {
             WindowSurfaceId::QuickGaming
                 | WindowSurfaceId::ModeSettings
                 | WindowSurfaceId::Diagnostics
-        )) || (surface == WindowSurfaceId::Diagnostics && was_visible))
+                | WindowSurfaceId::Settings
+        )) || (matches!(
+            surface,
+            WindowSurfaceId::Diagnostics | WindowSurfaceId::Settings
+        ) && was_visible))
             && (surface != WindowSurfaceId::Keyboard || was_kb_visible)
         {
             self.sync_open_window_snapshots(surface);
@@ -7490,36 +7501,7 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::Settings => {
                 if let Some(win) = self.windows.settings.as_ref() {
-                    let snap = SettingsSnapshot {
-                        run_on_startup: self.run_on_startup,
-                        can_change_run_on_startup: !cfg!(feature = "experimental"),
-                        start_minimized: cfg
-                            .general
-                            .extra
-                            .get("StartMinimized")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(true),
-                        minimize_to_tray_on_close: cfg
-                            .general
-                            .extra
-                            .get("MinimizeToTrayOnClose")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(true),
-                        update_frequency: cfg.general.update_check_frequency,
-                        update_available: self.state.update_available,
-                        lcd_overdrive_available: matches!(
-                            cfg.display.lcd_overdrive_supported,
-                            SparseField::Value(true)
-                        ),
-                        can_change_lcd_overdrive: matches!(
-                            cfg.display.lcd_overdrive_supported,
-                            SparseField::Value(true)
-                        ),
-                        lcd_overdrive_enabled: self
-                            .pending_lcd_overdrive
-                            .unwrap_or(cfg.display.lcd_overdrive_enabled),
-                        debug_logging_enabled: cfg.general.debug_logging,
-                    };
+                    let snap = self.build_settings_snapshot(&cfg);
                     win.with_view_mut(|v| v.set_snapshot(snap));
                     win.sync_height_to_content();
                     win.invalidate();
@@ -8105,9 +8087,8 @@ impl AppRuntimeCore {
                     win.with_view_mut(|v| {
                         let v = &mut v.fans;
                         v.set_reduced_motion(reduced);
-                        let keep_unsaved_custom = v.unsaved_custom_draft
-                            && v.selected_mode == active_mode
-                            && fan_mode != preysense_contracts::FanControlMode::Custom;
+                        let keep_unsaved_custom =
+                            v.unsaved_custom_draft && v.selected_mode == active_mode;
                         if v.selected_mode != active_mode {
                             v.unsaved_custom_draft = false;
                         }
@@ -8441,6 +8422,101 @@ impl AppRuntimeCore {
         self.refresh_telemetry_for_demand(demand);
         self.last_telemetry_poll = Some(Instant::now());
         self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+    }
+
+    fn build_settings_snapshot(
+        &self,
+        cfg: &preysense_config::schema::PreySenseConfigV5,
+    ) -> SettingsSnapshot {
+        SettingsSnapshot {
+            run_on_startup: self.run_on_startup,
+            can_change_run_on_startup: !cfg!(feature = "experimental"),
+            start_minimized: cfg
+                .general
+                .extra
+                .get("StartMinimized")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            minimize_to_tray_on_close: cfg
+                .general
+                .extra
+                .get("MinimizeToTrayOnClose")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+            update_frequency: cfg.general.update_check_frequency,
+            update_available: self.state.update_available,
+            lcd_overdrive_available: matches!(
+                cfg.display.lcd_overdrive_supported,
+                SparseField::Value(true)
+            ),
+            can_change_lcd_overdrive: matches!(
+                cfg.display.lcd_overdrive_supported,
+                SparseField::Value(true)
+            ),
+            lcd_overdrive_enabled: self
+                .pending_lcd_overdrive
+                .unwrap_or(cfg.display.lcd_overdrive_enabled),
+            debug_logging_enabled: cfg.general.debug_logging,
+        }
+    }
+
+    /// Opens `Settings.Window` immediately without touching the hardware owner thread
+    /// so clicks never wait behind an active hardware sample or command.
+    fn open_settings_surface_only(&mut self) {
+        if self.windows.is_visible(WindowSurfaceId::Settings)
+            && self.windows.focus_surface(WindowSurfaceId::Settings)
+        {
+            return;
+        }
+        if !self.simulate_mode && !self.startup_query.pending() {
+            self.startup_query
+                .request_cancellable(self.tray_hwnd_raw, |cancel| {
+                    startup_task_cancellable(None, cancel)
+                });
+        }
+        let cfg = self.store.shared_snapshot();
+        let snap = self.build_settings_snapshot(&cfg);
+        let theme = self.resolve_theme();
+        let locale = self.locale;
+        let temp_unit = self.state.temperature_unit;
+        let reduced_motion = self.reduced_motion;
+        let preferred_backdrop = self.preferred_backdrop;
+        let view_ctx = |s| {
+            let mut ctx = ViewContext::new(s, theme.clone(), locale);
+            ctx.preferred_backdrop = preferred_backdrop;
+            ctx.reduced_motion = reduced_motion;
+            ctx
+        };
+        let hw_ctx = |_s| HwViewContext {
+            locale,
+            theme: theme.clone(),
+            temperature_unit: temp_unit,
+            backdrop: preferred_backdrop,
+            ..HwViewContext::default()
+        };
+        self.windows
+            .ensure_settings_slot(snap, view_ctx(WindowSurfaceId::Settings));
+        self.windows.open_surface(
+            WindowSurfaceId::Settings,
+            &mut self.state.window_coordinator,
+            view_ctx,
+            hw_ctx,
+        );
+        self.windows.set_reduced_motion_group2(reduced_motion);
+        self.settings_hw_sync_pending = true;
+    }
+
+    /// Completes hardware-owned probes and telemetry demand updates after Settings
+    /// has already opened while the hardware worker was busy.
+    fn finish_settings_open_hw_sync(&mut self) {
+        if !self.simulate_mode
+            && self
+                .store
+                .read(|cfg| cfg.display.lcd_overdrive_supported.is_absent())
+        {
+            self.request_lcd_overdrive_probe();
+        }
+        let _ = self.sync_telemetry_demand();
     }
 
     /// Lazily constructs and displays the native Direct2D Dashboard window.
@@ -11756,6 +11832,10 @@ impl AppRuntimeCore {
         let (g1, g2) = self.windows.drain_actions();
         self.deferred_g2_actions.extend(g2);
         for action in g1 {
+            if matches!(action, ViewAction::OpenWindow(WindowSurfaceId::Settings)) {
+                self.open_settings_surface_only();
+                continue;
+            }
             let safe_without_hw = matches!(
                 action,
                 ViewAction::SetRunOnStartup(_)
@@ -12709,6 +12789,9 @@ pub fn run_native_app_with_options(
             core.poll_os_queries();
             if std::mem::take(&mut core.dashboard_sync_pending) {
                 core.sync_dashboard_after_show();
+            }
+            if std::mem::take(&mut core.settings_hw_sync_pending) {
+                core.finish_settings_open_hw_sync();
             }
             core.receive_telemetry(Instant::now());
             core.finish_owner_mode();
@@ -16017,6 +16100,155 @@ mod tests {
         core.poll_non_hardware_os_queries();
         assert_eq!(core.pending_charge_limit, None);
         core.store.read(|cfg| assert!(!cfg.battery.charge_limit_enabled));
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_point_on_saved_custom_fan_curve_survives_same_mode_snapshot_refresh() {
+        let (mut core, dir) = simulated_test_core("fan_delete_custom_draft");
+        core.store
+            .update(|cfg| {
+                let fan = &mut cfg.profiles.mode_mut("Balanced").fan;
+                fan.control_mode = preysense_contracts::FanControlMode::Custom;
+                fan.software_curve = Some(
+                    pack_software_curve(&[
+                        V4SoftwareCoolingPoint {
+                            cpu_temp_c: 50,
+                            gpu_temp_c: 50,
+                            cooling_percent: 0,
+                            gpu_cooling_percent: None,
+                            cpu_target_rpm: Some(1500),
+                            gpu_target_rpm: Some(1500),
+                        },
+                        V4SoftwareCoolingPoint {
+                            cpu_temp_c: 70,
+                            gpu_temp_c: 70,
+                            cooling_percent: 0,
+                            gpu_cooling_percent: None,
+                            cpu_target_rpm: Some(3000),
+                            gpu_target_rpm: Some(3000),
+                        },
+                        V4SoftwareCoolingPoint {
+                            cpu_temp_c: 90,
+                            gpu_temp_c: 90,
+                            cooling_percent: 0,
+                            gpu_cooling_percent: None,
+                            cpu_target_rpm: Some(4500),
+                            gpu_target_rpm: Some(4500),
+                        },
+                    ])
+                    .unwrap(),
+                );
+            })
+            .expect("seed saved custom curve");
+
+        core.open_window(WindowSurfaceId::ModeSettings);
+        let initial_len = core
+            .windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view(|v| v.fans.cpu_canvas.points.len());
+        assert_eq!(initial_len, 3);
+
+        // Delete stage 1 on an already-Custom profile.
+        let removed = core
+            .windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view_mut(|v| v.fans.remove_point(1));
+        assert!(removed);
+
+        // A same-mode snapshot sync must not wipe the unsaved deletion.
+        core.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+        let after_sync = core
+            .windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view(|v| {
+                (
+                    v.fans.unsaved_custom_draft,
+                    v.fans.cpu_canvas.points.len(),
+                    v.fans.cpu_canvas.points[1].temperature_c,
+                )
+            });
+        assert_eq!(after_sync, (true, 2, 90));
+
+        // Saving clears the draft flag and persists the deletion.
+        core.windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view_mut(|v| v.fans.click_save());
+        core.drain_window_actions();
+        let still_dirty = core
+            .windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view(|v| v.fans.unsaved_custom_draft);
+        assert!(!still_dirty);
+
+        core.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+        let after_save_sync = core
+            .windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view(|v| {
+                (
+                    v.fans.cpu_canvas.points.len(),
+                    v.fans.cpu_canvas.points[1].temperature_c,
+                )
+            });
+        assert_eq!(after_save_sync, (2, 90));
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_window_opens_with_preloaded_snapshot_and_without_waiting_for_hw() {
+        let (mut core, dir) = simulated_test_core("settings_fast_open");
+        core.store
+            .update(|cfg| {
+                cfg.display.lcd_overdrive_supported = SparseField::Value(true);
+                cfg.display.lcd_overdrive_enabled = true;
+                cfg.general.update_check_frequency =
+                    preysense_contracts::UpdateCheckFrequency::Weekly;
+            })
+            .expect("seed settings");
+
+        // Preload works on non-hardware open path (used while waiting_for_sample is true).
+        core.open_settings_surface_only();
+        assert!(core.windows.is_visible(WindowSurfaceId::Settings));
+        assert!(core.settings_hw_sync_pending);
+        core.windows.settings.as_ref().unwrap().with_view(|v| {
+            assert!(v.snapshot.lcd_overdrive_available);
+            assert!(v.snapshot.lcd_overdrive_enabled);
+            assert_eq!(
+                v.snapshot.update_frequency,
+                preysense_contracts::UpdateCheckFrequency::Weekly
+            );
+        });
+
+        // Normal open_window path also preloads before show (no default-state flash/resize).
+        core.handle_view_action(ViewAction::CloseWindow(WindowSurfaceId::Settings));
+        core.open_window(WindowSurfaceId::Settings);
+        assert!(core.windows.is_visible(WindowSurfaceId::Settings));
+        assert!(!core.settings_hw_sync_pending);
+        core.windows.settings.as_ref().unwrap().with_view(|v| {
+            assert!(v.snapshot.lcd_overdrive_available);
+            assert!(v.snapshot.lcd_overdrive_enabled);
+            assert_eq!(
+                v.snapshot.update_frequency,
+                preysense_contracts::UpdateCheckFrequency::Weekly
+            );
+        });
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);

@@ -352,6 +352,24 @@ impl WindowHostManager {
         }
     }
 
+    /// Ensures the lazy `Settings` window slot exists and is hydrated with the
+    /// latest snapshot before its HWND is first sized, shown, and painted.
+    pub fn ensure_settings_slot(
+        &mut self,
+        snapshot: crate::views::settings::SettingsSnapshot,
+        ctx: ViewContext,
+    ) {
+        if let Some(w) = self.settings.as_mut() {
+            w.set_context(ctx);
+            w.with_view_mut(|v| v.set_snapshot(snapshot));
+        } else {
+            self.settings = Some(NativeViewWindow::new(
+                SettingsWindowView::new(snapshot),
+                ctx,
+            ));
+        }
+    }
+
     fn show_surface_raw(
         &mut self,
         id: WindowSurfaceId,

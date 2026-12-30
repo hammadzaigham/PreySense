@@ -87,6 +87,7 @@ impl FanCurveView {
     }
 
     pub(crate) fn reload_firmware(&mut self, fan: &preysense_config::schema::ModeFanProfile) {
+        self.undo_stack.clear();
         self.firmware_draft = self.firmware_table(fan.native_stages.as_ref());
         [self.cpu_canvas.points, self.gpu_canvas.points] = self.firmware_points();
         self.select_fan_method_silent(self.fan_method);

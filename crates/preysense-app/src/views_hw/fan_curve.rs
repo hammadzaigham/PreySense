@@ -708,6 +708,16 @@ impl FanLayout {
     }
 }
 
+const MAX_CURVE_UNDO_STEPS: usize = 64;
+
+#[derive(Debug, Clone)]
+struct FanCurveUndoEntry {
+    sensor_tab: FanSensorTab,
+    points: Vec<FanGraphPoint>,
+    selected_stage: Option<i32>,
+    unsaved_custom_draft: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct GraphDrag {
     start: FanGraphPoint,
@@ -716,6 +726,7 @@ struct GraphDrag {
     last: DipPoint,
     moved: bool,
     snap: bool,
+    undo_pushed: bool,
 }
 
 /// View state for `Fans.Window` (`FanCurveWindow`).
@@ -766,6 +777,7 @@ pub struct FanCurveView {
     graph_focused: bool,
     last_click: Option<(Instant, DipPoint)>,
     graph_drag: Option<GraphDrag>,
+    undo_stack: Vec<FanCurveUndoEntry>,
     scroll_y: f32,
     motion: MotionEngine,
     pending_actions: Vec<HwViewAction>,
@@ -869,6 +881,7 @@ impl FanCurveView {
             graph_focused: false,
             last_click: None,
             graph_drag: None,
+            undo_stack: Vec::new(),
             scroll_y: 0.0,
             motion: MotionEngine::default(),
             pending_actions: Vec::new(),
@@ -1287,6 +1300,7 @@ impl FanCurveView {
     /// Replace both drafts so no edit can leak across performance modes.
     pub(crate) fn load_profile_points(&mut self, fan: &preysense_config::schema::ModeFanProfile) {
         self.other_curve = None;
+        self.undo_stack.clear();
         self.firmware_draft = self.firmware_table(fan.native_stages.as_ref());
         if !self.curve_editor_supported() {
             return;
@@ -1367,6 +1381,7 @@ impl FanCurveView {
             std::mem::replace(&mut self.cpu_canvas.points, cpu),
             std::mem::replace(&mut self.gpu_canvas.points, gpu),
         ]);
+        self.undo_stack.clear();
         self.select_fan_method_silent(method);
         self.pending_actions
             .push(HwViewAction::SelectFanMethod(method));
@@ -1388,14 +1403,56 @@ impl FanCurveView {
             .push(HwViewAction::OpenNativeEcStageEditor);
     }
 
+    fn capture_curve_undo(&self) -> FanCurveUndoEntry {
+        let active = self.active_canvas();
+        FanCurveUndoEntry {
+            sensor_tab: self.sensor_tab,
+            points: active.points.clone(),
+            selected_stage: active.selected_stage,
+            unsaved_custom_draft: self.unsaved_custom_draft,
+        }
+    }
+
+    fn push_curve_undo(&mut self, entry: FanCurveUndoEntry) {
+        if self.undo_stack.len() >= MAX_CURVE_UNDO_STEPS {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(entry);
+    }
+
+    pub fn undo_last_curve_edit(&mut self) -> bool {
+        let Some(entry) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.sensor_tab = entry.sensor_tab;
+        self.unsaved_custom_draft = entry.unsaved_custom_draft;
+        let active = self.active_canvas_mut();
+        active.end_drag();
+        active.points = entry.points;
+        active.selected_stage = entry.selected_stage;
+        active.hover_stage = None;
+        self.graph_drag = None;
+        self.last_click = None;
+        true
+    }
+
     pub fn add_software_point(&mut self, temp_c: i32, rpm: i32) -> bool {
-        self.active_canvas_mut().add_software_point(temp_c, rpm.max(0))
+        let undo = self.capture_curve_undo();
+        let added = self
+            .active_canvas_mut()
+            .add_software_point(temp_c, rpm.max(0));
+        if added {
+            self.push_curve_undo(undo);
+            self.unsaved_custom_draft = true;
+        }
+        added
     }
 
     pub fn remove_point(&mut self, stage: i32) -> bool {
         if self.fan_method == FanControlMethod::NativeEc && !(1..=10).contains(&stage) {
             return false;
         }
+        let undo = self.capture_curve_undo();
         let active = self.active_canvas_mut();
         if !active.remove_point(stage) {
             return false;
@@ -1405,11 +1462,14 @@ impl FanCurveView {
         for (index, point) in active.points.iter_mut().enumerate() {
             point.stage = index as i32;
         }
+        self.push_curve_undo(undo);
+        self.unsaved_custom_draft = true;
         true
     }
 
     pub fn click_reset(&mut self) {
         self.unsaved_custom_draft = false;
+        self.undo_stack.clear();
         self.reset_to_factory_defaults();
         self.pending_actions
             .push(HwViewAction::ResetFanProfile(self.selected_mode));
@@ -1417,6 +1477,7 @@ impl FanCurveView {
 
     pub fn click_save(&mut self) {
         self.unsaved_custom_draft = false;
+        self.undo_stack.clear();
         let curves = self.supports_software_curve || self.supports_native_ec;
         let collect = |canvas: &FanCurveCanvas| {
             canvas.points.iter()
@@ -2099,6 +2160,7 @@ impl FanCurveView {
                     last: pt,
                     moved: false,
                     snap,
+                    undo_pushed: false,
                 });
             let (c, motion, base) = match self.sensor_tab {
                 FanSensorTab::Cpu => (&self.cpu_canvas, &mut self.motion, NODE_FAN_HANDLE_CPU_BASE),
@@ -2148,16 +2210,29 @@ impl FanCurveView {
     }
 
     fn drag_graph(&mut self, pt: DipPoint) -> bool {
-        let Some(drag) = &mut self.graph_drag else {
-            return false;
+        let (graph, snap, needs_undo) = {
+            let Some(drag) = &mut self.graph_drag else {
+                return false;
+            };
+            drag.last = pt;
+            drag.moved |= (pt.x - drag.origin.x).abs() >= 4.0 || (pt.y - drag.origin.y).abs() >= 4.0;
+            if !drag.moved {
+                return false;
+            }
+            (drag.graph, drag.snap, !drag.undo_pushed)
         };
-        drag.last = pt;
-        drag.moved |= (pt.x - drag.origin.x).abs() >= 4.0 || (pt.y - drag.origin.y).abs() >= 4.0;
-        if !drag.moved {
-            return false;
+        let undo = needs_undo.then(|| self.capture_curve_undo());
+        let moved = self.active_canvas_mut().drag_to(graph, pt, snap).is_some();
+        if moved {
+            if let Some(entry) = undo {
+                self.push_curve_undo(entry);
+                if let Some(drag) = &mut self.graph_drag {
+                    drag.undo_pushed = true;
+                }
+            }
+            self.unsaved_custom_draft = true;
         }
-        let (graph, snap) = (drag.graph, drag.snap);
-        self.active_canvas_mut().drag_to(graph, pt, snap).is_some()
+        moved
     }
 
     fn change_snap(&mut self, snap: bool, ctx: &HwViewContext) -> bool {
@@ -2182,14 +2257,23 @@ impl FanCurveView {
                 slider.cancel_drag();
             }
             Some(FanHit::Graph) => {
-                if let Some(GraphDrag { start, .. }) = self.graph_drag.take()
-                    && let Some(point) = self
+                if let Some(GraphDrag {
+                    start,
+                    undo_pushed,
+                    ..
+                }) = self.graph_drag.take()
+                {
+                    if undo_pushed && let Some(entry) = self.undo_stack.pop() {
+                        self.unsaved_custom_draft = entry.unsaved_custom_draft;
+                    }
+                    if let Some(point) = self
                         .active_canvas_mut()
                         .points
                         .iter_mut()
                         .find(|p| p.stage == start.stage)
-                {
-                    *point = start;
+                    {
+                        *point = start;
+                    }
                 }
                 self.active_canvas_mut().end_drag();
             }
@@ -2512,12 +2596,16 @@ impl HwViewSurface for FanCurveView {
                 self.profile_dropdown.popup_open = false;
                 return true;
             }
-            return self.editor_interactive()
+            let removed = self.editor_interactive()
                 && hit == Some(FanHit::Graph)
                 && self
                     .active_canvas()
                     .hit_test_handle(l.graph, pt)
                     .is_some_and(|stage| self.remove_point(stage));
+            if removed {
+                self.graph_focused = true;
+            }
+            return removed;
         }
         self.cancel_press();
         self.graph_focused = hit == Some(FanHit::Graph);
@@ -2598,6 +2686,17 @@ impl HwViewSurface for FanCurveView {
         if matches!(vk, 0x10 | 0xa0 | 0xa1) {
             return self.change_snap(true, ctx);
         }
+        if vk == 0x08
+            && ctx.can_write_hardware
+            && self.graph_focused
+            && self.graph_editable()
+            && !self.settings_expanded
+            && self.pressed == Some(FanHit::Graph)
+        {
+            self.cancel_press();
+            self.last_click = None;
+            return true;
+        }
         if !ctx.can_write_hardware || self.pressed.is_some() {
             return false;
         }
@@ -2605,6 +2704,7 @@ impl HwViewSurface for FanCurveView {
             return false;
         }
         match vk {
+            0x08 => self.undo_last_curve_edit(),
             0x2e => self
                 .active_canvas()
                 .selected_stage
@@ -3701,18 +3801,82 @@ mod tests {
         );
         assert!(view.handle_key_up(0x10, &ctx));
         assert_eq!(view.cpu_canvas.points[0], free);
-        assert!(!view.handle_key_down(0x08, &ctx));
+        assert!(view.handle_key_down(0x08, &ctx));
+        view.handle_pointer_up(end, MouseButton::Left, bounds, &ctx);
+        assert_eq!(view.cpu_canvas.points[0], original);
+        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
         assert!(!view.handle_key_down(0x1b, &ctx));
         assert!(!view.handle_key_down(0x27, &ctx));
         assert!(!view.handle_key_down(0x26, &ctx));
-        view.handle_pointer_up(end, MouseButton::Left, bounds, &ctx);
-        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
         assert_eq!(view.gpu_canvas.points[0], original);
         assert!(view.handle_key_down(0x2e, &ctx));
         assert_eq!(view.cpu_canvas.points.len(), 1);
         assert_eq!(view.gpu_canvas.points.len(), 2);
         assert_eq!(view.gpu_canvas.points[0], original);
+        // Backspace undoes the most recent edit (restoring the deleted point).
+        assert!(view.handle_key_down(0x08, &ctx));
+        assert_eq!(view.cpu_canvas.points.len(), 2);
+        assert_eq!(view.cpu_canvas.points[0], original);
+        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
+        assert!(!view.handle_key_down(0x08, &ctx));
         assert!(view.drain_actions().is_empty());
+    }
+
+    #[test]
+    fn backspace_undoes_right_click_delete_add_and_drag_across_tabs() {
+        let ctx = HwViewContext::default();
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        view.fan_mode = FanControlMode::Custom;
+        let p0 = FanGraphPoint::software(0, 40, 1500);
+        let p1 = FanGraphPoint::software(1, 80, 4000);
+        view.cpu_canvas.points = vec![p0, p1];
+        view.gpu_canvas.points = vec![p0, p1];
+        let bounds = DipRect::new(0.0, 0.0, 560.0, 900.0);
+        let graph = view.layout(bounds).graph;
+        let plot = view.cpu_canvas.plot_rect(graph);
+
+        // Right-click deleting a point focuses the graph so Backspace undoes immediately.
+        let p0_pos = view.cpu_canvas.handle_position(plot, &p0);
+        assert!(view.handle_pointer_down(p0_pos, MouseButton::Right, bounds, &ctx));
+        assert_eq!(view.cpu_canvas.points.len(), 1);
+        assert!(view.unsaved_custom_draft);
+        assert!(view.handle_key_down(0x08, &ctx));
+        assert_eq!(view.cpu_canvas.points, vec![p0, p1]);
+        assert!(!view.unsaved_custom_draft);
+
+        // Dragging a point records one undo step regardless of multiple moves.
+        let mid = DipPoint::new(
+            view.cpu_canvas.temp_to_x(plot, 50),
+            view.cpu_canvas.value_to_y(plot, 2100),
+        );
+        let end = DipPoint::new(
+            view.cpu_canvas.temp_to_x(plot, 55),
+            view.cpu_canvas.value_to_y(plot, 2500),
+        );
+        assert!(view.handle_pointer_down(p0_pos, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_move(mid, bounds, &ctx));
+        assert!(view.handle_pointer_move(end, bounds, &ctx));
+        view.handle_pointer_up(end, MouseButton::Left, bounds, &ctx);
+        assert_ne!(view.cpu_canvas.points[0], p0);
+
+        // Adding a point on GPU then switching back to CPU and undoing restores tab & points.
+        view.sensor_tab = FanSensorTab::Gpu;
+        assert!(view.add_software_point(60, 2600));
+        assert_eq!(view.gpu_canvas.points.len(), 3);
+        view.sensor_tab = FanSensorTab::Cpu;
+        assert!(view.handle_key_down(0x08, &ctx));
+        assert_eq!(view.sensor_tab, FanSensorTab::Gpu);
+        assert_eq!(view.gpu_canvas.points, vec![p0, p1]);
+        assert!(view.handle_key_down(0x08, &ctx));
+        assert_eq!(view.sensor_tab, FanSensorTab::Cpu);
+        assert_eq!(view.cpu_canvas.points, vec![p0, p1]);
+        assert!(!view.handle_key_down(0x08, &ctx));
+
+        // Saving clears the undo stack.
+        assert!(view.remove_point(0));
+        view.click_save();
+        assert!(!view.handle_key_down(0x08, &ctx));
     }
 
     #[test]
