@@ -1974,6 +1974,15 @@ fn acer_ec_sink_reverifies_psee_after_post_wake_drop_and_power_toggle() {
     );
     assert!(kb.verify_psee_readback().verified);
 
+    // A typing burst can fade to black at nonzero brightness. Firmware drops
+    // PSEE during the next keypress, still inside the periodic check interval.
+    assert!(sink1.apply_frame(&[LightingRgb::new(0, 0, 0); FRAME_CELL_COUNT], 100));
+    let before_key = ec_tx.calls.lock().unwrap().len();
+    ec_tx.drop_psee_once.store(true, Ordering::Relaxed);
+    assert!(sink1.apply_frame(&frame, 100));
+    assert!(ec_tx.calls.lock().unwrap().len() - before_key >= 10);
+    assert!(kb.verify_psee_readback().verified);
+
     // 2. Simulate firmware clearing PSEE bit 4 a few seconds after wake while the
     // typing effect is still running; the next visible frame after the cooldown
     // must re-enable PSEE before writing the zone colors.
@@ -1992,6 +2001,16 @@ fn acer_ec_sink_reverifies_psee_after_post_wake_drop_and_power_toggle() {
         ec_tx.calls.lock().unwrap().len() - calls_before >= 5,
         "expected full 3-zone write after re-enabling PSEE on post-wake drop"
     );
+
+    // A failed periodic check must not let an immediate retry report success
+    // while physical readback is still unavailable.
+    timing.advance(2500);
+    mem.fail_reads.store(true, Ordering::Relaxed);
+    assert!(!sink1.apply_frame(&frame, 100));
+    assert!(!sink1.apply_frame(&frame, 100));
+    mem.fail_reads.store(false, Ordering::Relaxed);
+    timing.advance(2500);
+    assert!(sink1.apply_frame(&frame, 100));
 
     // 3. Explicit power-off re-arms visible-frame verification; turning back on with
     // a fresh sink (e.g. Rainbow Typing or reselecting another typing effect) must

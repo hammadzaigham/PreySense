@@ -2089,15 +2089,21 @@ impl AcerEcLightingDevice {
                         st.psee_verified_applied
                     };
                     st.awaiting_keyboard_write = !verified;
-                    st.next_psee_check_ms = now_ms.saturating_add(Self::FRAME_PSEE_RETRY_COOLDOWN_MS);
+                    // Keep an overdue check due until readback succeeds. Otherwise
+                    // an engine retry can cache an unverified frame as applied.
+                    if verified || self.physical_memory.is_none() {
+                        st.next_psee_check_ms =
+                            now_ms.saturating_add(Self::FRAME_PSEE_RETRY_COOLDOWN_MS);
+                    }
                     verified
                 } else {
                     let verified = !self.requires_psee_enable || st.psee_verified_applied;
                     st.awaiting_keyboard_write = !verified;
                     verified
                 };
-                if commit_multiple_rounds && brightness == 0 {
-                    // Re-verify PSEE on the next visible frame after an explicit power-off.
+                if self.requires_psee_enable && !visible {
+                    // Typing effects fade to black even at nonzero brightness.
+                    // Verify the next burst even inside the periodic check interval.
                     st.awaiting_visible_frame = true;
                 } else if should_verify_visible && psee_verified {
                     st.awaiting_visible_frame = false;
