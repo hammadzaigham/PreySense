@@ -680,7 +680,12 @@ impl NativeView for SettingsWindowView {
         self.hovered_id = None;
         self.pressed_id = None;
         self.popup = DropdownPopupState::default();
+    }
+
+    fn on_hidden(&mut self) -> Vec<ViewAction> {
+        self.cancel_pointer();
         self.motion.clear_all();
+        Vec::new()
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {

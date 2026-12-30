@@ -187,3 +187,249 @@ fn failed_static_delivery_reports_deadlines_and_parks_after_recovery_budget() {
     engine.step_once(1.0);
     assert_eq!(sink.inner.lock().unwrap().frame_calls(), 19);
 }
+
+#[test]
+fn healthy_in_flight_handoff_retries_at_sink_interval_not_one_second() {
+    let id = "handoff-fast-retry".to_owned();
+    let lane = Lane::for_device(&id, default_timing());
+    let permit = lane
+        .tracker
+        .try_acquire(lane.domain, lane.clock.now_ms())
+        .expect("hold lane as prior runner");
+
+    let sink = NamedRecordingSink::new(&id, LightingSinkKind::PerKeyKeyboard, 128, 60);
+    let mut engine = UnifiedLightingEngine::new();
+    engine.add_sink(Box::new(sink.clone()), Default::default());
+    engine.start();
+
+    let first = engine.step_once(0.0);
+    let retry_at = first
+        .min_next_retry_at
+        .expect("in-flight handoff must schedule retry");
+    let expected_interval = 1.0 / 60.0;
+    assert!(
+        retry_at <= expected_interval + 1e-6,
+        "expected healthy in-flight retry near {expected_interval}s, got {retry_at}s"
+    );
+
+    // Once the previous runner's write finishes, the next tick immediately takes over.
+    permit.complete_ok(lane.clock.now_ms());
+    engine.step_once(expected_interval);
+    finish_ready(&mut engine, 0);
+    assert_eq!(sink.inner.lock().unwrap().frame_calls(), 1);
+}
+
+#[test]
+fn slow_delivery_enforces_mcu_recovery_gap() {
+    let done_tx = mpsc::channel::<()>();
+    struct SlowOkSink {
+        id: String,
+        delay: Duration,
+        done: mpsc::Sender<()>,
+    }
+    impl LightingTransportSink for SlowOkSink {
+        fn device_id(&self) -> &str {
+            &self.id
+        }
+        fn kind(&self) -> LightingSinkKind {
+            LightingSinkKind::PerKeyKeyboard
+        }
+        fn led_count(&self) -> usize {
+            128
+        }
+        fn max_target_fps(&self) -> u32 {
+            60
+        }
+        fn supports_hardware_effects(&self) -> bool {
+            false
+        }
+        fn apply_frame(&mut self, _: &[Rgb], _: u8) -> bool {
+            std::thread::sleep(self.delay);
+            let _ = self.done.send(());
+            true
+        }
+        fn apply_static(&mut self, _: &[Rgb], _: u8) -> bool {
+            std::thread::sleep(self.delay);
+            let _ = self.done.send(());
+            true
+        }
+        fn apply_hardware_effect(&mut self, _: i32, _: Rgb, _: u8, _: u8, _: i32, _: bool) -> bool {
+            false
+        }
+    }
+
+    let mut engine = UnifiedLightingEngine::new();
+    engine.add_sink(
+        Box::new(SlowOkSink {
+            id: "slow-mcu-gap".into(),
+            delay: Duration::from_millis(12),
+            done: done_tx.0,
+        }),
+        Default::default(),
+    );
+    engine.start();
+    // Tick 0 submits frame; wait deterministically until the >= 12 ms worker call returns.
+    let mut collected = engine.step_once(0.0).frames_sent;
+    done_tx.1.recv_timeout(Duration::from_secs(2)).unwrap();
+    // Allow worker to push result into results channel before non-blocking collect.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while collected == 0 {
+        let outcome = engine.step_once(1.0 / 60.0);
+        collected = outcome.frames_sent;
+        if collected == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "slow delivery did not complete"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let clock = engine.clock_seconds();
+    assert!(
+        engine.sinks[0].next_allowed_at >= clock,
+        "expected next_allowed_at >= clock, got {} vs {clock}",
+        engine.sinks[0].next_allowed_at
+    );
+}
+
+#[test]
+fn late_collected_slow_transfer_does_not_add_extra_gap_after_recovery_elapsed() {
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    struct SlowOkSink {
+        id: String,
+        release: Mutex<Option<mpsc::Receiver<()>>>,
+        done: mpsc::Sender<()>,
+    }
+    impl SlowOkSink {
+        fn wait_and_finish(&self) -> bool {
+            if let Some(rx) = self.release.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(2));
+            }
+            let _ = self.done.send(());
+            true
+        }
+    }
+    impl LightingTransportSink for SlowOkSink {
+        fn device_id(&self) -> &str {
+            &self.id
+        }
+        fn kind(&self) -> LightingSinkKind {
+            LightingSinkKind::PerKeyKeyboard
+        }
+        fn led_count(&self) -> usize {
+            128
+        }
+        fn max_target_fps(&self) -> u32 {
+            60
+        }
+        fn supports_hardware_effects(&self) -> bool {
+            false
+        }
+        fn apply_frame(&mut self, _: &[Rgb], _: u8) -> bool {
+            self.wait_and_finish()
+        }
+        fn apply_static(&mut self, _: &[Rgb], _: u8) -> bool {
+            self.wait_and_finish()
+        }
+        fn apply_hardware_effect(&mut self, _: i32, _: Rgb, _: u8, _: u8, _: i32, _: bool) -> bool {
+            false
+        }
+    }
+
+    let mut engine = UnifiedLightingEngine::new();
+    engine.add_sink(
+        Box::new(SlowOkSink {
+            id: "late-collect-no-drop".into(),
+            release: Mutex::new(Some(release_rx)),
+            done: done_tx,
+        }),
+        Default::default(),
+    );
+    engine.start();
+    // Worker blocks on `release_rx` so this tick deterministically leaves it in flight.
+    assert_eq!(engine.step_once(0.0).frames_sent, 0);
+    // Let the transfer complete after the collect window (elapsed >= 8.33 ms threshold).
+    std::thread::sleep(Duration::from_millis(12));
+    release_tx.send(()).unwrap();
+    done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    // Wait past the ~4.17 ms recovery gap before collecting on the next tick.
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(engine.step_once(1.0 / 60.0).frames_sent, 1);
+    let clock = engine.clock_seconds();
+    assert!(
+        engine.sinks[0].next_allowed_at <= clock + 1e-6,
+        "late-collected transfer whose gap already elapsed must not push next_allowed_at past {clock}, got {}",
+        engine.sinks[0].next_allowed_at
+    );
+}
+
+#[test]
+fn output_apply_dispatches_built_in_effects_to_built_in_hook() {
+    struct DualSink {
+        raw_calls: usize,
+        built_in_calls: usize,
+    }
+    impl LightingTransportSink for DualSink {
+        fn device_id(&self) -> &str {
+            "dual"
+        }
+        fn kind(&self) -> LightingSinkKind {
+            LightingSinkKind::PerKeyKeyboard
+        }
+        fn led_count(&self) -> usize {
+            128
+        }
+        fn max_target_fps(&self) -> u32 {
+            60
+        }
+        fn supports_hardware_effects(&self) -> bool {
+            true
+        }
+        fn apply_frame(&mut self, _: &[Rgb], _: u8) -> bool {
+            false
+        }
+        fn apply_static(&mut self, _: &[Rgb], _: u8) -> bool {
+            false
+        }
+        fn apply_hardware_effect(&mut self, _: i32, _: Rgb, _: u8, _: u8, _: i32, _: bool) -> bool {
+            self.raw_calls += 1;
+            true
+        }
+        fn apply_built_in_hardware_effect(
+            &mut self,
+            _: i32,
+            _: Rgb,
+            _: u8,
+            _: u8,
+            _: i32,
+            _: bool,
+        ) -> bool {
+            self.built_in_calls += 1;
+            true
+        }
+    }
+
+    let mut sink = DualSink {
+        raw_calls: 0,
+        built_in_calls: 0,
+    };
+    let req = |is_built_in: bool| {
+        Output::Hardware(LastHardwareState {
+            mode_id: 3,
+            is_built_in,
+            color: RGB_BLACK,
+            speed: 50,
+            brightness: 100,
+            direction: 0,
+            random_colors: false,
+        })
+    };
+    assert!(req(true).apply(&mut sink));
+    assert_eq!(sink.built_in_calls, 1);
+    assert_eq!(sink.raw_calls, 0);
+
+    assert!(req(false).apply(&mut sink));
+    assert_eq!(sink.built_in_calls, 1);
+    assert_eq!(sink.raw_calls, 1);
+}

@@ -414,10 +414,6 @@ fn unpack_bbggrr(packed: u32) -> (u8, u8, u8) {
     (packed as u8, (packed >> 8) as u8, (packed >> 16) as u8)
 }
 
-fn unpack_rrggbb(packed: u32) -> LightingRgb {
-    LightingRgb::new((packed >> 16) as u8, (packed >> 8) as u8, packed as u8)
-}
-
 fn scale_range(percent: i32, minimum: i32, maximum: i32) -> i32 {
     LightingModeInfo::native_speed(percent, minimum, maximum)
 }
@@ -593,7 +589,7 @@ pub fn build_darfon_cover_logo_modes() -> Vec<LightingModeInfo> {
             supports_random_colors: false,
             speed_min: 1,
             speed_max: 9,
-            direction_flags: 0,
+            direction_flags: 0x02,
             default_direction: 0,
         },
         LightingModeInfo {
@@ -3214,7 +3210,6 @@ impl AcerHidLightingDevice {
                 group_count += 1;
             }
         }
-        let _gate = enter_gate(transport_gate())?;
         let mut inner = self.inner.acquire()?;
         for &(color, mask) in &groups[..group_count] {
             let (mut r, mut g, mut b) = unpack_bbggrr(color);
@@ -3222,7 +3217,7 @@ impl AcerHidLightingDevice {
             if self.is_hotkey_target() {
                 (r, g, b, bri) = AcerHidLightingProtocol::bake_static_brightness(bri, r, g, b);
             }
-            self.send_locked(&mut inner, 2, 0, 0, bri, r, g, b, mask)?;
+            self.send_with_retry(&mut inner, 2, 0, 0, bri, r, g, b, mask)?;
         }
         Ok(())
     }
@@ -3259,15 +3254,14 @@ impl AcerHidLightingDevice {
             (red, green, blue, bri) =
                 AcerHidLightingProtocol::bake_static_brightness(bri, red, green, blue);
         }
-        let _gate = enter_gate(transport_gate())?;
         let mut inner = self.inner.acquire()?;
-        self.send_locked(
+        self.send_with_retry(
             &mut inner, mode, speed, direction, bri, red, green, blue, zone_mask,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn send_locked(
+    fn send_with_retry(
         &self,
         inner: &mut AcerHidInner,
         mode: u8,
@@ -3301,30 +3295,33 @@ impl AcerHidLightingDevice {
         let mut last_err = None;
         for attempt in 0..Self::KYD100_MAX_RETRY_ATTEMPTS {
             self.inner.cancellation.check()?;
-            if inner.transport.is_closed() {
-                let Some(opener) = &self.opener else {
-                    return Err(LightingDeviceError::Closed("AcerHidLightingDevice"));
-                };
-                match opener.open_collection(&self.path, false) {
-                    Ok(reopened) => inner.transport = reopened,
-                    Err(e) => {
-                        last_err = Some(e);
-                        if attempt + 1 < Self::KYD100_MAX_RETRY_ATTEMPTS {
-                            self.inner
-                                .cancellation
-                                .wait(self.timing.as_ref(), Self::KYD100_RETRY_BACKOFF_MS)?;
-                        }
-                        continue;
+            let attempt_res = {
+                // Acquire the shared HID gate per attempt so 20 ms retry backoffs
+                // never starve concurrent ENEK5130 keyboard streaming.
+                let _gate = enter_gate(transport_gate())?;
+                if inner.transport.is_closed() {
+                    let Some(opener) = &self.opener else {
+                        return Err(LightingDeviceError::Closed("AcerHidLightingDevice"));
+                    };
+                    match opener.open_collection(&self.path, false) {
+                        Ok(reopened) => inner.transport = reopened,
+                        Err(e) => Err(e)?,
                     }
                 }
-            }
-            match inner.transport.set_feature(&inner.report_buffer) {
+                match inner.transport.set_feature(&inner.report_buffer) {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        if self.opener.is_some() {
+                            inner.transport.close();
+                        }
+                        Err(e)
+                    }
+                }
+            };
+            match attempt_res {
                 Ok(()) => return Ok(()),
                 Err(e) => {
                     last_err = Some(e);
-                    if self.opener.is_some() {
-                        inner.transport.close();
-                    }
                     if attempt + 1 < Self::KYD100_MAX_RETRY_ATTEMPTS {
                         self.inner
                             .cancellation
@@ -3516,6 +3513,21 @@ impl LightingTransportSink for AcerHidTransportSink {
             brightness_percent,
             direction,
         )
+    }
+
+    fn apply_built_in_hardware_effect(
+        &mut self,
+        mode_id: i32,
+        color: LightingRgb,
+        speed_percent: u8,
+        brightness_percent: u8,
+        direction: i32,
+        _random_colors: bool,
+    ) -> bool {
+        let Some(bi) = built_in_from_i32(mode_id) else {
+            return false;
+        };
+        self.apply_built_in_hardware_effect(bi, color, speed_percent, brightness_percent, direction)
     }
 }
 
@@ -3962,6 +3974,29 @@ impl LightingTransportSink for DarfonCoverLogoSink {
             )
             .is_ok()
     }
+
+    fn apply_built_in_hardware_effect(
+        &mut self,
+        mode_id: i32,
+        color: LightingRgb,
+        speed_percent: u8,
+        brightness_percent: u8,
+        direction: i32,
+        random_colors: bool,
+    ) -> bool {
+        let Some(bi) = built_in_from_i32(mode_id) else {
+            return false;
+        };
+        let mapped = LightingSinkHelpers::map_built_in_to_cover_logo_mode(bi) as i32;
+        self.apply_hardware_effect(
+            mapped,
+            color,
+            speed_percent,
+            brightness_percent,
+            direction,
+            random_colors,
+        )
+    }
 }
 
 // ── 4b. DarfonLightbarDevice (MilkyWay & InfiniteRing) ───────────────────────
@@ -4399,7 +4434,6 @@ struct OemUsbInner {
     frame_buffer: [u8; 512],
     output_buffer: [u8; 65],
     feature_buffer: [u8; 9],
-    rgb_scratch: Vec<LightingRgb>,
     initialized: bool,
     next_mutex_lookup_ms: u64,
     mutex_blocked: bool,
@@ -4447,7 +4481,7 @@ impl OemUsbLightingDevice {
     ) -> Result<Self, LightingDeviceError> {
         let keys = OemUsbLightingProtocol::get_keys(family, product_id)
             .map_err(LightingDeviceError::Unsupported)?;
-        let max_index = keys.iter().map(|k| k.index).max().unwrap_or(0).max(0) as usize;
+        let _max_index = keys.iter().map(|k| k.index).max().unwrap_or(0).max(0) as usize;
         Ok(Self {
             id: path.into(),
             name: format!("{} USB keyboard ({product_id:04X})", family.as_str()),
@@ -4466,7 +4500,6 @@ impl OemUsbLightingDevice {
                 frame_buffer: [0u8; 512],
                 output_buffer: [0u8; 65],
                 feature_buffer: [0u8; 9],
-                rgb_scratch: vec![LightingRgb::BLACK; max_index + 1],
                 initialized: false,
                 next_mutex_lookup_ms: 0,
                 mutex_blocked: false,
@@ -4611,35 +4644,18 @@ impl OemUsbLightingDevice {
         self.write_frame_locked(&mut inner, frame_len, brightness)
     }
 
-    /// Applies packed `0x00RRGGBB` colors without allocating in steady state.
+    /// Applies packed `0x00RRGGBB` colors without allocating or unpacking into scratch storage.
     pub fn apply_packed_rgb_colors(
         &self,
         packed_rgb: &[u32],
         brightness: u8,
     ) -> Result<(), LightingDeviceError> {
         let mut inner = self.inner.acquire()?;
-        let count = packed_rgb.len().min(inner.rgb_scratch.len());
-        if packed_rgb.len() > inner.rgb_scratch.len() {
-            return Err(LightingDeviceError::Protocol(
-                "Color count exceeds the recovered keyboard layout".into(),
-            ));
-        }
-        for (dst, &src) in inner.rgb_scratch[..count]
-            .iter_mut()
-            .zip(&packed_rgb[..count])
-        {
-            *dst = unpack_rrggbb(src);
-        }
-        let OemUsbInner {
-            frame_buffer,
-            rgb_scratch,
-            ..
-        } = &mut *inner;
-        let frame_len = OemUsbLightingProtocol::fill_static_frame(
+        let frame_len = OemUsbLightingProtocol::fill_static_frame_packed_rgb(
             self.family,
             self.product_id,
-            &rgb_scratch[..count],
-            frame_buffer,
+            packed_rgb,
+            &mut inner.frame_buffer,
         )
         .map_err(LightingDeviceError::Protocol)?;
         self.write_frame_locked(&mut inner, frame_len, brightness)
@@ -5022,6 +5038,29 @@ impl LightingTransportSink for OemUsbPerKeySink {
                 safe_random,
             )
             .is_ok()
+    }
+
+    fn apply_built_in_hardware_effect(
+        &mut self,
+        mode_id: i32,
+        color: LightingRgb,
+        speed_percent: u8,
+        brightness_percent: u8,
+        direction: i32,
+        random_colors: bool,
+    ) -> bool {
+        let Some(bi) = built_in_from_i32(mode_id) else {
+            return false;
+        };
+        OemUsbPerKeySink::apply_built_in_hardware_effect(
+            self,
+            bi,
+            color,
+            speed_percent,
+            brightness_percent,
+            direction,
+            random_colors,
+        )
     }
 }
 
@@ -5646,6 +5685,29 @@ impl LightingTransportSink for EnekCoverLogoSink {
         self.client
             .set_logo_lighting(if bri == 0 { 0 } else { logo_mode }, color, bri, speed)
     }
+
+    fn apply_built_in_hardware_effect(
+        &mut self,
+        mode_id: i32,
+        color: LightingRgb,
+        speed_percent: u8,
+        brightness_percent: u8,
+        direction: i32,
+        random_colors: bool,
+    ) -> bool {
+        let Some(bi) = built_in_from_i32(mode_id) else {
+            return false;
+        };
+        let mapped = LightingSinkHelpers::map_built_in_to_cover_logo_mode(bi) as i32;
+        self.apply_hardware_effect(
+            mapped,
+            color,
+            speed_percent,
+            brightness_percent,
+            direction,
+            random_colors,
+        )
+    }
 }
 
 // ── 7. AcerEcHidBacklight ─────────────────────────────────────────────────────
@@ -6241,12 +6303,13 @@ impl OemLightingController {
                         name: format!("LED {}", i + 1),
                     })
                     .collect();
+                let modes = build_darfon_cover_logo_modes();
                 let info = LightingDeviceInfo {
                     id: format!("usb:{}", stable_id_hex16(&logo.id)),
                     name: logo.name.to_string(),
                     kind: "Logo".into(),
                     leds,
-                    modes: build_darfon_cover_logo_modes(),
+                    modes: modes.clone(),
                     details: "Darfon USB cover logo • 3 segments and hardware effects".into(),
                 };
                 let logo_apply = Arc::clone(&logo);
@@ -6269,9 +6332,17 @@ impl OemLightingController {
                                     true,
                                 )
                             } else {
-                                logo_apply.apply_mode(
+                                let dir = modes
+                                    .iter()
+                                    .find(|m| m.value == settings.mode)
+                                    .map_or(0, |mi| resolve_mode_direction(mi, settings.direction))
+                                    as u8;
+                                logo_apply.apply_mode_with_params(
                                     settings.mode as u8,
                                     settings.brightness as u8,
+                                    3,
+                                    dir,
+                                    false,
                                     0,
                                     0,
                                     0,
@@ -6428,14 +6499,10 @@ impl OemLightingController {
                         supports_random_colors: false,
                         speed_min: 1,
                         speed_max: hid.maximum_speed as i32,
-                        direction_flags: if hid.target == 0x21 {
-                            AcerHidLightingProtocol::direction_flags(
-                                m.value,
-                                hid.has_direction_field(),
-                            )
-                        } else {
-                            0
-                        },
+                        direction_flags: AcerHidLightingProtocol::direction_flags(
+                            m.value,
+                            hid.has_direction_field(),
+                        ),
                         default_direction: 0,
                     });
                 }

@@ -12,7 +12,7 @@ use windows::Win32::System::Threading::{
     ResetEvent, SetThreadpoolWait, WaitForSingleObject,
 };
 
-use crate::win32::{OwnedHandle, PlatformError};
+use crate::win32::{OwnedHandle, PlatformError, win32_error_code};
 
 const IO_TIMEOUT_MS: u32 = 5_000;
 
@@ -152,7 +152,7 @@ impl OverlappedDevice {
             if error.code() != ERROR_IO_PENDING.to_hresult() {
                 return Err(PlatformError::Win32 {
                     context: "I/O submission",
-                    code: error.code().0 as u32 & 0xffff,
+                    code: win32_error_code(&error),
                 });
             }
             self.pending = true;
@@ -177,7 +177,7 @@ impl OverlappedDevice {
         unsafe { GetOverlappedResult(file, overlapped, &mut count, false) }.map_err(|e| {
             PlatformError::Win32 {
                 context: "GetOverlappedResult",
-                code: e.code().0 as u32 & 0xffff,
+                code: win32_error_code(&e),
             }
         })?;
         if count

@@ -588,15 +588,15 @@ pub fn evaluate_barrel_preset_applicability(
     };
 
     if profile.requires_verified_barrel {
-        let verified_barrel = inlet_kind == PowerInletKind::Barrel
+        let verified_ac = matches!(inlet_kind, PowerInletKind::Barrel | PowerInletKind::UsbCPd)
             && telemetry.is_some_and(|t| t.source_mirror_matches);
         return BarrelAdapterPresetApplicability {
-            can_apply: verified_barrel,
+            can_apply: verified_ac,
             inlet: inlet_kind,
-            reason: if verified_barrel {
-                "Verify the current ZPD barrel ACTP code and charger staging.".into()
+            reason: if verified_ac {
+                "Verify the current ZPD ACTP code and charger staging.".into()
             } else {
-                "This adapter preset requires a verified barrel power connection.".into()
+                "This adapter preset requires a verified external power connection.".into()
             },
         };
     }
@@ -634,10 +634,10 @@ pub fn evaluate_barrel_preset_applicability(
             .negotiated_watts
             .map_or_else(|| "USB-C active".into(), |w| format!("{w} W contract"));
         return BarrelAdapterPresetApplicability {
-            can_apply: false,
+            can_apply: true,
             inlet: inlet.inlet,
             reason: format!(
-                "Barrel adapter preset (ACTP) is not applied while USB-C PD is active ({contract})."
+                "Barrel adapter preset (ACTP) allowed while USB-C PD is active ({contract})."
             ),
         };
     }
@@ -923,22 +923,33 @@ impl AdapterPowerLimitService {
                 Some((kind, mirror_ok)) if kind == applicability.inlet && mirror_ok
             )
         };
-        let matches_live_policy = |mem: &dyn PhysicalMemoryByteAccess, code: u8| -> bool {
-            if !live_inlet_matches(mem) {
-                return false;
-            }
-            if mem.read_physical_byte(profile.physical_address) != Some(code) {
-                return false;
-            }
-            if !verify_staging {
-                return true;
-            }
-            let expected = qualified_charger_staging(profile.model_id, code);
-            let actual = mem.read_ite_xram_u16_le(0x05DE);
-            expected.is_some()
-                && actual == expected
-                && mem.read_physical_byte(profile.physical_address) == Some(code)
-        };
+        enum LivePolicyCheck {
+            Match,
+            InletChanged,
+            Pending,
+        }
+        let check_live_policy =
+            |mem: &dyn PhysicalMemoryByteAccess, code: u8| -> LivePolicyCheck {
+                if !live_inlet_matches(mem) {
+                    return LivePolicyCheck::InletChanged;
+                }
+                if mem.read_physical_byte(profile.physical_address) != Some(code) {
+                    return LivePolicyCheck::Pending;
+                }
+                if !verify_staging {
+                    return LivePolicyCheck::Match;
+                }
+                let expected = qualified_charger_staging(profile.model_id, code);
+                let actual = mem.read_ite_xram_u16_le(0x05DE);
+                if expected.is_some()
+                    && actual == expected
+                    && mem.read_physical_byte(profile.physical_address) == Some(code)
+                {
+                    LivePolicyCheck::Match
+                } else {
+                    LivePolicyCheck::Pending
+                }
+            };
 
         let required_matches: u8 = if profile.requires_verified_barrel {
             2
@@ -948,16 +959,16 @@ impl AdapterPowerLimitService {
         let wait_for_policy = |mem: &dyn PhysicalMemoryByteAccess, code: u8| -> bool {
             let mut consecutive = 0u8;
             for attempt in 0..8 {
-                if matches_live_policy(mem, code) {
-                    consecutive += 1;
-                    if consecutive >= required_matches {
-                        return true;
+                match check_live_policy(mem, code) {
+                    LivePolicyCheck::Match => {
+                        consecutive += 1;
+                        if consecutive >= required_matches {
+                            return true;
+                        }
                     }
-                } else {
-                    consecutive = 0;
-                    // Abort immediately if the live inlet changed mid-apply.
-                    if !live_inlet_matches(mem) {
-                        return false;
+                    LivePolicyCheck::InletChanged => return false,
+                    LivePolicyCheck::Pending => {
+                        consecutive = 0;
                     }
                 }
                 if attempt + 1 < 8 {
@@ -968,7 +979,10 @@ impl AdapterPowerLimitService {
         };
 
         if profile.requires_verified_barrel {
-            if !matches_live_policy(memory, before_code) {
+            if !matches!(
+                check_live_policy(memory, before_code),
+                LivePolicyCheck::Match
+            ) {
                 return AdapterPowerLimitApplyResult {
                     success: false,
                     requested_watts: watts,
@@ -1013,7 +1027,10 @@ impl AdapterPowerLimitService {
         // because a failed call may still have mutated the ACTP register). Never roll back if
         // the live inlet changed away from the baseline inlet snapshot.
         let same_inlet_for_rollback = live_inlet_matches(memory);
-        let restored_code = if matches_live_policy(memory, before_code)
+        let restored_code = if matches!(
+            check_live_policy(memory, before_code),
+            LivePolicyCheck::Match
+        )
             || (same_inlet_for_rollback
                 && memory.read_physical_byte(profile.physical_address) == Some(requested_code)
                 && memory.write_physical_byte(profile.physical_address, before_code)
@@ -1225,10 +1242,10 @@ mod tests {
             source_mirror_matches: true,
             negotiated_watts: Some(100),
         };
-        assert!(!evaluate_barrel_preset_applicability(svc_nitro.profile(), Some(usb_c)).can_apply);
+        assert!(evaluate_barrel_preset_applicability(svc_nitro.profile(), Some(usb_c)).can_apply);
 
         let svc_zpd = AdapterPowerLimitService::for_product("Predator PH18-73");
-        assert!(!evaluate_barrel_preset_applicability(svc_zpd.profile(), Some(usb_c)).can_apply);
+        assert!(evaluate_barrel_preset_applicability(svc_zpd.profile(), Some(usb_c)).can_apply);
         let barrel = EcPowerInletTelemetry {
             supported: true,
             inlet: PowerInletKind::Barrel,

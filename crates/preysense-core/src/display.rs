@@ -538,7 +538,9 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         }
         let gpu = self
             .get_built_in_panel_device_name()
-            .and_then(|source| self.read_display_source(&source).0);
+            .and_then(|source| {
+                Self::read_display_source_from(&self.adapter.enum_display_devices(), &source).0
+            });
         self.cached_panel_gpu_name = gpu.clone();
         self.has_cached_panel_gpu_name = true;
         gpu
@@ -591,15 +593,23 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         let Some(device) = self.get_built_in_panel_device_name() else {
             return false;
         };
-        self.set_refresh_rate_for_source(&device, hz, |mgr, src| {
-            mgr.get_built_in_panel_device_name()
+        self.try_set_refresh_rate_for_source(&device, hz, |mgr, src| {
+            if mgr
+                .get_built_in_panel_device_name()
                 .is_some_and(|panel| panel.eq_ignore_ascii_case(src))
+            {
+                Ok(())
+            } else {
+                Err("target route is not the verified built-in panel".into())
+            }
         })
+        .is_ok()
     }
 
     /// Enumerates all active display targets with exclusivity and write-block metadata.
     pub fn read_display_targets(&mut self) -> Vec<DisplayTarget> {
         let routes = self.adapter.read_panel_routes(false);
+        let devices = self.adapter.enum_display_devices();
         let internal_source = self.resolve_built_in_panel_from_routes(&routes);
         let mut source_modes: HashMap<String, (Option<DisplayMode>, Vec<u32>)> = HashMap::new();
         let mut targets = Vec::with_capacity(routes.len());
@@ -607,7 +617,7 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         for route in &routes {
             let source_opt = route.source.as_deref().filter(|s| !s.is_empty());
             let (gpu_name, is_primary) = source_opt
-                .map(|src| self.read_display_source(src))
+                .map(|src| Self::read_display_source_from(&devices, src))
                 .unwrap_or((None, false));
             let internal_panel = route.is_embedded_route()
                 || match (internal_source.as_deref(), source_opt) {
@@ -738,19 +748,31 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         expected_current_rate: u32,
         purpose: DisplayWritePurpose,
     ) -> bool {
+        self.try_set_refresh_rate_for_purpose(binding, hz, expected_current_rate, purpose)
+            .is_ok()
+    }
+
+    /// Like [`Self::set_refresh_rate_for_purpose`], returning the specific reason on failure.
+    pub fn try_set_refresh_rate_for_purpose(
+        &mut self,
+        binding: &DisplayRouteBinding,
+        hz: u32,
+        expected_current_rate: u32,
+        purpose: DisplayWritePurpose,
+    ) -> Result<(), String> {
         let Some(expected_mode) = binding.mode else {
-            return false;
+            return Err("display mode metadata missing".into());
         };
         if expected_current_rate <= 1 {
-            return false;
+            return Err("current refresh rate unavailable".into());
         }
-        if !self.validate_binding(binding, expected_mode, expected_current_rate, purpose) {
-            return false;
-        }
+        self.validate_binding_reason(binding, expected_mode, expected_current_rate, purpose)?;
         let source = binding.source_name.clone();
-        self.set_refresh_rate_for_source(&source, hz, |mgr, src| {
-            mgr.validate_binding(binding, expected_mode, expected_current_rate, purpose)
-                && src.eq_ignore_ascii_case(&binding.source_name)
+        self.try_set_refresh_rate_for_source(&source, hz, |mgr, src| {
+            if !src.eq_ignore_ascii_case(&binding.source_name) {
+                return Err("display source name changed during apply".into());
+            }
+            mgr.validate_binding_reason(binding, expected_mode, expected_current_rate, purpose)
         })
     }
 
@@ -787,24 +809,32 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         InternalPanelInfo::default()
     }
 
-    fn validate_binding(
+    fn validate_binding_reason(
         &mut self,
         binding: &DisplayRouteBinding,
         expected_mode: DisplayMode,
         expected_current_rate: u32,
         purpose: DisplayWritePurpose,
-    ) -> bool {
+    ) -> Result<(), String> {
         let Some(current) = self.try_read_source_mode(&binding.source_name) else {
-            return false;
+            return Err("live display mode could not be read".into());
         };
         if current.display_frequency != expected_current_rate
             || !is_same_display_mode(&expected_mode, &current)
         {
-            return false;
+            return Err(format!(
+                "live display mode changed ({}x{}@{} Hz -> {}x{}@{} Hz)",
+                expected_mode.width,
+                expected_mode.height,
+                expected_current_rate,
+                current.width,
+                current.height,
+                current.display_frequency
+            ));
         }
         let active = self.adapter.read_panel_routes(false);
         if !is_exclusive_binding(&active, binding) {
-            return false;
+            return Err("display route binding is no longer exclusive".into());
         }
         if matches!(
             purpose,
@@ -812,13 +842,13 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         ) {
             // Auto refresh and DDS restoration strictly target only the built-in panel.
             let Some(internal_source) = self.resolve_built_in_panel_from_routes(&active) else {
-                return false;
+                return Err("verified built-in panel route not found".into());
             };
             if !internal_source.eq_ignore_ascii_case(&binding.source_name) {
-                return false;
+                return Err("target route is not the verified built-in panel".into());
             }
         }
-        true
+        Ok(())
     }
 
     fn resolve_built_in_panel_from_routes(&mut self, active: &[PanelRoute]) -> Option<String> {
@@ -837,8 +867,8 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         })
     }
 
-    fn read_display_source(&self, source: &str) -> (Option<String>, bool) {
-        for device in self.adapter.enum_display_devices() {
+    fn read_display_source_from(devices: &[DisplayDeviceInfo], source: &str) -> (Option<String>, bool) {
+        for device in devices {
             if device.device_name.eq_ignore_ascii_case(source) {
                 let name = {
                     let trimmed = device.device_string.trim();
@@ -894,21 +924,21 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
         rates
     }
 
-    fn set_refresh_rate_for_source(
+    fn try_set_refresh_rate_for_source(
         &mut self,
         device_name: &str,
         hz: u32,
-        validate_source: impl FnOnce(&mut Self, &str) -> bool,
-    ) -> bool {
+        validate_source: impl FnOnce(&mut Self, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
         if hz <= 1 {
-            return false;
+            return Err(format!("invalid refresh rate {hz} Hz"));
         }
         let Some(current) = self.adapter.current_display_mode(device_name) else {
-            return false;
+            return Err("live display mode could not be read".into());
         };
         // Skip redundant hardware writes when target refresh rate is already active.
         if current.display_frequency == hz {
-            return true;
+            return Ok(());
         }
         let supported = self
             .adapter
@@ -918,14 +948,12 @@ impl<A: DisplayOsAdapter> DisplayManager<A> {
                 is_same_display_mode(&current, &candidate) && candidate.display_frequency == hz
             });
         if !supported {
-            return false;
+            return Err(format!("{hz} Hz is not enumerated for the active mode"));
         }
-        if !validate_source(self, device_name) {
-            return false;
-        }
+        validate_source(self, device_name)?;
         self.adapter
             .change_display_frequency(device_name, &current, hz)
-            .is_ok()
+            .map_err(|code| format!("ChangeDisplaySettingsEx returned {code}"))
     }
 }
 
@@ -1058,9 +1086,11 @@ fn apply_target_refresh<A: DisplayOsAdapter>(
             binding.source_name
         ));
     }
-    if !mgr.set_refresh_rate_for_purpose(&binding, refresh_hz, target.current_rate, purpose) {
+    if let Err(reason) =
+        mgr.try_set_refresh_rate_for_purpose(&binding, refresh_hz, target.current_rate, purpose)
+    {
         return O::Failed(format!(
-            "Failed to apply {refresh_hz} Hz on '{}' (binding or policy check rejected).",
+            "Failed to apply {refresh_hz} Hz on '{}' ({reason}).",
             binding.source_name
         ));
     }
@@ -1431,5 +1461,55 @@ mod tests {
             .insert(r"\\.\DISPLAY1".into(), (rotated_current, vec![rotated_current]));
         assert!(!mgr.set_bound_display_rate(&int_binding, 60, 240));
         assert_eq!(mgr.adapter().writes.len(), 2);
+    }
+
+    #[test]
+    fn refresh_rate_failure_reports_specific_reason() {
+        struct FailingWriteOs(FakeDisplayOs);
+        impl DisplayOsAdapter for FailingWriteOs {
+            fn read_panel_routes(&self, include_inactive: bool) -> Vec<PanelRoute> {
+                self.0.read_panel_routes(include_inactive)
+            }
+            fn enum_display_devices(&self) -> Vec<DisplayDeviceInfo> {
+                self.0.enum_display_devices()
+            }
+            fn enum_monitor_interfaces(&self, adapter: &str) -> Vec<DisplayDeviceInfo> {
+                self.0.enum_monitor_interfaces(adapter)
+            }
+            fn current_display_mode(&self, device_name: &str) -> Option<DisplayMode> {
+                self.0.current_display_mode(device_name)
+            }
+            fn enumerate_display_modes(&self, device_name: &str) -> Vec<DisplayMode> {
+                self.0.enumerate_display_modes(device_name)
+            }
+            fn change_display_frequency(&mut self, _: &str, _: &DisplayMode, _: u32) -> Result<(), i32> {
+                Err(-2)
+            }
+            fn read_monitor_edid(&self, path: &str) -> Option<Vec<u8>> {
+                self.0.read_monitor_edid(path)
+            }
+            fn read_active_internal_monitor_instances(&self) -> Vec<String> {
+                self.0.read_active_internal_monitor_instances()
+            }
+        }
+
+        let m240 = mode(2560, 1600, 240);
+        let m60 = mode(2560, 1600, 60);
+        let mut inner = FakeDisplayOs {
+            active_routes: vec![route(r"\\.\DISPLAY1", 11, 11, r"\\?\DISPLAY#INT#1#{g}", 1, 0, 10)],
+            ..FakeDisplayOs::default()
+        };
+        inner.modes.insert(r"\\.\DISPLAY1".into(), (m240, vec![m60, m240]));
+        let mut mgr = DisplayManager::new(FailingWriteOs(inner));
+        let binding = mgr.read_display_targets()[0].binding.clone().unwrap();
+        let err = mgr
+            .try_set_refresh_rate_for_purpose(&binding, 60, 240, DisplayWritePurpose::AutoPowerSource)
+            .unwrap_err();
+        assert!(err.contains("ChangeDisplaySettingsEx returned -2"), "{err}");
+
+        let err_missing = mgr
+            .try_set_refresh_rate_for_purpose(&binding, 120, 240, DisplayWritePurpose::AutoPowerSource)
+            .unwrap_err();
+        assert!(err_missing.contains("120 Hz is not enumerated"), "{err_missing}");
     }
 }

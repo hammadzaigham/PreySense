@@ -217,9 +217,23 @@ impl OdometerState {
             return canvas.draw_text(text, rect, fmt, color, None);
         }
 
-        let prev_digits: Vec<char> = prev_text.chars().filter(char::is_ascii_digit).collect();
-        let cur_digits: Vec<char> = cur_text.chars().filter(char::is_ascii_digit).collect();
-        let total_cur = cur_digits.len();
+        const MAX_STACK_DIGITS: usize = 32;
+        let mut prev_digits = [b'0'; MAX_STACK_DIGITS];
+        let mut prev_len = 0usize;
+        for b in prev_text.bytes().filter(u8::is_ascii_digit) {
+            if prev_len < MAX_STACK_DIGITS {
+                prev_digits[prev_len] = b;
+                prev_len += 1;
+            }
+        }
+        let mut cur_digits = [b'0'; MAX_STACK_DIGITS];
+        let mut total_cur = 0usize;
+        for b in cur_text.bytes().filter(u8::is_ascii_digit) {
+            if total_cur < MAX_STACK_DIGITS {
+                cur_digits[total_cur] = b;
+                total_cur += 1;
+            }
+        }
         if total_cur == 0 {
             return canvas.draw_text(text, rect, fmt, color, None);
         }
@@ -250,22 +264,21 @@ impl OdometerState {
             line_h,
         );
 
-        let mut changed_flags = vec![false; total_cur];
-        let mut old_chars = vec![None; total_cur];
+        let mut changed_flags = [false; MAX_STACK_DIGITS];
+        let mut old_chars = [None::<char>; MAX_STACK_DIGITS];
 
         // Pair digits from right to left so ones/tens/hundreds line up even when digit count changes.
         for i in (0..total_cur).rev() {
             let offset_from_right = total_cur - 1 - i;
-            let old_ch = prev_digits
-                .len()
+            let old_ch = prev_len
                 .checked_sub(offset_from_right + 1)
-                .map(|pi| prev_digits[pi]);
+                .map(|pi| prev_digits[pi] as char);
             old_chars[i] = old_ch;
-            if old_ch != Some(cur_digits[i]) {
+            if old_ch != Some(cur_digits[i] as char) {
                 changed_flags[i] = true;
             }
         }
-        let mut stagger_rank = vec![0usize; total_cur];
+        let mut stagger_rank = [0usize; MAX_STACK_DIGITS];
         let mut changed_seen_from_right = 0usize;
         for i in (0..total_cur).rev() {
             if changed_flags[i] {
@@ -439,29 +452,58 @@ fn count_changed_digits(prev: &str, cur: &str) -> usize {
 }
 
 fn parse_first_number(s: &str) -> Option<f64> {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b.is_ascii_digit() || ((b == b'-' || b == b'+') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
-            let start = i;
-            i += 1;
-            let mut dot_seen = false;
-            while i < bytes.len() {
-                match bytes[i] {
-                    b'0'..=b'9' => i += 1,
-                    b',' if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) => i += 1,
-                    b'.' if !dot_seen && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) => {
-                        dot_seen = true;
-                        i += 1;
-                    }
-                    _ => break,
-                }
-            }
-            let cleaned: String = s[start..i].chars().filter(|&c| c != ',').collect();
-            return cleaned.parse::<f64>().ok();
+    let mut chars = s.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        let is_sign = ch == '-' || ch == '+' || ch == '\u{2212}';
+        let starts_num = ch.is_ascii_digit()
+            || (is_sign && chars.peek().is_some_and(|&(_, next)| next.is_ascii_digit()));
+        if !starts_num {
+            continue;
         }
-        i += 1;
+        let mut end = start + ch.len_utf8();
+        let mut dot_seen = false;
+        let mut comma_count = 0usize;
+        let mut last_comma_digits = 0usize;
+        let mut digits_after_comma = 0usize;
+        while let Some(&(idx, c)) = chars.peek() {
+            match c {
+                '0'..='9' => {
+                    end = idx + 1;
+                    if comma_count > 0 && !dot_seen {
+                        digits_after_comma += 1;
+                    }
+                    chars.next();
+                }
+                ',' if chars.clone().nth(1).is_some_and(|(_, n)| n.is_ascii_digit()) => {
+                    end = idx + 1;
+                    comma_count += 1;
+                    last_comma_digits = digits_after_comma;
+                    digits_after_comma = 0;
+                    chars.next();
+                }
+                '.' if !dot_seen
+                    && chars.clone().nth(1).is_some_and(|(_, n)| n.is_ascii_digit()) =>
+                {
+                    dot_seen = true;
+                    end = idx + 1;
+                    chars.next();
+                }
+                _ => break,
+            }
+        }
+        let _ = last_comma_digits;
+        let treat_comma_as_decimal =
+            !dot_seen && comma_count == 1 && matches!(digits_after_comma, 1 | 2);
+        let mut cleaned = String::with_capacity(end - start);
+        for c in s[start..end].chars() {
+            match c {
+                '\u{2212}' => cleaned.push('-'),
+                ',' if treat_comma_as_decimal => cleaned.push('.'),
+                ',' => {}
+                other => cleaned.push(other),
+            }
+        }
+        return cleaned.parse::<f64>().ok();
     }
     None
 }

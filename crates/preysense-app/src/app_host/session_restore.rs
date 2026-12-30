@@ -20,6 +20,7 @@ pub(super) struct RestoreReport {
     resume: bool,
     saved: bool,
     source: PowerSourceKind,
+    usb_c_pd: Option<(bool, Option<u32>)>,
     mode: Option<PowerMode>,
     mode_written: bool,
     modes: Vec<PowerMode>,
@@ -114,7 +115,7 @@ fn compact_log_reason(raw: &str) -> String {
     }
 }
 
-fn format_command_issue(outcome: CommandOutcome, detail: Option<&str>) -> String {
+pub(super) fn format_command_issue(outcome: CommandOutcome, detail: Option<&str>) -> String {
     let detail = detail.map(compact_log_reason).filter(|s| !s.is_empty());
     match detail {
         Some(text) => format!("{outcome:?}: {text}"),
@@ -274,7 +275,14 @@ fn restore(
             }
         }
     }
-    let source = rt.coordinator().backend().power_source();
+    let raw_source = rt.coordinator().backend().power_source();
+    let usb_c_pd = if raw_source == PowerSourceKind::Ac {
+        rt.read_power_inlet_summary()
+    } else {
+        None
+    };
+    let usb_c_pd_active = usb_c_pd.is_some_and(|(active, _)| active);
+    let source = effective_mode_power_source(raw_source, usb_c_pd_active);
     let mut mode = rt.coordinator_mut().backend_mut().read_power_mode().ok();
     rt.coordinator_mut().sync_power_mode(mode);
     let modes = rt
@@ -301,10 +309,11 @@ fn restore(
             &mut failures,
             &mut skipped,
         );
+        // Allow Acer EC firmware to finish its async mode transition before reading back
+        // the settled power mode and writing PL1/PL2/Tau.
+        std::thread::sleep(std::time::Duration::from_millis(250));
         mode = rt.coordinator_mut().backend_mut().read_power_mode().ok();
         rt.coordinator_mut().sync_power_mode(mode);
-        // Allow Acer EC firmware to finish its async mode transition before writing PL1/PL2/Tau.
-        std::thread::sleep(std::time::Duration::from_millis(250));
     }
     let mut prochot_restored = false;
     let mut prochot_clear_pending = false;
@@ -385,7 +394,7 @@ fn restore(
         ) {
             record_backend_error("USB charging", err, &mut failures, &mut skipped);
         }
-        if let Some(watts) = confirmed_adapter_for_runtime(cfg, rt, source) {
+        if let Some(watts) = confirmed_adapter_for_runtime(cfg, rt, raw_source) {
             let prev_confirmed = rt.set_rated_adapter_confirmed(true);
             let res = command(rt, HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)));
             rt.set_rated_adapter_confirmed(prev_confirmed);
@@ -438,6 +447,7 @@ fn restore(
         resume,
         saved,
         source,
+        usb_c_pd,
         mode,
         mode_written,
         active_game,
@@ -534,7 +544,9 @@ impl AppRuntimeCore {
         let saved = self.has_saved_session || (resume && self.store.persisted_revision() > 0);
         let probe_cool_boost = self.cool_boost_supported.is_none();
         let id = self.next_request_id;
-        self.next_request_id = id.wrapping_add(8);
+        // Reserve a generous request-ID stride for the commands issued inside `restore()`.
+        self.next_request_id = id.wrapping_add(16);
+        self.dashboard_mode_rx = None;
         if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
             self.session_restore_rx = Some(runtime.transaction(move |rt| {
                 restore(rt, &cfg, saved, resume, game_mode, probe_cool_boost, id)
@@ -587,17 +599,32 @@ impl AppRuntimeCore {
         } else if report.source != PowerSourceKind::Unknown {
             self.session_restore_pending_source = false;
         }
+        if let Some((active, watts)) = report.usb_c_pd {
+            self.ac_inlet = if active {
+                AcInletState::UsbCPd { watts }
+            } else {
+                AcInletState::Barrel
+            };
+            self.usb_c_pd_active = active;
+            self.usb_c_pd_watts = watts;
+        } else if report.source == PowerSourceKind::Battery {
+            self.ac_inlet = AcInletState::Unknown;
+            self.usb_c_pd_active = false;
+            self.usb_c_pd_watts = None;
+        }
         self.state.power_source = report.source;
         // Keep the last known list if a transient WMI failure returned no modes.
-        if !report.modes.is_empty() {
+        let has_modes = !report.modes.is_empty();
+        if has_modes {
             self.supported_modes = report.modes;
             if self.windows.is_visible(WindowSurfaceId::Battery) {
                 self.sync_open_window_snapshots(WindowSurfaceId::Battery);
             }
         }
-        self.refresh_available_modes(report.source);
-        self.last_power_source_for_mode = report.source;
-        if report.source == PowerSourceKind::Battery {
+        let mode_source = self.mode_power_source_for(report.source);
+        self.refresh_available_modes(mode_source);
+        self.last_power_source_for_mode = mode_source;
+        if mode_source == PowerSourceKind::Battery {
             self.mode_key_previous_mode = None;
         }
         if let Some(mode) = report.mode {
@@ -614,11 +641,11 @@ impl AppRuntimeCore {
                 } else if !self.reapply_game_after_resume() {
                     self.handle_game_process_exit(self.game_session.process_id());
                 }
-            } else {
+            } else if report.mode.is_some() && has_modes {
                 self.handle_game_process_exit(self.game_session.process_id());
             }
         } else if let Some(mode) = report.mode
-            && report.source != PowerSourceKind::Unknown
+            && mode_source != PowerSourceKind::Unknown
             && report.saved
         {
             self.apply_saved_mode_tuning(mode);
@@ -644,8 +671,10 @@ impl AppRuntimeCore {
             }
         } else {
             self.request_display_summary();
-            if report.saved && report.source == PowerSourceKind::Battery {
-                self.apply_auto_refresh_rate_for_source(report.source);
+            if report.saved && mode_source != PowerSourceKind::Unknown {
+                self.auto_refresh_retry_pending = mode_source == PowerSourceKind::Battery
+                    && self.store.read(|cfg| cfg.display.auto_refresh_rate);
+                self.apply_auto_refresh_rate_for_source(mode_source);
             }
             self.sync_startup_mode_lighting(report.mode, report.mode_written, now);
             self.begin_startup_lighting_restore(now);
@@ -743,6 +772,7 @@ mod tests {
             resume: false,
             saved: true,
             source: PowerSourceKind::Ac,
+            usb_c_pd: None,
             mode: Some(PowerMode::Balanced),
             mode_written: false,
             modes: PowerMode::ALL.to_vec(),
@@ -919,6 +949,7 @@ mod tests {
                 resume: false,
                 saved: true,
                 source: PowerSourceKind::Unknown,
+                usb_c_pd: None,
                 mode: Some(PowerMode::Balanced),
                 mode_written: false,
                 modes: PowerMode::ALL.to_vec(),
@@ -953,6 +984,7 @@ mod tests {
                 resume: false,
                 saved: true,
                 source: PowerSourceKind::Ac,
+                usb_c_pd: None,
                 mode: Some(PowerMode::Balanced),
                 mode_written: false,
                 modes: PowerMode::ALL.to_vec(),

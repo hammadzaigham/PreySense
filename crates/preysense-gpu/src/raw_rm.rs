@@ -890,14 +890,15 @@ impl RuntimeCoordinator {
             Ok(o) => o,
             Err(e) => return mk(RuntimeState::TransportUnavailable, e, Some(obs)),
         };
-        if self.path == RuntimePath::RawF7Only && after.raw_f7 != Some(target_mw) {
-            return mk(
-                RuntimeState::TransportUnavailable,
-                "Raw F7 readback did not retain the target.".into(),
-                Some(after),
-            );
-        }
-        if self.path == RuntimePath::PcfUpstream && after.pcf_runtime_mw != Some(target_mw) {
+        if self.path == RuntimePath::RawF7Only {
+            if after.raw_f7 != Some(target_mw) {
+                return mk(
+                    RuntimeState::TransportUnavailable,
+                    "Raw F7 readback did not retain the target.".into(),
+                    Some(after),
+                );
+            }
+        } else if after.pcf_runtime_mw != Some(target_mw) {
             return mk(
                 RuntimeState::TransportUnavailable,
                 "PCF Runtime override readback did not retain the target.".to_string(),
@@ -1052,9 +1053,17 @@ impl RuntimeClient {
 
 /// Shared NVAPI library handle kept alive for the process lifetime (never unloaded on drop).
 static SHARED_NVAPI: Mutex<Option<SafeLibrary>> = Mutex::new(None);
+/// Cached `nvapi_QueryInterface` export pointer resolved once from the pinned `nvapi64.dll`.
+static SHARED_NVAPI_QI: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 
 /// Loads `nvapi64.dll` strictly from System32 once and keeps it pinned (matching C# contract).
 pub fn ensure_shared_nvapi_loaded() -> Result<*const c_void, String> {
+    if !native_nvidia_awake() {
+        return Err("NVIDIA D0 state unconfirmed.".into());
+    }
+    if let Some(&ptr) = SHARED_NVAPI_QI.get() {
+        return Ok(ptr as *const c_void);
+    }
     let mut guard = try_lock_unpoisoned(&SHARED_NVAPI).ok_or(GPU_BUSY)?;
     if !native_nvidia_awake() {
         return Err("NVIDIA D0 state unconfirmed.".into());
@@ -1063,10 +1072,12 @@ pub fn ensure_shared_nvapi_loaded() -> Result<*const c_void, String> {
         let lib = SafeLibrary::load_system32("nvapi64.dll", false)?;
         *guard = Some(lib);
     }
-    guard
+    let ptr = guard
         .as_ref()
         .and_then(|l| l.get_proc_address("nvapi_QueryInterface"))
-        .ok_or_else(|| "nvapi_QueryInterface export not found in nvapi64.dll.".to_string())
+        .ok_or_else(|| "nvapi_QueryInterface export not found in nvapi64.dll.".to_string())?;
+    let _ = SHARED_NVAPI_QI.set(ptr as usize);
+    Ok(ptr)
 }
 
 /// Resolved PCF gate, acquire, and reference-count RVAs inside `nvapi64_impl.dll`.
@@ -1099,7 +1110,7 @@ pub fn safe_query_nvapi_interface(
 ) -> Option<*const c_void> {
     // A safe caller can supply an arbitrary unsafe function. Only invoke the
     // verified export of the pinned system DLL, after a fresh passive check.
-    if qi as *const c_void != ensure_shared_nvapi_loaded().ok()? || !native_nvidia_awake() {
+    if qi as *const c_void != ensure_shared_nvapi_loaded().ok()? {
         return None;
     }
     guard_ffi_call(None, || {

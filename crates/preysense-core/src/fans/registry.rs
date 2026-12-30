@@ -588,7 +588,7 @@ impl FanReferenceResolver {
         if id
             .model
             .as_deref()
-            .is_some_and(|m| m.to_ascii_uppercase().contains("PHN16S-71"))
+            .is_some_and(|m| preysense_defs::contains_ignore_ascii_case(m, "PHN16S-71"))
         {
             let ec_label = id.ec_version.as_deref().unwrap_or("unknown").trim();
             return Self::unsupported(

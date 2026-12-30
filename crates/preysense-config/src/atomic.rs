@@ -138,10 +138,6 @@ pub fn write_untouched_backup(
     }
 
     let candidate = select_backup_path(dir, backup_stem, original_bytes);
-    if is_file_byte_identical(&candidate, original_bytes) {
-        return Ok(candidate);
-    }
-
     let temp_prefix = format!("{backup_stem}.bak");
     let _ = write_atomic(&candidate, original_bytes, &temp_prefix)?;
     Ok(candidate)

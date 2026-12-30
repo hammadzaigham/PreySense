@@ -37,6 +37,14 @@ impl Output {
         match self {
             Self::Frame(cells, brightness) => sink.apply_frame(cells, *brightness),
             Self::Static(colors, brightness) => sink.apply_static(colors, *brightness),
+            Self::Hardware(req) if req.is_built_in => sink.apply_built_in_hardware_effect(
+                req.mode_id,
+                req.color,
+                req.speed,
+                req.brightness,
+                req.direction,
+                req.random_colors,
+            ),
             Self::Hardware(req) => sink.apply_hardware_effect(
                 req.mode_id,
                 req.color,
@@ -96,7 +104,7 @@ struct Job {
 
 struct Worker {
     requests: Option<SyncSender<Job>>,
-    results: Receiver<(Sink, Output, bool)>,
+    results: Receiver<(Sink, Output, bool, Duration, std::time::Instant)>,
 }
 
 impl Worker {
@@ -112,14 +120,20 @@ impl Worker {
                     permit,
                 }) = jobs.recv()
                 {
+                    let started = std::time::Instant::now();
                     let ok = output.apply(sink.as_mut());
+                    let completed_at = std::time::Instant::now();
+                    let elapsed = completed_at.saturating_duration_since(started);
                     let now = lane.clock.now_ms();
                     if ok {
                         permit.complete_ok(now);
                     } else {
                         permit.complete_err(now);
                     }
-                    if results_tx.try_send((sink, output, ok)).is_err() {
+                    if results_tx
+                        .try_send((sink, output, ok, elapsed, completed_at))
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -199,15 +213,22 @@ impl Delivery {
         true
     }
 
-    pub fn collect(&mut self, wait: Duration) -> Option<Result<Output, ()>> {
+    pub fn collect(
+        &mut self,
+        wait: Duration,
+    ) -> Option<Result<(Output, Duration, std::time::Instant), ()>> {
         let worker = self.worker.as_ref()?;
         match worker.results.recv_timeout(wait) {
-            Ok((sink, output, ok)) => {
+            Ok((sink, output, ok, elapsed, completed_at)) => {
                 self.sink = Some(sink);
                 if worker.requests.is_none() {
                     self.worker = None;
                 }
-                Some(if ok { Ok(output) } else { Err(()) })
+                Some(if ok {
+                    Ok((output, elapsed, completed_at))
+                } else {
+                    Err(())
+                })
             }
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => {

@@ -11,9 +11,9 @@ use windows::Win32::System::Ole::{
     SafeArrayGetUBound, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Variant::{
-    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I2, VT_I4,
-    VT_I8, VT_UI1, VT_UI4, VariantToBoolean, VariantToInt32, VariantToInt64, VariantToStringAlloc,
-    VariantToUInt32, VariantToUInt64,
+    VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I1, VT_I2,
+    VT_I4, VT_I8, VT_UI1, VT_UI2, VT_UI4, VariantToBoolean, VariantToInt32, VariantToInt64,
+    VariantToStringAlloc, VariantToUInt32, VariantToUInt64,
 };
 use windows_core::{BSTR, HRESULT};
 
@@ -277,7 +277,8 @@ impl OwnedVariant {
     }
 
     pub fn to_i32(&self) -> Option<i32> {
-        if self.vt() == VT_I4.0 {
+        let vt = self.vt();
+        if vt == VT_I1.0 || vt == VT_I2.0 || vt == VT_I4.0 {
             // SAFETY: `self.0` is a valid initialized `VARIANT`.
             unsafe { VariantToInt32(&self.0).ok() }
         } else {
@@ -294,8 +295,18 @@ impl OwnedVariant {
         }
     }
 
+    pub fn to_u8(&self) -> Option<u8> {
+        if self.vt() == VT_UI1.0 {
+            // SAFETY: `self.0` is a valid initialized `VARIANT`.
+            unsafe { VariantToUInt32(&self.0).ok().and_then(|v| u8::try_from(v).ok()) }
+        } else {
+            None
+        }
+    }
+
     pub fn to_u32(&self) -> Option<u32> {
-        if self.vt() == VT_UI4.0 {
+        let vt = self.vt();
+        if vt == VT_UI1.0 || vt == VT_UI2.0 || vt == VT_UI4.0 {
             // SAFETY: `self.0` is a valid initialized `VARIANT`.
             unsafe { VariantToUInt32(&self.0).ok() }
         } else {

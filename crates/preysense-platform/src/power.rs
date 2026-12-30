@@ -27,11 +27,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE,
 };
 
-const SPDRP_DEVICE_POWER_DATA: SETUP_DI_REGISTRY_PROPERTY = SETUP_DI_REGISTRY_PROPERTY(0x1E);
+pub const SPDRP_DEVICE_POWER_DATA: SETUP_DI_REGISTRY_PROPERTY = SETUP_DI_REGISTRY_PROPERTY(0x1E);
 use windows_core::{GUID, PCWSTR};
 
 use crate::hid::OwnedDevInfoSet;
-use crate::win32::{PlatformError, from_wide_null, to_wide_null};
+use crate::win32::{PlatformError, from_wide_null, to_wide_null, win32_error_code};
 
 /// Initial stack buffer size for `SPDRP_HARDWAREID` reads.
 pub const HARDWARE_ID_INITIAL_BUFFER_BYTES: usize = 2048;
@@ -80,15 +80,6 @@ pub enum SingleDisplayMatch<T> {
     Ambiguous,
     /// Enumeration or `SPDRP_HARDWAREID` validation failed; uniqueness could not be proven.
     ReadError,
-}
-
-fn win32_error_code(err: &windows_core::Error) -> u32 {
-    let raw = err.code().0 as u32;
-    if (raw & 0xFFFF_0000) == 0x8007_0000 {
-        raw & 0xFFFF
-    } else {
-        raw
-    }
 }
 
 /// Strictly parses a Windows `REG_MULTI_SZ` UTF-16LE byte buffer for `SPDRP_HARDWAREID`.
@@ -451,11 +442,16 @@ impl DisplayPowerStateCache {
 
     /// Reads the passive power state for the first display adapter matching `hw_id_substring`.
     pub fn read(&self, hw_id_substring: &str) -> Option<DevicePowerState> {
-        let key = hw_id_substring.to_ascii_uppercase();
+        let key: std::borrow::Cow<'_, str> =
+            if hw_id_substring.bytes().all(|b| !b.is_ascii_lowercase()) {
+                std::borrow::Cow::Borrowed(hw_id_substring)
+            } else {
+                std::borrow::Cow::Owned(hw_id_substring.to_ascii_uppercase())
+            };
         let now = Instant::now();
         let cached_instance_id = {
             let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(entry) = entries.get(&key) {
+            if let Some(entry) = entries.get(key.as_ref()) {
                 if now.duration_since(entry.sampled_at) < self.ttl {
                     return entry.state;
                 }
@@ -470,13 +466,13 @@ impl DisplayPowerStateCache {
         {
             (Some(id), Some(st))
         } else {
-            query_display_device_power_state(&key)
+            query_display_device_power_state(key.as_ref())
         };
 
         {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             entries.insert(
-                key,
+                key.into_owned(),
                 CacheEntry {
                     instance_id,
                     state,
@@ -566,40 +562,10 @@ fn query_display_device_power_state(
 
 /// Passive check returning true when a matching device (e.g. `VEN_10DE`) is present in the display class.
 pub fn has_present_display_device(hw_id_substring: &str) -> bool {
-    let needle_upper = hw_id_substring.to_ascii_uppercase();
-    // SAFETY: Enumerates present display class devnodes passively.
-    let Ok(raw_set) = (unsafe {
-        SetupDiGetClassDevsW(
-            Some(&DISPLAY_CLASS_GUID),
-            PCWSTR::null(),
-            None,
-            DIGCF_PRESENT,
-        )
-    }) else {
-        return false;
-    };
-    let Some(dev_set) = OwnedDevInfoSet::new(raw_set) else {
-        return false;
-    };
-
-    let mut index = 0u32;
-    loop {
-        let mut info = SP_DEVINFO_DATA {
-            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: `info.cbSize` is initialized.
-        if unsafe { SetupDiEnumDeviceInfo(dev_set.as_raw(), index, &mut info) }.is_err() {
-            break;
-        }
-        index += 1;
-        if let Ok(ids) = read_devnode_hardware_ids(dev_set.as_raw(), &info)
-            && hardware_ids_contain_ascii_ignore_case(&ids, &needle_upper)
-        {
-            return true;
-        }
-    }
-    false
+    matches!(
+        find_single_present_display_device(hw_id_substring, |_, _| Some(())),
+        SingleDisplayMatch::Unique(()) | SingleDisplayMatch::Ambiguous
+    )
 }
 
 /// Passive check matching `DeviceHelper.IsDiscreteGpuOnlyDisplay`.

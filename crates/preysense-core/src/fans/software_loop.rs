@@ -234,11 +234,11 @@ impl SoftwareFanLoop {
         factory_table: Option<&FactoryFanTable>,
         actuator: SoftwareFanActuatorMode,
     ) -> SoftwareFanTickDecision {
-        let Some(profile) = self.profile.clone() else {
-            self.phase = SoftwareFanLoopPhase::Idle;
-            return SoftwareFanTickDecision::NoAction;
-        };
-        if profile.software_cooling_points.is_empty() {
+        if self
+            .profile
+            .as_ref()
+            .is_none_or(|p| p.software_cooling_points.is_empty())
+        {
             self.phase = SoftwareFanLoopPhase::Idle;
             return SoftwareFanTickDecision::NoAction;
         }
@@ -374,10 +374,14 @@ impl SoftwareFanLoop {
                 min_gpu_rpm,
                 max_gpu_rpm,
             } => {
+                let profile = self
+                    .profile
+                    .as_ref()
+                    .expect("profile checked non-empty at entry");
                 let (raw_cpu, raw_gpu, stage) = self.follower.evaluate_absolute_rpm_profile(
                     filtered_cpu_temp,
                     filtered_gpu_temp,
-                    &profile,
+                    profile,
                     min_cpu_rpm,
                     max_cpu_rpm,
                     min_gpu_rpm,
@@ -398,17 +402,22 @@ impl SoftwareFanLoop {
             SoftwareFanActuatorMode::Percent {
                 absolute_of_max_rpm,
             } => {
+                let profile = self
+                    .profile
+                    .as_ref()
+                    .expect("profile checked non-empty at entry");
+                let has_rom_curve = profile.rom_curve.is_some();
                 let (raw_cpu, raw_gpu, stage) = self.follower.evaluate_profile(
                     filtered_cpu_temp,
                     filtered_gpu_temp,
-                    &profile,
+                    profile,
                     factory_table,
                     absolute_of_max_rpm,
                     gpu_policy,
                 );
                 let (cpu_pct, gpu_pct) =
                     self.apply_grace_demand_floor(raw_cpu, raw_gpu, preserve_cooling_demand);
-                let (cpu_percent, gpu_percent) = if profile.rom_curve.is_some() {
+                let (cpu_percent, gpu_percent) = if has_rom_curve {
                     (
                         ((cpu_pct.clamp(0, 100) / 10) * 10) as u8,
                         ((gpu_pct.clamp(0, 100) / 10) * 10) as u8,

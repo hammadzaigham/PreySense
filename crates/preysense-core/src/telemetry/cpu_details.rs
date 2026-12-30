@@ -100,6 +100,10 @@ impl CpuClockWorker {
         Some(sample.details)
     }
 
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
+    }
+
     pub(crate) fn request_sample(
         &mut self,
         include_effective: bool,

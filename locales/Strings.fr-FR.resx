@@ -3220,4 +3220,13 @@ Max 35 MB, moins de 32-bit de couleur</value>
   <data name="Details" xml:space="preserve">
     <value>Détails</value>
   </data>
+  <data name="Overlay_Tab_Design" xml:space="preserve">
+    <value>Conception</value>
+  </data>
+  <data name="Overlay_Tab_Appearance" xml:space="preserve">
+    <value>Apparence</value>
+  </data>
+  <data name="Overlay_Studio_Palette" xml:space="preserve">
+    <value>Palette Studio</value>
+  </data>
 </root>

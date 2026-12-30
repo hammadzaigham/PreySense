@@ -290,7 +290,7 @@ pub fn try_resolve_verified_predator_eram_base<M: PhysicalMemoryByteAccess + ?Si
             ));
         }
     }
-    if model.to_ascii_uppercase().contains("PHN16S-71")
+    if preysense_defs::contains_ignore_ascii_case(model, "PHN16S-71")
         && has_predator_erm4_signature(memory, PHN16S71_ERAM_BASE - 0x100)
     {
         return Some((

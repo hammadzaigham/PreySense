@@ -360,7 +360,6 @@ impl BatteryWindowView {
 
     fn adapter_editable(&self) -> bool {
         self.snapshot.can_change_adapter_limit
-            && !self.snapshot.usb_c_pd_active
             && !self.snapshot.adapter_limit_presets_watts.is_empty()
     }
 
@@ -465,9 +464,19 @@ impl BatteryWindowView {
     /// Updates live telemetry while animating changed numeric values via the odometer reel.
     pub fn set_snapshot(&mut self, snapshot: BatterySnapshot) {
         let prev_locale = self.last_locale.get();
+        let prev_charge_limit = self.snapshot.charge_limit_enabled;
+        let next_charge_limit = snapshot.charge_limit_enabled;
         self.snapshot = snapshot;
         self.sync_sliders_from_snapshot();
         let now = std::time::Instant::now();
+        if prev_charge_limit != next_charge_limit {
+            self.motion.trigger_switch_progress(
+                NODE_CHARGE_LIMIT_SW,
+                prev_charge_limit,
+                next_charge_limit,
+                now,
+            );
+        }
         let ctx_tmp = ViewContext::new(
             WindowSurfaceId::Battery,
             preysense_ui::theme::ThemeTokens::default(),
@@ -2569,13 +2578,13 @@ mod tests {
             vec![ViewAction::SetUsbChargingCutoff(30)]
         );
 
-        // While USB-C PD is active, AC Adapter Power Limit remains visible but disabled
+        // While USB-C PD is active, AC Adapter Power Limit remains visible and editable
         // and Active Power Source shows negotiated PD wattage.
         view.snapshot.usb_c_pd_active = true;
         view.snapshot.usb_c_pd_watts = Some(100);
         let pd_frame = view.build_frame(&ctx, 1200.0);
         let pd_adapter = pd_frame.find_control(ADAPTER_SLIDER_ID).unwrap();
-        assert!(!pd_adapter.is_enabled);
+        assert!(pd_adapter.is_enabled);
         assert_eq!(
             pd_frame
                 .find_control("Battery.ActivePowerSource")

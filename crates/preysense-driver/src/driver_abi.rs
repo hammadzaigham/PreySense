@@ -19,10 +19,6 @@ use preysense_platform::windows::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE,
     OPEN_EXISTING,
 };
-use preysense_platform::windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
-    RegOpenKeyExW, RegQueryValueExW,
-};
 use preysense_platform::windows::Win32::System::Services::{
     ChangeServiceConfigW, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
     ENUM_SERVICE_TYPE, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE,
@@ -32,7 +28,13 @@ use preysense_platform::windows::Win32::System::Services::{
     SERVICE_STOP, StartServiceW,
 };
 use preysense_platform::windows_core::{PCWSTR, PWSTR};
-use preysense_platform::{overlapped::OverlappedDevice, try_lock_unpoisoned, win32::OwnedHandle};
+use preysense_platform::{
+    overlapped::OverlappedDevice,
+    try_lock_unpoisoned,
+    win32::{
+        OwnedHandle, query_service_image_path, strip_nt_path_prefix, to_wide_null, win32_error_code,
+    },
+};
 use thiserror::Error;
 
 use crate::mchbar;
@@ -226,10 +228,6 @@ fn validate_device_path(device_path: &str) -> Result<(), DriverError> {
     Ok(())
 }
 
-fn to_wide_null(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 pub(crate) fn try_driver_lock<T: ?Sized>(
     mutex: &Mutex<T>,
 ) -> Result<MutexGuard<'_, T>, &'static str> {
@@ -275,27 +273,6 @@ impl Default for Win32DriverDeviceOps {
     fn default() -> Self {
         Self::new()
     }
-}
-
-pub(crate) fn expand_env_strings(raw: &str) -> Option<String> {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn ExpandEnvironmentStringsW(src: PCWSTR, dst: *mut u16, size: u32) -> u32;
-    }
-    let src = to_wide_null(raw);
-    // SAFETY: Queries required buffer length for expanding `src`.
-    let needed = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), std::ptr::null_mut(), 0) };
-    if needed == 0 || needed > 32_768 {
-        return None;
-    }
-    let mut dst = vec![0u16; needed as usize];
-    // SAFETY: `dst` holds `needed` UTF-16 code units matching the query above.
-    let written = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), dst.as_mut_ptr(), needed) };
-    if written == 0 || written as usize > dst.len() {
-        return None;
-    }
-    let end = dst.iter().position(|&w| w == 0).unwrap_or(dst.len());
-    Some(String::from_utf16_lossy(&dst[..end]))
 }
 
 impl Win32DriverDeviceOps {
@@ -346,7 +323,7 @@ impl Win32DriverDeviceOps {
                 // SAFETY: Reading thread-local Win32 last error is always safe.
                 GetLastError().0
             }),
-            Err(e) => Err(e.code().0 as u32 & 0xFFFF),
+            Err(e) => Err(win32_error_code(&e)),
         }
     }
 
@@ -358,7 +335,7 @@ impl Win32DriverDeviceOps {
                 // SAFETY: Reading thread-local Win32 last error is always safe.
                 GetLastError().0
             }),
-            Err(e) => Err(e.code().0 as u32 & 0xFFFF),
+            Err(e) => Err(win32_error_code(&e)),
         }
     }
 }
@@ -400,7 +377,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
                 return Err(map_open_error(device_path, err));
             }
             Err(e) => {
-                let err = e.code().0 as u32 & 0xFFFF;
+                let err = win32_error_code(&e);
                 return Err(map_open_error(device_path, err));
             }
         };
@@ -511,7 +488,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
                 Ok(())
             }
             Err(e) => {
-                let err = e.code().0 as u32 & 0xFFFF;
+                let err = win32_error_code(&e);
                 if err == ERROR_SERVICE_EXISTS.0 {
                     Ok(())
                 } else {
@@ -554,7 +531,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
             )
         }
         .map_err(|e| {
-            let err = e.code().0 as u32 & 0xFFFF;
+            let err = win32_error_code(&e);
             Self::format_win32_error("ChangeServiceConfig", err)
         })
     }
@@ -578,7 +555,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
         match unsafe { StartServiceW(svc.raw(), None) } {
             Ok(()) => Ok(DriverServiceOwnership::PreySenseOwned),
             Err(e) => {
-                let err = e.code().0 as u32 & 0xFFFF;
+                let err = win32_error_code(&e);
                 if err == ERROR_SERVICE_ALREADY_RUNNING.0 {
                     Ok(DriverServiceOwnership::ExternalAttached)
                 } else {
@@ -604,7 +581,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
         match unsafe { ControlService(svc.raw(), SERVICE_CONTROL_STOP, &mut status) } {
             Ok(()) => Ok(()),
             Err(e) => {
-                let err = e.code().0 as u32 & 0xFFFF;
+                let err = win32_error_code(&e);
                 if err == ERROR_SERVICE_NOT_ACTIVE.0 {
                     Ok(())
                 } else {
@@ -635,7 +612,7 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
         match unsafe { DeleteService(svc.raw()) } {
             Ok(()) => Ok(()),
             Err(e) => {
-                let err = e.code().0 as u32 & 0xFFFF;
+                let err = win32_error_code(&e);
                 if err == ERROR_SERVICE_MARKED_FOR_DELETE.0 {
                     Ok(())
                 } else {
@@ -649,87 +626,9 @@ impl DriverDeviceOps for Win32DriverDeviceOps {
     }
 
     fn query_service_binary_path(&self, service_name: &str) -> Option<String> {
-        let subkey = format!(r"SYSTEM\CurrentControlSet\Services\{service_name}");
-        let wide_subkey = to_wide_null(&subkey);
-        let wide_val = to_wide_null("ImagePath");
-        let mut hkey = HKEY::default();
-
-        // SAFETY: Reading a standard HKLM service subkey with KEY_READ.
-        let status = unsafe {
-            RegOpenKeyExW(
-                HKEY_LOCAL_MACHINE,
-                PCWSTR(wide_subkey.as_ptr()),
-                Some(0),
-                KEY_READ,
-                &mut hkey,
-            )
-        };
-        if status.is_err() {
-            return None;
-        }
-
-        let result = (|| {
-            let mut val_type = REG_VALUE_TYPE::default();
-            let mut byte_len = 0u32;
-            // SAFETY: Querying required buffer size for ImagePath.
-            let q1 = unsafe {
-                RegQueryValueExW(
-                    hkey,
-                    PCWSTR(wide_val.as_ptr()),
-                    None,
-                    Some(&mut val_type),
-                    None,
-                    Some(&mut byte_len),
-                )
-            };
-            if q1.is_err()
-                || byte_len == 0
-                || (val_type != REG_SZ && val_type != REG_EXPAND_SZ)
-                || byte_len > 65536
-            {
-                return None;
-            }
-
-            let mut buf = vec![0u8; byte_len as usize];
-            // SAFETY: `buf` is allocated with `byte_len` bytes and owned exclusively here.
-            let q2 = unsafe {
-                RegQueryValueExW(
-                    hkey,
-                    PCWSTR(wide_val.as_ptr()),
-                    None,
-                    Some(&mut val_type),
-                    Some(buf.as_mut_ptr()),
-                    Some(&mut byte_len),
-                )
-            };
-            if q2.is_err() || (byte_len as usize) > buf.len() {
-                return None;
-            }
-
-            let words: Vec<u16> = buf[..(byte_len as usize)]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .take_while(|&w| w != 0)
-                .collect();
-            let s = String::from_utf16_lossy(&words);
-            let s = if val_type == REG_EXPAND_SZ {
-                expand_env_strings(s.trim()).unwrap_or_else(|| s.trim().to_string())
-            } else {
-                s.trim().to_string()
-            };
-            if s.is_empty() {
-                return None;
-            }
-            let s = s.strip_prefix(r"\??\").unwrap_or(&s);
-            let s = s.trim_matches('"');
-            (!s.is_empty()).then(|| s.to_string())
-        })();
-
-        // SAFETY: `hkey` was opened successfully by RegOpenKeyExW above.
-        let _ = unsafe { RegCloseKey(hkey) };
-        result
+        let s = query_service_image_path(service_name)?;
+        let s = strip_nt_path_prefix(s.trim()).trim_matches('"');
+        (!s.is_empty()).then(|| s.to_string())
     }
 }
 
@@ -1364,13 +1263,7 @@ impl DriverBackend {
             return None;
         }
         let (_st, mut ops) = self.open_device_guards().ok()?;
-        // HalGetBusDataByOffset: low byte = bus (0), bits 8/16 = dev/fn (0/0), high dword = offset.
-        let packed = (offset as u64) << 32;
-        let mut out = [0u8; 4];
-        match ops.device_io_control(IOCTL_PCI_CONFIG_READ, &packed.to_le_bytes(), &mut out) {
-            Ok(4) => Some(u32::from_le_bytes(out)),
-            _ => None,
-        }
+        read_pci_config_locked(&mut *ops, offset)
     }
 
     /// Detects a supported ITE Super I/O EC2I chip at `0x2E/0x2F` or `0x4E/0x4F`.
@@ -1710,18 +1603,11 @@ impl CpuDriverBackend for DriverBackend {
     }
 
     fn try_read_mchbar(&self) -> Option<u64> {
-        let mut st = try_driver_lock(&self.state).ok()?;
-        if st.disposed || !st.initialized {
-            return None;
-        }
+        let (mut st, mut ops) = self.cpu_device_guards()?;
         if let Some(cached) = st.cached_mchbar
             && cached != 0
         {
             return Some(cached);
-        }
-        let mut ops = try_driver_lock(&self.ops).ok()?;
-        if !ops.is_open() {
-            return None;
         }
         let id = read_pci_config_locked(&mut *ops, 0x00)?;
         let low = read_pci_config_locked(&mut *ops, 0x48)?;

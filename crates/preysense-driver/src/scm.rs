@@ -11,13 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use preysense_defs::assets::{DRIVER_SHA256_HEX, PREYSENSE_DRIVER_SYS};
+use preysense_platform::win32::{sha256_hex_fips as platform_sha256_hex_fips, strip_nt_path_prefix, to_wide_null};
 use preysense_platform::windows::Win32::Foundation::{
     CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
-};
-use preysense_platform::windows::Win32::Security::Cryptography::{
-    BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
-    BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
-    BCryptFinishHash, BCryptHashData, BCryptOpenAlgorithmProvider,
 };
 use preysense_platform::windows::Win32::System::Threading::{
     CreateMutexW, ReleaseMutex, WaitForSingleObject,
@@ -34,78 +30,10 @@ pub const DEFAULT_DISPLAY_NAME: &str = "PreySense Driver";
 /// Default driver file name under `%ProgramData%\PreySense\Drivers`.
 pub const DEFAULT_DRIVER_FILE_NAME: &str = "PreySenseDriver.sys";
 
-fn to_wide_null(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 /// Computes a lowercase hexadecimal SHA-256 digest using Windows CNG (`BCrypt`),
 /// which uses the OS FIPS 140-3 validated cryptographic provider.
 pub fn sha256_hex_fips(data: &[u8]) -> Result<String, String> {
-    struct AlgGuard(BCRYPT_ALG_HANDLE);
-    impl Drop for AlgGuard {
-        fn drop(&mut self) {
-            if !self.0.is_invalid() {
-                // SAFETY: `self.0` was opened by BCryptOpenAlgorithmProvider.
-                let _ = unsafe { BCryptCloseAlgorithmProvider(self.0, 0) };
-            }
-        }
-    }
-    struct HashGuard(BCRYPT_HASH_HANDLE);
-    impl Drop for HashGuard {
-        fn drop(&mut self) {
-            if !self.0.is_invalid() {
-                // SAFETY: `self.0` was created by BCryptCreateHash.
-                let _ = unsafe { BCryptDestroyHash(self.0) };
-            }
-        }
-    }
-
-    let mut alg = BCRYPT_ALG_HANDLE::default();
-    // SAFETY: Opening the OS-provided SHA-256 CNG algorithm provider with default flags.
-    let status = unsafe {
-        BCryptOpenAlgorithmProvider(
-            &mut alg,
-            BCRYPT_SHA256_ALGORITHM,
-            PCWSTR::null(),
-            BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
-        )
-    };
-    if status.is_err() {
-        return Err(format!(
-            "BCryptOpenAlgorithmProvider(SHA256) failed: {status:?}"
-        ));
-    }
-    let alg = AlgGuard(alg);
-
-    let mut hash = BCRYPT_HASH_HANDLE::default();
-    // SAFETY: `alg.0` is valid and CNG allocates the hash object internally when pbHashObject is None.
-    let status = unsafe { BCryptCreateHash(alg.0, &mut hash, None, None, 0) };
-    if status.is_err() {
-        return Err(format!("BCryptCreateHash failed: {status:?}"));
-    }
-    let hash = HashGuard(hash);
-
-    if !data.is_empty() {
-        // SAFETY: `hash.0` is valid and `data` is readable for `data.len()` bytes.
-        let status = unsafe { BCryptHashData(hash.0, data, 0) };
-        if status.is_err() {
-            return Err(format!("BCryptHashData failed: {status:?}"));
-        }
-    }
-
-    let mut digest = [0u8; 32];
-    // SAFETY: `hash.0` is valid and `digest` is exactly 32 bytes (SHA-256 output size).
-    let status = unsafe { BCryptFinishHash(hash.0, &mut digest, 0) };
-    if status.is_err() {
-        return Err(format!("BCryptFinishHash failed: {status:?}"));
-    }
-
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{b:02x}");
-    }
-    Ok(hex)
+    platform_sha256_hex_fips(data, false)
 }
 
 /// Constant-time case-insensitive equality check for SHA-256 hex digests.
@@ -125,12 +53,7 @@ pub fn hex_digest_eq(actual: &str, expected: &str) -> bool {
 /// Normalizes a driver binary path from SCM/registry: strips quotes and `\??\` NT prefix,
 /// trims whitespace, and converts `/` to `\`.
 pub fn normalize_driver_path(path: &str) -> String {
-    let s = path.trim().trim_matches('"');
-    let s = if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case(r"\??\")) {
-        &s[4..]
-    } else {
-        s
-    };
+    let s = strip_nt_path_prefix(path.trim().trim_matches('"'));
     let s = s.trim_matches('"').replace('/', "\\");
     if s.is_empty() {
         return String::new();
@@ -202,6 +125,11 @@ fn is_missing_driver_binary_error(detail: &str) -> bool {
 pub trait DriverExtractor: Send + Sync + fmt::Debug {
     fn driver_file_path(&self) -> &Path;
     fn ensure_driver_extracted(&self) -> Result<PathBuf, String>;
+    /// Returns `(path, already_verified_on_disk)` so callers avoid re-reading and re-hashing
+    /// the extracted binary when the extractor just verified its SHA-256 digest on disk.
+    fn ensure_driver_extracted_verified(&self) -> Result<(PathBuf, bool), String> {
+        self.ensure_driver_extracted().map(|p| (p, false))
+    }
 }
 
 /// Default extractor embedding `preysense_defs::assets::PREYSENSE_DRIVER_SYS` byte-for-byte
@@ -278,6 +206,10 @@ impl DriverExtractor for EmbeddedDriverExtractor {
     }
 
     fn ensure_driver_extracted(&self) -> Result<PathBuf, String> {
+        self.ensure_driver_extracted_verified().map(|(p, _)| p)
+    }
+
+    fn ensure_driver_extracted_verified(&self) -> Result<(PathBuf, bool), String> {
         let verified_sha = self.verify_payload_integrity()?;
         let path_str = self.driver_file_path.to_string_lossy();
         validate_service_binary_path(&path_str)?;
@@ -295,7 +227,10 @@ impl DriverExtractor for EmbeddedDriverExtractor {
             && let Ok(existing_sha) = sha256_hex_fips(&existing)
             && hex_digest_eq(&existing_sha, &verified_sha)
         {
-            return Ok(self.driver_file_path.clone());
+            return Ok((
+                self.driver_file_path.clone(),
+                hex_digest_eq(&verified_sha, DRIVER_SHA256_HEX),
+            ));
         }
 
         // Write to a sibling temporary file, verify FIPS SHA-256 on disk, then atomically replace.
@@ -336,7 +271,10 @@ impl DriverExtractor for EmbeddedDriverExtractor {
             )
         })?;
 
-        Ok(self.driver_file_path.clone())
+        Ok((
+            self.driver_file_path.clone(),
+            hex_digest_eq(&verified_sha, DRIVER_SHA256_HEX),
+        ))
     }
 }
 
@@ -579,11 +517,15 @@ impl DriverService for PreySenseDriverService {
             return Ok(());
         }
 
-        let extracted = self
+        let (extracted, verified) = self
             .extractor
-            .ensure_driver_extracted()
+            .ensure_driver_extracted_verified()
             .map_err(|e| format!("Failed to extract bundled driver: {e}"))?;
-        let extracted_str = self.verify_on_disk_before_start(&extracted)?;
+        let extracted_str = if verified {
+            validate_service_binary_path(&extracted.to_string_lossy())?
+        } else {
+            self.verify_on_disk_before_start(&extracted)?
+        };
 
         if self.service_registration_needs_repair(&extracted_str)? {
             self.register_service_at(&extracted_str)?;
@@ -593,10 +535,19 @@ impl DriverService for PreySenseDriverService {
         st.ownership = match start_result {
             Ok(ownership) => ownership,
             Err(start_err) if is_missing_driver_binary_error(&start_err) => {
-                let re_extracted = self.extractor.ensure_driver_extracted().map_err(|e| {
-                    format!("Failed to re-extract bundled driver after ERROR_FILE_NOT_FOUND: {e}")
-                })?;
-                let re_str = self.verify_on_disk_before_start(&re_extracted)?;
+                let (re_extracted, re_verified) = self
+                    .extractor
+                    .ensure_driver_extracted_verified()
+                    .map_err(|e| {
+                        format!(
+                            "Failed to re-extract bundled driver after ERROR_FILE_NOT_FOUND: {e}"
+                        )
+                    })?;
+                let re_str = if re_verified {
+                    validate_service_binary_path(&re_extracted.to_string_lossy())?
+                } else {
+                    self.verify_on_disk_before_start(&re_extracted)?
+                };
                 self.register_service_at(&re_str)?;
 
                 try_driver_lock(&self.ops)?

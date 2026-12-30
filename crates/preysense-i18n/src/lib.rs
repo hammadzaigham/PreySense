@@ -266,7 +266,8 @@ pub fn format_watts(locale: Locale, watts: Option<f64>) -> String {
     if sep != '.'
         && let Some(dot) = text.find('.')
     {
-        text.replace_range(dot..=dot, &sep.to_string());
+        let mut buf = [0u8; 4];
+        text.replace_range(dot..=dot, sep.encode_utf8(&mut buf));
     }
     text
 }
@@ -329,7 +330,8 @@ pub fn format_temperature_precise(
     if sep != '.'
         && let Some(dot) = text.find('.')
     {
-        text.replace_range(dot..=dot, &sep.to_string());
+        let mut buf = [0u8; 4];
+        text.replace_range(dot..=dot, sep.encode_utf8(&mut buf));
     }
     text
 }
@@ -365,8 +367,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_seven_locales_have_1092_keys_and_parity() {
-        assert_eq!(KEY_COUNT, 1092);
+    fn all_seven_locales_have_1095_keys_and_parity() {
+        assert_eq!(KEY_COUNT, 1095);
         assert_eq!(KEYS.len(), KEY_COUNT);
         assert_eq!(Locale::ALL.len(), SUPPORTED_LOCALES.len());
 

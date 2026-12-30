@@ -21,7 +21,7 @@ pub const DEFAULT_MODE_COOLDOWN_MS: i64 = 350;
 pub const DEFAULT_BRIGHTNESS_COOLDOWN_MS: i64 = 150;
 
 pub const fn is_supported_mode(mode: u8) -> bool {
-    matches!(mode, 0x00 | 0x01 | 0x04 | 0x05 | 0x06)
+    PowerMode::from_wmi_byte(mode).is_some()
 }
 
 /// Parses Acer WMI `GetGamingMiscSetting(0x000A)` bitmask byte `((output >> 8) & 0xFF)`

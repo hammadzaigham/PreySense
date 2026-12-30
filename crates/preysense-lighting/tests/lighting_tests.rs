@@ -213,8 +213,8 @@ fn all_registered_effects_have_unique_ids_valid_categories_and_render_cleanly() 
     let three_zone = EffectRegistry::three_zone_ids();
     let previews = EffectRegistry::hardware_preview_ids();
 
-    assert!(!three_zone.contains(&"nitro-collision"));
-    assert_eq!(three_zone.len() + 1, nitro.len());
+    assert!(three_zone.contains(&"nitro-collision"));
+    assert_eq!(three_zone.len(), nitro.len());
     assert_eq!(previews.len(), 5);
     assert_eq!(
         EffectRegistry::default_id_for_layout(LaptopLayout::Helios),
@@ -1293,4 +1293,71 @@ fn doc_bridge_roundtrips_lazily_sanitizes_and_enforces_5mb_cap() {
     ));
 
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn software_effect_direction_flags_match_instances_and_affect_output() {
+    use std::collections::BTreeSet;
+
+    let mut ids = BTreeSet::new();
+    for &id in EffectRegistry::per_key_ids() {
+        ids.insert(id);
+    }
+    for &id in EffectRegistry::nitro_ids() {
+        ids.insert(id);
+    }
+
+    let mut demo = DemoAudio::new();
+    demo.time = 0.7;
+
+    let mut render_dir = |id: &str, dir: u8| {
+        let mut fx = EffectRegistry::create(id).unwrap();
+        let mut frame = Frame::new();
+        let settings = EffectSettings {
+            direction: dir,
+            zone_count: 4,
+            ..EffectSettings::default()
+        };
+        let audio: Option<&mut dyn AudioSpectrum> = if fx.uses_audio() {
+            Some(&mut demo)
+        } else {
+            None
+        };
+        let mut ctx = EffectContext {
+            time: 0.73,
+            real_time: 0.73,
+            delta_time: 0.016,
+            settings: &settings,
+            audio,
+            presses: &[],
+            screen: None,
+        };
+        fx.render(&mut frame, &mut ctx);
+        frame
+    };
+
+    for id in ids {
+        let fx = EffectRegistry::create(id).unwrap();
+        let flags = EffectRegistry::direction_flags(id);
+        assert_eq!(
+            flags,
+            fx.direction_flags(),
+            "direction_flags mismatch between EffectRegistry and trait impl for {id}"
+        );
+        if (flags & 0x02) != 0 {
+            let left = render_dir(id, 0);
+            let right = render_dir(id, 1);
+            assert_ne!(left, right, "expected direction 0 vs 1 to differ for {id}");
+        }
+        if (flags & 0x04) != 0 {
+            let up = render_dir(id, 2);
+            let down = render_dir(id, 3);
+            assert_ne!(up, down, "expected direction 2 vs 3 to differ for {id}");
+        }
+        if (flags & 0x08) != 0 {
+            let horiz = render_dir(id, 4);
+            let vert = render_dir(id, 5);
+            assert_ne!(horiz, vert, "expected direction 4 vs 5 to differ for {id}");
+        }
+    }
 }

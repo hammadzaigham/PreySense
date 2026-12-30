@@ -111,14 +111,16 @@ pub(super) fn combo_rect(row: DipRect, min_width: f32) -> DipRect {
     )
 }
 
-pub(super) fn segment_at(row: DipRect, count: usize, pt: DipPoint) -> Option<usize> {
-    if count == 0 || !row.contains(pt) {
-        return None;
+const fn windows_mode_index(choice: WindowsPowerModeChoice) -> usize {
+    match choice {
+        WindowsPowerModeChoice::BestPowerEfficiency => 0,
+        WindowsPowerModeChoice::Balanced => 1,
+        WindowsPowerModeChoice::BestPerformance => 2,
     }
-    let tabs = SegmentedTabs::new(vec![String::new(); count]);
-    tabs.segment_rects(row)
-        .into_iter()
-        .position(|seg| seg.contains(pt))
+}
+
+pub(super) fn segment_at(row: DipRect, count: usize, pt: DipPoint) -> Option<usize> {
+    SegmentedTabs::segment_at(row, count, SpacingTokens::SEGMENTED_TAB_GAP, pt)
 }
 
 pub(super) struct DropdownPopup {
@@ -171,9 +173,7 @@ impl DropdownPopup {
     }
 }
 
-pub(super) fn slider_header(track: DipRect) -> DipRect {
-    DipRect::new(track.x, track.y - 22.0, track.width, 22.0)
-}
+pub(super) use super::common::slider_header_rect as slider_header;
 
 fn policy_warning_rect(row: DipRect) -> DipRect {
     DipRect::new(
@@ -1780,6 +1780,29 @@ impl ModeSettingsView {
         EditorViewport::new(bounds, self.body_top(), self.body_height(), self.scroll_y)
     }
 
+    pub(crate) fn sync_windows_power_mode_selection(
+        &mut self,
+        applied: bool,
+        mode: WindowsPowerModeChoice,
+        bounds: DipRect,
+    ) {
+        self.apply_windows_power_mode = applied;
+        self.windows_power_mode = mode;
+        if self.windows_power_mode_supported {
+            let l = self.layout(bounds);
+            let selected = windows_mode_index(mode);
+            SegmentedTabs::sync_selection_at(
+                &mut self.motion,
+                l.windows_choices,
+                3,
+                SpacingTokens::SEGMENTED_TAB_GAP,
+                NODE_TUNING_WINDOWS_TABS,
+                selected,
+                Instant::now(),
+            );
+        }
+    }
+
     fn sync_tab_motions(&mut self, bounds: DipRect, ctx: &HwViewContext) {
         if !self.windows_power_mode_supported {
             return;
@@ -1787,24 +1810,20 @@ impl ModeSettingsView {
         let l = self.layout(bounds);
         let dis = !(self.hardware_tuning_enabled && ctx.can_write_hardware)
             || !self.apply_windows_power_mode;
-        let mut tabs = SegmentedTabs::new(vec![String::new(); 3]);
-        tabs.selected_index = match self.windows_power_mode {
-            WindowsPowerModeChoice::BestPowerEfficiency => 0,
-            WindowsPowerModeChoice::Balanced => 1,
-            WindowsPowerModeChoice::BestPerformance => 2,
-        };
-        tabs.states = (0..3)
-            .map(|idx| InteractionState {
-                hovered: !dis && self.hover == Some(TuningHit::WindowsChoice(idx)),
-                pressed: !dis && self.pressed == Some(TuningHit::WindowsChoice(idx)),
-                disabled: dis,
-                keyboard_focused: false,
-            })
-            .collect();
-        tabs.sync_motion(
+        let selected = windows_mode_index(self.windows_power_mode);
+        let states = [0usize, 1, 2].map(|idx| InteractionState {
+            hovered: !dis && self.hover == Some(TuningHit::WindowsChoice(idx)),
+            pressed: !dis && self.pressed == Some(TuningHit::WindowsChoice(idx)),
+            disabled: dis,
+            keyboard_focused: false,
+        });
+        SegmentedTabs::sync_motion_states(
             &mut self.motion,
             l.windows_choices,
+            SpacingTokens::SEGMENTED_TAB_GAP,
             NODE_TUNING_WINDOWS_TABS,
+            selected,
+            &states,
             ctx.theme.button_main,
             &ctx.theme,
             Instant::now(),
@@ -2082,13 +2101,14 @@ impl HwViewSurface for ModeSettingsView {
                 self.dismiss_popup();
             }
         }
-        self.hover = None;
+        self.hover = self.hit(pt, &self.layout(bounds), ctx);
         self.sync_tab_motions(bounds, ctx);
         true
     }
 
     fn handle_pointer_leave(&mut self) {
         self.hover = None;
+        SegmentedTabs::cancel_segment_interactions(&mut self.motion, NODE_TUNING_WINDOWS_TABS, 3);
     }
 
     fn handle_key_down(&mut self, _vk: u16, _ctx: &HwViewContext) -> bool {
@@ -2311,24 +2331,20 @@ impl HwViewSurface for ModeSettingsView {
             }
         }
         if self.windows_power_mode_supported {
-            let win_idx = match self.windows_power_mode {
-                WindowsPowerModeChoice::BestPowerEfficiency => 0,
-                WindowsPowerModeChoice::Balanced => 1,
-                WindowsPowerModeChoice::BestPerformance => 2,
-            };
+            let win_idx = windows_mode_index(self.windows_power_mode);
             let win_labels = [
                 ctx.tr(StringKey::Windows_Power_Efficiency),
                 ctx.tr(StringKey::Balanced),
                 ctx.tr(StringKey::Windows_Power_Performance),
             ];
-            let seg_w = l.windows_choices.width / 3.0;
             for (i, label) in win_labels.into_iter().enumerate() {
-                let seg_r = DipRect::new(
-                    l.windows_choices.x + i as f32 * seg_w,
-                    l.windows_choices.y,
-                    seg_w,
-                    l.windows_choices.height,
-                );
+                let seg_r = SegmentedTabs::segment_rect_at(
+                    l.windows_choices,
+                    3,
+                    SpacingTokens::SEGMENTED_TAB_GAP,
+                    i,
+                )
+                .unwrap_or(l.windows_choices);
                 push_uia_node(
                     store,
                     root_id,
@@ -2952,20 +2968,27 @@ impl HwViewSurface for ModeSettingsView {
 
         // Mode selector card
         let mode_card = l.mode_card;
-        let mut mode_dd = self.mode_dropdown.clone();
-        mode_dd.title = ctx.tr(StringKey::Performance_Mode).to_string();
-        mode_dd.items = self
-            .available_modes
-            .iter()
-            .map(|&m| power_mode_label(m, ctx).to_string())
-            .collect();
-        mode_dd.state = state_for(
-            TuningHit::Mode,
-            !enabled || self.mode_dropdown.state.disabled,
-        );
-        if !self.embedded {
+        let mode_dd = if !self.embedded || self.mode_dropdown.popup_open {
+            let mut dd = self.mode_dropdown.clone();
+            dd.title = ctx.tr(StringKey::Performance_Mode).to_string();
+            dd.items = self
+                .available_modes
+                .iter()
+                .map(|&m| power_mode_label(m, ctx).to_string())
+                .collect();
+            dd.state = state_for(
+                TuningHit::Mode,
+                !enabled || self.mode_dropdown.state.disabled,
+            );
+            Some(dd)
+        } else {
+            None
+        };
+        if !self.embedded
+            && let Some(dd) = mode_dd.as_ref()
+        {
             canvas.fill_rounded_rect(mode_card, RadiiTokens::CARD, theme.card_bg)?;
-            mode_dd.draw_with_motion(
+            dd.draw_with_motion(
                 canvas,
                 l.mode,
                 theme,
@@ -3019,11 +3042,7 @@ impl HwViewSurface for ModeSettingsView {
                     ctx.tr(StringKey::Balanced).to_string(),
                     ctx.tr(StringKey::Windows_Power_Performance).to_string(),
                 ]);
-                wm_tabs.selected_index = match self.windows_power_mode {
-                    WindowsPowerModeChoice::BestPowerEfficiency => 0,
-                    WindowsPowerModeChoice::Balanced => 1,
-                    WindowsPowerModeChoice::BestPerformance => 2,
-                };
+                wm_tabs.selected_index = windows_mode_index(self.windows_power_mode);
                 wm_tabs.states = (0..3)
                     .map(|i| {
                         state_for(
@@ -3701,17 +3720,14 @@ impl HwViewSurface for ModeSettingsView {
                 NODE_MODE_POPUP
             };
             let progress = self.motion.popup_progress(node, true);
-            popup.draw_animated(
-                canvas,
-                ctx,
-                if self.boost_open {
-                    boost_dropdown.as_ref().unwrap_or(&mode_dd)
-                } else {
-                    &mode_dd
-                },
-                hover,
-                progress,
-            )?;
+            let popup_dd = if self.boost_open {
+                boost_dropdown.as_ref().or(mode_dd.as_ref())
+            } else {
+                mode_dd.as_ref()
+            };
+            if let Some(dd) = popup_dd {
+                popup.draw_animated(canvas, ctx, dd, hover, progress)?;
+            }
         }
         let tip_p = self.tooltip_motion.progress(&self.motion);
         let active_tip = self.tooltip_motion.active_key().or(self.last_warning_tip);

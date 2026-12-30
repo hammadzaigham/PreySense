@@ -148,6 +148,9 @@ pub trait NvmlApi: Send + fmt::Debug {
     fn get_gpu_utilization(&mut self, device: usize) -> Option<u32>;
     fn get_temperature_c(&mut self, device: usize) -> Option<u32>;
     fn get_vbios_version(&mut self, device: usize) -> Option<String>;
+    /// Marks that the caller just verified passive D0 power state for the immediately
+    /// following call so production APIs can skip a duplicate uncached CfgMgr32 probe.
+    fn set_power_verified(&mut self, _verified: bool) {}
 }
 
 #[repr(C)]
@@ -170,6 +173,7 @@ pub struct WindowsNvmlApi {
     lib: Option<SafeLibrary>,
     device: Option<usize>,
     initialized: bool,
+    power_verified: bool,
     fn_init: Option<unsafe extern "C" fn() -> i32>,
     fn_shutdown: Option<unsafe extern "C" fn() -> i32>,
     fn_handle_by_index: Option<unsafe extern "C" fn(u32, *mut usize) -> i32>,
@@ -205,6 +209,7 @@ impl WindowsNvmlApi {
             lib: None,
             device: None,
             initialized: false,
+            power_verified: false,
             fn_init: None,
             fn_shutdown: None,
             fn_handle_by_index: None,
@@ -224,7 +229,10 @@ impl WindowsNvmlApi {
     // The public low-level trait can also be used without NvmlManager. Do not
     // pass caller-supplied opaque handles to NVML unless we resolved them.
     fn check_device(&self, device: usize) -> Option<()> {
-        (self.initialized && self.device == Some(device) && native_nvidia_awake()).then_some(())
+        (self.initialized
+            && self.device == Some(device)
+            && (self.power_verified || native_nvidia_awake()))
+        .then_some(())
     }
 
     fn ensure_loaded(&mut self) -> Result<(), i32> {
@@ -274,6 +282,10 @@ impl Drop for WindowsNvmlApi {
 }
 
 impl NvmlApi for WindowsNvmlApi {
+    fn set_power_verified(&mut self, verified: bool) {
+        self.power_verified = verified;
+    }
+
     fn init(&mut self) -> Result<(), i32> {
         if self.initialized {
             return Ok(());
@@ -425,6 +437,9 @@ struct NvmlManagerState<A: NvmlApi> {
     api: A,
     initialized: bool,
     cached_device: Option<(u32, usize)>,
+    cached_vbios: Option<(usize, String)>,
+    cached_default_limit_mw: Option<(usize, Option<u32>)>,
+    cached_power_range_mw: Option<(usize, Option<(u32, u32)>)>,
 }
 
 #[derive(Default)]
@@ -436,6 +451,9 @@ struct Leases {
 impl<A: NvmlApi> NvmlManagerState<A> {
     fn shutdown(&mut self) {
         self.cached_device = None;
+        self.cached_vbios = None;
+        self.cached_default_limit_mw = None;
+        self.cached_power_range_mw = None;
         if std::mem::take(&mut self.initialized) {
             self.api.shutdown();
         }
@@ -467,6 +485,9 @@ impl<A: NvmlApi> NvmlManager<A> {
                 api,
                 initialized: false,
                 cached_device: None,
+                cached_vbios: None,
+                cached_default_limit_mw: None,
+                cached_power_range_mw: None,
             }),
             leases: Mutex::default(),
         }
@@ -621,6 +642,15 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
         let mut access = self.manager.access()?;
         self.check_power()?;
         let st = access.state.as_mut()?;
+        struct PowerVerifiedGuard<'a, A: NvmlApi>(&'a mut NvmlManagerState<A>);
+        impl<A: NvmlApi> Drop for PowerVerifiedGuard<'_, A> {
+            fn drop(&mut self) {
+                self.0.api.set_power_verified(false);
+            }
+        }
+        st.api.set_power_verified(true);
+        let guard = PowerVerifiedGuard(st);
+        let st = &mut *guard.0;
         let dev = NvmlManager::resolve_device_locked(st, gpu_index)?;
         self.check_power()?;
         let temp_celsius = st.api.get_temperature_c(dev).map(|v| v as i32);
@@ -645,19 +675,29 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
             .get_enforced_power_limit_mw(dev)
             .filter(|&mw| mw > 0 && mw <= 600_000)
             .map(|mw| mw as f32 / 1000.0);
-        self.check_power()?;
-        let default_limit_watts = st
-            .api
-            .get_default_power_limit_mw(dev)
-            .and_then(GpuPowerBaseline::from_milliwatts);
-        self.check_power()?;
-        let power_range_watts =
-            st.api
-                .get_power_limit_constraints_mw(dev)
-                .map(|(min_mw, max_mw)| NvmlPowerRangeWatts {
-                    min_watts: min_mw as f64 / 1000.0,
-                    max_watts: max_mw as f64 / 1000.0,
-                });
+        let default_limit_mw = match st.cached_default_limit_mw {
+            Some((cached_dev, val)) if cached_dev == dev => val,
+            _ => {
+                self.check_power()?;
+                let val = st.api.get_default_power_limit_mw(dev);
+                st.cached_default_limit_mw = Some((dev, val));
+                val
+            }
+        };
+        let default_limit_watts = default_limit_mw.and_then(GpuPowerBaseline::from_milliwatts);
+        let power_range_mw = match st.cached_power_range_mw {
+            Some((cached_dev, val)) if cached_dev == dev => val,
+            _ => {
+                self.check_power()?;
+                let val = st.api.get_power_limit_constraints_mw(dev);
+                st.cached_power_range_mw = Some((dev, val));
+                val
+            }
+        };
+        let power_range_watts = power_range_mw.map(|(min_mw, max_mw)| NvmlPowerRangeWatts {
+            min_watts: min_mw as f64 / 1000.0,
+            max_watts: max_mw as f64 / 1000.0,
+        });
         self.check_power()?;
         let memory_info = st.api.get_memory_info_bytes(dev).map(|(used, total)| {
             const MB: u64 = 1024 * 1024;
@@ -668,8 +708,17 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
         });
         self.check_power()?;
         let throttle_reasons = st.api.get_throttle_reasons(dev);
-        self.check_power()?;
-        let vbios_version = st.api.get_vbios_version(dev);
+        let vbios_version = match st.cached_vbios {
+            Some((cached_dev, ref v)) if cached_dev == dev => Some(v.clone()),
+            _ => {
+                self.check_power()?;
+                let v = st.api.get_vbios_version(dev);
+                if let Some(ref s) = v {
+                    st.cached_vbios = Some((dev, s.clone()));
+                }
+                v
+            }
+        };
 
         let sample = NvmlTelemetrySample {
             temp_celsius,

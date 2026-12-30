@@ -343,11 +343,11 @@ impl AppRuntimeCore {
             });
             let skip_restore = transition == Transition::Restore
                 && next.windows.is_none()
-                && (!mode_applies_windows
-                    || matches!(
-                        prev.windows,
-                        None | Some(preysense_config::schema::WindowsPowerMode::Unchanged)
-                    ));
+                && matches!(
+                    prev.windows,
+                    None | Some(preysense_config::schema::WindowsPowerMode::Unchanged)
+                );
+            let _ = mode_applies_windows;
             if skip_restore {
                 self.game_windows_pending = false;
                 self.session_applied.windows = next.windows;
@@ -636,6 +636,8 @@ impl AppRuntimeCore {
                         Some(win_mode),
                         self.live_mode_power_source(),
                     );
+                } else if self.session_applied.windows.is_some() {
+                    let _ = windows_power::apply(mode, None, self.live_mode_power_source());
                 }
             }
             let request = policy(Overrides::default());

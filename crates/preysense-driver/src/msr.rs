@@ -736,9 +736,15 @@ impl CpuTelemetryReader {
         let mut has_p = false;
         let mut has_e = false;
 
+        let Ok(mut cores) = self.per_processor.lock() else {
+            return (None, None, None, None);
+        };
+        if cores.len() < logical_count {
+            cores.resize(logical_count, ProcessorFrequencyState::default());
+        }
         for core in 0..logical_count {
             let Some((sample, is_e)) =
-                self.sample_frequency_core(backend, core, include_effective, ref_clock)
+                self.sample_frequency_core(backend, core, include_effective, ref_clock, &mut cores)
             else {
                 continue;
             };
@@ -756,6 +762,7 @@ impl CpuTelemetryReader {
                 }
             }
         }
+        drop(cores);
 
         (
             has_p.then_some(p_active),
@@ -771,6 +778,7 @@ impl CpuTelemetryReader {
         logical_processor: usize,
         include_effective: bool,
         ref_clock: f64,
+        cores: &mut [ProcessorFrequencyState],
     ) -> Option<(FrequencySample, bool)> {
         let pin = ThreadAffinityScope::pin(Some(logical_processor));
         if !pin.is_pinned() {
@@ -787,10 +795,6 @@ impl CpuTelemetryReader {
         drop(pin);
 
         let now_ns = self.clock.monotonic_nanos();
-        let mut cores = self.per_processor.lock().ok()?;
-        if cores.len() <= logical_processor {
-            cores.resize(logical_processor + 1, ProcessorFrequencyState::default());
-        }
         let state = &mut cores[logical_processor];
         let Some(prev_ns) = state.last_timestamp_ns else {
             *state = ProcessorFrequencyState {
@@ -1385,7 +1389,11 @@ impl CpuPowerLimitController {
             orig2 = r2;
         }
 
-        let tau_encoded = Self::encode_tau(tau_seconds, units);
+        let tau_encoded = if tau_seconds > 0.0 {
+            Self::encode_tau(tau_seconds, units)
+        } else {
+            0
+        };
 
         if !skip_msr {
             let pl1_raw = (msr_pl1 as f64 / power_unit).round_ties_even() as i64;
@@ -1407,10 +1415,15 @@ impl CpuPowerLimitController {
             let mut target = orig_msr & !MSR_610_WRITABLE_MASK;
             let c1 = orig_msr & MSR_610_PL1_CLAMP_BIT;
             let c2 = orig_msr & MSR_610_PL2_CLAMP_BIT;
+            let time_bits = if tau_encoded != 0 {
+                ((tau_encoded as u64) & 0x7F) << MSR_610_PL1_TIME_SHIFT
+            } else {
+                orig_msr & MSR_610_PL1_TIME_MASK
+            };
             target |= ((pl1_raw as u64) & MSR_610_PL1_POWER_MASK)
                 | MSR_610_PL1_ENABLE_BIT
                 | c1
-                | (((tau_encoded as u64) & 0x7F) << MSR_610_PL1_TIME_SHIFT);
+                | time_bits;
             target |= (((pl2_raw as u64) & 0x7FFF) << MSR_610_PL2_POWER_SHIFT) | c2;
             if pl2_enable {
                 target |= MSR_610_PL2_ENABLE_BIT;
@@ -2466,6 +2479,7 @@ impl CpuAdvancedTuning {
 
     fn wait_mailbox_idle(backend: &dyn CpuDriverBackend) -> Result<u64, String> {
         let started = Instant::now();
+        let mut spins = 0u32;
         loop {
             let value = backend
                 .read_msr(Self::MAILBOX_MSR)
@@ -2476,7 +2490,14 @@ impl CpuAdvancedTuning {
             if started.elapsed() >= Self::MAILBOX_WAIT_IDLE_TIMEOUT {
                 return Err("The Intel OC mailbox did not become idle.".to_string());
             }
-            std::hint::spin_loop();
+            spins = spins.saturating_add(1);
+            if spins < 4 {
+                std::hint::spin_loop();
+            } else if spins < 16 {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(std::time::Duration::from_micros(250));
+            }
         }
     }
 

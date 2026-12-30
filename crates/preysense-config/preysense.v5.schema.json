@@ -45,6 +45,16 @@
     "Lighting": {
       "$ref": "#/$defs/LightingSection"
     },
+    "DiscoveryHints": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/EcDiscoveryCache"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "AdvancedCpuTuning": {
       "oneOf": [
         {
@@ -134,7 +144,7 @@
             "Paper",
             "Custom"
           ],
-          "default": "Graphite"
+          "default": "Glass"
         },
         "AccentMode": {
           "type": "string",

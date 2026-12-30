@@ -2349,13 +2349,12 @@ impl FanCurveView {
         let now = Instant::now();
         let l = self.layout(bounds);
         let dis_modes = !ctx.can_write_hardware;
-        let mut tabs = SegmentedTabs::new(vec![String::new(); 3]);
-        tabs.selected_index = match self.fan_mode {
+        let selected = match self.fan_mode {
             FanControlMode::Auto => 0,
             FanControlMode::Max => 1,
             FanControlMode::Custom => 2,
         };
-        tabs.states = [
+        let states = [
             FanControlMode::Auto,
             FanControlMode::Max,
             FanControlMode::Custom,
@@ -2365,12 +2364,14 @@ impl FanCurveView {
             pressed: !dis_modes && self.pressed == Some(FanHit::Mode(m)),
             disabled: dis_modes,
             keyboard_focused: false,
-        })
-        .to_vec();
-        tabs.sync_motion(
+        });
+        SegmentedTabs::sync_motion_states(
             &mut self.motion,
             l.modes,
+            SpacingTokens::SEGMENTED_TAB_GAP,
             NODE_FAN_MODE_TABS,
+            selected,
+            &states,
             ctx.theme.button_main,
             &ctx.theme,
             now,
@@ -2665,7 +2666,7 @@ impl HwViewSurface for FanCurveView {
             // Changing method can resize the popup and move the switch away from the pointer.
             self.handle_pointer_move(pt, bounds, ctx);
         } else {
-            self.hover = None;
+            self.hover = self.hit(pt, &self.layout(bounds), ctx);
         }
         self.sync_tab_motions(bounds, ctx);
         true
@@ -2673,6 +2674,8 @@ impl HwViewSurface for FanCurveView {
 
     fn handle_pointer_leave(&mut self) {
         self.motion.cancel_node(NODE_FAN_METHOD_SW);
+        SegmentedTabs::cancel_segment_interactions(&mut self.motion, NODE_FAN_MODE_TABS, 3);
+        SegmentedTabs::cancel_segment_interactions(&mut self.motion, NODE_FAN_SENSOR_TABS, 2);
         self.hover = None;
     }
 

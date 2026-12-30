@@ -276,7 +276,7 @@ const fn is_passively_asleep(power_state: Option<i32>) -> bool {
 }
 
 fn is_nvidia_adapter(gpu: &str) -> bool {
-    gpu.to_ascii_uppercase().contains("NVIDIA")
+    preysense_defs::contains_ignore_ascii_case(gpu, "NVIDIA")
 }
 
 fn is_non_nvidia_adapter(gpu: &str) -> bool {

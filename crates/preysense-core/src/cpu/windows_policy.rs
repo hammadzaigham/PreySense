@@ -482,7 +482,11 @@ impl WindowsProcessorPolicy {
         restore_matching(
             store,
             &mut state,
-            |s| s == MAX_FREQUENCY_GUID || s == MAX_FREQUENCY_CLASS1_GUID,
+            |s| {
+                s == MAX_FREQUENCY_GUID
+                    || s == MAX_FREQUENCY_CLASS1_GUID
+                    || s == MAX_FREQUENCY_CLASS2_GUID
+            },
             &mut success,
             &mut readback_verified,
             &mut observed_override,

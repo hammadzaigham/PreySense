@@ -1481,8 +1481,31 @@ impl OverlaySettingsView {
         self.text_opacity_slider.title = ctx.tr(StringKey::Text_Opacity).to_string();
     }
 
-    fn sync_switch_motions(&mut self, ctx: &HwViewContext) {
+    fn sync_switch_motions(&mut self, bounds: DipRect, ctx: &HwViewContext) {
         let now = Instant::now();
+        let layout = Layout::new(self, bounds);
+        let tab_selected = match self.tab {
+            Tab::Design => 0,
+            Tab::Appearance => 1,
+            Tab::Metrics => 2,
+        };
+        let tab_states = [Tab::Design, Tab::Appearance, Tab::Metrics].map(|t| InteractionState {
+            hovered: self.hover == Some(Target::Tab(t)),
+            pressed: self.pressed == Some(Target::Tab(t)),
+            disabled: false,
+            keyboard_focused: false,
+        });
+        SegmentedTabs::sync_motion_states(
+            &mut self.popup_motion,
+            layout.tabs,
+            0.0,
+            0x3800,
+            tab_selected,
+            &tab_states,
+            ctx.theme.button_main,
+            &ctx.theme,
+            now,
+        );
         let show_fps = RectangularSwitch {
             checked: self.show_fps,
             on_text: None,
@@ -1552,7 +1575,7 @@ impl HwViewSurface for OverlaySettingsView {
         let prev = std::mem::replace(&mut self.hover, next);
         let changed = prev != next;
         if changed {
-            self.sync_switch_motions(ctx);
+            self.sync_switch_motions(bounds, ctx);
         }
         changed
     }
@@ -1592,7 +1615,7 @@ impl HwViewSurface for OverlaySettingsView {
             self.drag_start = self.slider(i).committed_value;
             self.drag(i, pt.x, bounds);
         }
-        self.sync_switch_motions(ctx);
+        self.sync_switch_motions(bounds, ctx);
         was_editing || self.pressed.is_some()
     }
 
@@ -1612,13 +1635,13 @@ impl HwViewSurface for OverlaySettingsView {
         if let Target::Slider(i) = target {
             self.drag(i, pt.x, bounds);
         } else if self.hit(pt, bounds) != Some(target) {
-            self.sync_switch_motions(ctx);
+            self.sync_switch_motions(bounds, ctx);
             return true;
         }
         if !matches!(target, Target::Offset(_)) {
             self.activate(target);
         }
-        self.sync_switch_motions(ctx);
+        self.sync_switch_motions(bounds, ctx);
         true
     }
 
@@ -1667,12 +1690,12 @@ impl HwViewSurface for OverlaySettingsView {
 
     fn cancel_pointer(&mut self) {
         self.dismiss();
-        self.popup_motion.clear_all();
     }
 
     fn on_hidden(&mut self) {
         self.finish_offset_edit();
         self.cancel_pointer();
+        self.popup_motion.clear_all();
     }
 
     fn handle_mouse_wheel(
@@ -1770,7 +1793,11 @@ impl HwViewSurface for OverlaySettingsView {
 
 impl OverlaySettingsView {
     fn tab_names(ctx: &HwViewContext) -> [&'static str; 3] {
-        ["Design", "Appearance", ctx.tr(StringKey::Metrics)]
+        [
+            ctx.tr(StringKey::Overlay_Tab_Design),
+            ctx.tr(StringKey::Overlay_Tab_Appearance),
+            ctx.tr(StringKey::Metrics),
+        ]
     }
 
     pub(super) fn register_children(
@@ -2164,7 +2191,7 @@ impl OverlaySettingsView {
                 super::common::draw_section_heading(
                     canvas,
                     layout.palette_header,
-                    "Studio Palette",
+                    ctx.tr(StringKey::Overlay_Studio_Palette),
                     theme,
                     locale,
                 )?;

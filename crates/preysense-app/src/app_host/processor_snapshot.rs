@@ -213,12 +213,16 @@ impl AppRuntimeCore {
         let id = RequestId(self.next_request_id);
         self.next_request_id = self.next_request_id.wrapping_add(1);
         let mut snapshot = self.session_policy.clone();
+        let usb_c_pd_active = self.usb_c_pd_active;
         let policy_gen = self.session_policy_gen;
         self.policy_write_gen.store(policy_gen, Ordering::Release);
         let policy_lock = Arc::clone(&self.policy_write_lock);
         let policy_write_gen = Arc::clone(&self.policy_write_gen);
         self.mode_policy_rx = Some(runtime.transaction(move |rt| {
-            let source = rt.coordinator().backend().power_source();
+            let source = effective_mode_power_source(
+                rt.coordinator().backend().power_source(),
+                usb_c_pd_active,
+            );
             if mode.requires_ac() && source != PowerSourceKind::Ac {
                 return PolicyReport {
                     mode,
@@ -253,38 +257,14 @@ impl AppRuntimeCore {
                 if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
                     None
                 } else {
-                    Some(
-                        match res
-                            .detail
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            Some(detail) => {
-                                format!("{:?}: {}", res.outcome, sanitize_local_text(detail))
-                            }
-                            None => format!("{:?}", res.outcome),
-                        },
-                    )
+                    Some(format_command_issue(res.outcome, res.detail.as_deref()))
                 }
             } else {
                 let res = rt.restore_cpu_power_limits(id);
                 if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
                     None
                 } else {
-                    Some(
-                        match res
-                            .detail
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                        {
-                            Some(detail) => {
-                                format!("{:?}: {}", res.outcome, sanitize_local_text(detail))
-                            }
-                            None => format!("{:?}", res.outcome),
-                        },
-                    )
+                    Some(format_command_issue(res.outcome, res.detail.as_deref()))
                 }
             };
             if limits_only {

@@ -12,10 +12,8 @@ use std::time::Duration;
 
 use crate::hotkey_codes::HotkeyTransportSource;
 use preysense_platform::hid::{
-    ACER_EC_HARDWARE_ID, HidDevice, HidDeviceInfo, HidFilter, HidReportSource, HotkeyKind,
-    classify_report, enumerate_hid_devices, is_chicony_special_key_caps,
-    is_chicony_special_key_path, is_nitro_special_key_caps, is_nitro_special_key_path,
-    is_windows_exclusive_hid_path,
+    HidDevice, HidDeviceInfo, HidFilter, HidReportSource, HotkeyKind, classify_report,
+    enumerate_hid_devices,
 };
 use preysense_platform::power::AsyncChangeSignal;
 use preysense_platform::windows::Win32::Foundation::{ERROR_IO_PENDING, HANDLE, WAIT_OBJECT_0};
@@ -33,28 +31,7 @@ use crate::hotkey_codes::HotkeyCoordinator;
 const MAX_READERS: usize = 63;
 
 fn source(info: &HidDeviceInfo) -> Option<HidReportSource> {
-    if info.is_windows_exclusive || is_windows_exclusive_hid_path(&info.path) {
-        return None;
-    }
-    let upper = info.path.to_ascii_uppercase();
-    let nitro = is_nitro_special_key_caps(info.usage_page, info.usage, info.input_report_len);
-    if upper.contains(ACER_EC_HARDWARE_ID) {
-        // COL08 is wireless radio. Some EC collections have Nitro caps.
-        if upper.contains("COL08") || info.input_report_len < 2 {
-            return None;
-        }
-        return Some(if nitro {
-            HidReportSource::NitroSpecialKey
-        } else {
-            HidReportSource::AcerEc
-        });
-    }
-    if is_chicony_special_key_path(&info.path)
-        && is_chicony_special_key_caps(info.usage_page, info.input_report_len)
-    {
-        return Some(HidReportSource::ChiconyModeKey);
-    }
-    (nitro && is_nitro_special_key_path(&info.path)).then_some(HidReportSource::NitroSpecialKey)
+    super::turbo_key_watcher::classify_hid_source_for_input_loop(info)
 }
 
 pub trait HidInputLoopTransport: Send + 'static {

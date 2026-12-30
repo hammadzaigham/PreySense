@@ -478,10 +478,10 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
         let snapshot = self
             .backend
             .sample_telemetry(self.state.telemetry_demand, now);
-        self.state.latest_telemetry = Some(snapshot.clone());
         let _ = self
             .event_tx
             .try_send(HardwareEvent::TelemetryUpdated(Box::new(snapshot.clone())));
+        self.state.latest_telemetry = Some(snapshot.clone());
         Some(snapshot)
     }
 

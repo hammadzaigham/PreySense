@@ -636,14 +636,7 @@ fn gallery_content_height(visible_count: usize, cols: usize, tile_h: f32) -> f32
     rows as f32 * tile_h + rows.saturating_sub(1) as f32 * GALLERY_TILE_GAP
 }
 
-fn title_bar_rect(bounds: DipRect) -> DipRect {
-    DipRect::new(
-        bounds.x,
-        bounds.y,
-        bounds.width,
-        SpacingTokens::TITLE_BAR_HEIGHT,
-    )
-}
+use super::common::title_bar_rect;
 
 fn settings_gear_hit_rect(bar: DipRect) -> DipRect {
     super::common::title_bar_settings_gear_rect(bar)
@@ -1606,6 +1599,7 @@ impl KeyboardLightingView {
             speed,
             auto_color: self.auto_color,
             zone_count: self.keyboard_canvas.zone_count as usize,
+            direction: self.keyboard_direction,
         }
     }
 
@@ -1676,12 +1670,16 @@ impl KeyboardLightingView {
     }
 
     pub fn keyboard_lighting_directions(&self) -> Vec<(u8, StringKey)> {
-        if self.is_mode_effect()
-            || !matches!(self.active_effect, KeyboardEffectKind::HardwareNative { .. })
-        {
+        if self.is_mode_effect() || self.selected_effect_id.eq_ignore_ascii_case("animation") {
             return Vec::new();
         }
-        direction_options_for_flags(self.keyboard_direction_flags(&self.selected_effect_id))
+        let flags = match self.active_effect {
+            KeyboardEffectKind::HardwareNative { .. } => {
+                self.keyboard_direction_flags(&self.selected_effect_id)
+            }
+            _ => EffectRegistry::direction_flags(&self.selected_effect_id),
+        };
+        direction_options_for_flags(flags)
     }
 
     pub fn show_keyboard_direction_selector(&self) -> bool {
@@ -3879,7 +3877,11 @@ impl KeyboardLightingView {
         let Some(opt) = self.selected_secondary_mode(tab) else {
             return Vec::new();
         };
-        if opt.kind != SecondaryLightingModeKind::DeviceMode || !opt.supports_direction {
+        if !matches!(
+            opt.kind,
+            SecondaryLightingModeKind::DeviceMode | SecondaryLightingModeKind::SoftwareEffect
+        ) || !opt.supports_direction
+        {
             return Vec::new();
         }
         direction_options_for_flags(opt.direction_flags)
@@ -3951,6 +3953,8 @@ impl KeyboardLightingView {
             return false;
         };
         self.secondary_devices[dev_idx].direction = direction;
+        self.secondary_preview.direction = direction;
+        self.secondary_preview.invalidate_cached_frame();
         self.secondary_direction_popup_open = false;
         self.secondary_direction_popup_scroll_y = 0.0;
         self.pending_actions
@@ -3988,6 +3992,7 @@ impl KeyboardLightingView {
         }
         self.sync_secondary_speed_slider();
         let dev = &self.secondary_devices[idx];
+        self.secondary_preview.direction = dev.direction;
         self.secondary_off = self.secondary_off_by_device[idx];
         let (is_follow_mode, software_id, fallback_mode) = match self.selected_secondary_mode(self.editor.device_tab) {
             Some(opt) => (
@@ -4340,13 +4345,9 @@ impl KeyboardLightingView {
                     LightingWorkspaceTab::Animations if show_anim => 2,
                     LightingWorkspaceTab::Animations => 0,
                 };
-                let ws_tabs = SegmentedTabs {
-                    labels: vec![String::new(); count],
-                    selected_index,
-                    gap_dip: 0.0,
-                    states: vec![Default::default(); count],
-                };
-                if let Some(target_x) = ws_tabs.underline_x_for(ws_rect, selected_index) {
+                if let Some(target_x) =
+                    SegmentedTabs::underline_x_at(ws_rect, count, 0.0, selected_index)
+                {
                     self.popup_motion.sync_tab_selection(
                         NODE_LIGHTING_WORKSPACE_TABS,
                         selected_index,
@@ -5462,25 +5463,24 @@ impl KeyboardLightingView {
             } else {
                 &["Lighting.TabLighting", "Lighting.TabGallery"]
             };
-            let mut ws_tabs = SegmentedTabs {
-                labels: vec![String::new(); ws_ids.len()],
-                selected_index: match self.editor.workspace_tab {
-                    LightingWorkspaceTab::Lighting => 0,
-                    LightingWorkspaceTab::EffectGallery => 1,
-                    LightingWorkspaceTab::Animations if show_anim => 2,
-                    LightingWorkspaceTab::Animations => 0,
-                },
-                gap_dip: 0.0,
-                states: vec![Default::default(); ws_ids.len()],
-            };
-            for (i, id) in ws_ids.iter().enumerate() {
-                ws_tabs.states[i].hovered = self.hovered_id == Some(id);
-                ws_tabs.states[i].pressed = self.pressed_id == Some(id);
+            let mut states = [InteractionState::default(); 3];
+            for (slot, id) in states.iter_mut().zip(ws_ids.iter()) {
+                slot.hovered = self.hovered_id == Some(id);
+                slot.pressed = self.pressed_id == Some(id);
             }
-            ws_tabs.sync_motion(
+            let selected_index = match self.editor.workspace_tab {
+                LightingWorkspaceTab::Lighting => 0,
+                LightingWorkspaceTab::EffectGallery => 1,
+                LightingWorkspaceTab::Animations if show_anim => 2,
+                LightingWorkspaceTab::Animations => 0,
+            };
+            SegmentedTabs::sync_motion_states(
                 &mut self.popup_motion,
                 ws_rect,
+                0.0,
                 NODE_LIGHTING_WORKSPACE_TABS,
+                selected_index,
+                &states[..ws_ids.len()],
                 Rgba::TRANSPARENT,
                 &ctx.theme,
                 now,
@@ -5653,11 +5653,11 @@ impl HwViewSurface for KeyboardLightingView {
         self.hovered_add_swatch = false;
         self.close_all_popups();
         self.keyboard_canvas.end_drag();
-        self.popup_motion.clear_all();
     }
 
     fn on_hidden(&mut self) {
         self.cancel_pointer();
+        self.popup_motion.clear_all();
         self.set_preview_active(false);
     }
 
@@ -8694,16 +8694,8 @@ impl HwViewSurface for KeyboardLightingView {
                     } else {
                         &["Lighting.TabLighting", "Lighting.TabGallery"]
                     };
-                    let ws_tabs = SegmentedTabs {
-                        labels: vec![String::new(); ws_ids.len()],
-                        selected_index: 0,
-                        gap_dip: 0.0,
-                        states: vec![Default::default(); ws_ids.len()],
-                    };
-                    for (rect, &id) in ws_tabs.segment_rects(ws_rect).into_iter().zip(ws_ids) {
-                        if rect.contains(pt) {
-                            next_hover = Some(id);
-                        }
+                    if let Some(idx) = SegmentedTabs::segment_at(ws_rect, ws_ids.len(), 0.0, pt) {
+                        next_hover = Some(ws_ids[idx]);
                     }
                 }
                 if next_hover.is_none() {
@@ -9596,18 +9588,10 @@ impl HwViewSurface for KeyboardLightingView {
                     LightingWorkspaceTab::EffectGallery,
                 ]
             };
-            let ws_tabs = SegmentedTabs {
-                labels: vec![String::new(); ws_targets.len()],
-                selected_index: 0,
-                gap_dip: 0.0,
-                states: vec![Default::default(); ws_targets.len()],
-            };
-            for (rect, &tab) in ws_tabs.segment_rects(ws_rect).into_iter().zip(ws_targets) {
-                if rect.contains(pt) {
-                    self.select_workspace_tab(tab);
-                    self.sync_tab_motions(bounds, ctx);
-                    return true;
-                }
+            if let Some(idx) = SegmentedTabs::segment_at(ws_rect, ws_targets.len(), 0.0, pt) {
+                self.select_workspace_tab(ws_targets[idx]);
+                self.sync_tab_motions(bounds, ctx);
+                return true;
             }
         }
 
@@ -11849,7 +11833,7 @@ mod tests {
                 + ZONE_HARDWARE_GALLERY_EFFECTS.len()
         );
         assert!(!view.filtered_gallery_ids().contains(&"custom"));
-        assert!(!view.filtered_gallery_ids().contains(&"nitro-collision"));
+        assert!(view.filtered_gallery_ids().contains(&"nitro-collision"));
         assert!(!view.filtered_gallery_ids().contains(&"pat-plasma"));
         for &(hw_id, _, _, _) in ZONE_HARDWARE_GALLERY_EFFECTS {
             let mut thumb = EffectThumbnail::new(hw_id, ThumbnailTopology::ThreeZone);
@@ -13200,7 +13184,7 @@ mod tests {
         view.select_secondary_mode_by_index(static_idx);
         assert!(view.secondary_has_color());
         view.select_secondary_mode_by_index(breathing_idx);
-        assert!(!view.secondary_has_color());
+        assert!(view.secondary_has_color());
 
         // Base Logo preserves is_base_logo, BaseLogo preview kind, label, and Breathing color.
         let base = LightingDeviceInfo {
@@ -13277,6 +13261,41 @@ mod tests {
             vec![(4, StringKey::Horizontal), (5, StringKey::Vertical)]
         );
         view.select_effect_by_index(idx_of(&view, "hw:3"));
+        assert!(!view.show_keyboard_direction_selector());
+    }
+
+    #[test]
+    fn software_effect_direction_selector_exposes_supported_directions() {
+        let mut view = KeyboardLightingView::new(0, true);
+        let idx_of = |v: &KeyboardLightingView, id: &str| {
+            v.effect_choices().iter().position(|(k, _, _)| k == id).unwrap()
+        };
+
+        // 2D directional software effect exposes all 6 options.
+        view.select_effect_by_index(idx_of(&view, "wave"));
+        assert!(view.show_keyboard_direction_selector());
+        assert_eq!(view.keyboard_lighting_directions().len(), 6);
+        view.drain_actions();
+        assert!(view.select_keyboard_direction_by_index(2)); // Up = 2
+        assert_eq!(view.keyboard_direction, 2);
+        assert_eq!(view.gallery_effect_settings().direction, 2);
+        assert_eq!(
+            view.drain_actions(),
+            [HwViewAction::SelectLightingDirection {
+                device: LightingTargetDevice::Keyboard,
+                direction: 2,
+            }]
+        );
+
+        // 1D directional software effect exposes Left/Right.
+        view.select_effect_by_index(idx_of(&view, "snake"));
+        assert_eq!(
+            view.keyboard_lighting_directions(),
+            vec![(0, StringKey::Left), (1, StringKey::Right)]
+        );
+
+        // Non-directional software effect hides the selector.
+        view.select_effect_by_index(idx_of(&view, "breathing"));
         assert!(!view.show_keyboard_direction_selector());
     }
 

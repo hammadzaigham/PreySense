@@ -715,6 +715,10 @@ impl HwViewSurface for GameDiscoveryView {
         self.pressed_browse = false;
         self.hovered_candidate = None;
         self.pressed_candidate = None;
+    }
+
+    fn on_hidden(&mut self) {
+        self.cancel_pointer();
         self.motion.clear_all();
     }
 

@@ -547,9 +547,14 @@ impl Effect for StripesEffect {
     fn category(&self) -> &str {
         EffectCategory::PATTERNS
     }
+    fn direction_flags(&self) -> u32 {
+        crate::effects::DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
+        let dir_sign = if ctx.settings.direction == 0 { -1.0 } else { 1.0 };
         for &cell in KeyGeometry::cells() {
-            let s = (KeyGeometry::x(cell) + KeyGeometry::y(cell) * 0.9) * 0.3 - ctx.time * 0.55;
+            let s = (KeyGeometry::x(cell) + KeyGeometry::y(cell) * 0.9) * 0.3
+                - dir_sign * ctx.time * 0.55;
             frame.set(
                 cell,
                 ctx.blend(
@@ -659,11 +664,15 @@ impl Effect for ChevronsEffect {
     fn category(&self) -> &str {
         EffectCategory::PATTERNS
     }
+    fn direction_flags(&self) -> u32 {
+        crate::effects::DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         let cy = cy();
+        let dir_sign = if ctx.settings.direction == 0 { -1.0 } else { 1.0 };
         for &cell in KeyGeometry::cells() {
             let s = (KeyGeometry::x(cell) - (KeyGeometry::y(cell) - cy).abs() * 1.1) * 0.28
-                - ctx.time * 0.7;
+                - dir_sign * ctx.time * 0.7;
             let band = Shaping::smooth(0.4, 0.6, Shaping::fract(s));
             frame.set(
                 cell,
@@ -782,9 +791,13 @@ impl Effect for TurningGradientEffect {
     fn category(&self) -> &str {
         EffectCategory::PATTERNS
     }
+    fn direction_flags(&self) -> u32 {
+        crate::effects::DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
-        let cos = (ctx.time * 0.45).cos();
-        let sin = (ctx.time * 0.45).sin();
+        let dir_sign = if ctx.settings.direction == 0 { -1.0 } else { 1.0 };
+        let cos = (dir_sign * ctx.time * 0.45).cos();
+        let sin = (dir_sign * ctx.time * 0.45).sin();
         let (cx, cy, kw) = (cx(), cy(), KeyGeometry::width());
         for &cell in KeyGeometry::cells() {
             let along =

@@ -125,7 +125,7 @@ impl GameDirectoryScanner {
             if is_cancelled(cancel) {
                 break;
             }
-            if is_reparse_point(root) {
+            if non_reparse_metadata(root).is_none() {
                 continue;
             }
             scan_recursive(
@@ -143,7 +143,7 @@ impl GameDirectoryScanner {
         let existing_by_dir = build_existing_dir_lookup(existing_profiles);
 
         let mut results = Vec::with_capacity(grouped_exes.len());
-        for (game_folder, mut entries) in grouped_exes {
+        for (game_folder, entries) in grouped_exes {
             if is_cancelled(cancel) {
                 break;
             }
@@ -155,22 +155,25 @@ impl GameDirectoryScanner {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
 
-            entries.sort_by(|a, b| {
-                score_executable(b, &folder_name)
-                    .cmp(&score_executable(a, &folder_name))
-                    .then_with(|| b.file_size.cmp(&a.file_size))
-                    .then_with(|| {
-                        a.full_path
-                            .to_ascii_lowercase()
-                            .cmp(&b.full_path.to_ascii_lowercase())
-                    })
+            let mut ranked: Vec<(i32, String, ExeEntry)> = entries
+                .into_iter()
+                .map(|entry| {
+                    let score = score_executable(&entry, &folder_name);
+                    let lower_path = entry.full_path.to_ascii_lowercase();
+                    (score, lower_path, entry)
+                })
+                .collect();
+            ranked.sort_by(|a, b| {
+                b.0.cmp(&a.0)
+                    .then_with(|| b.2.file_size.cmp(&a.2.file_size))
+                    .then_with(|| a.1.cmp(&b.1))
             });
 
-            let primary = entries[0].clone();
+            let primary = ranked[0].2.clone();
             let mut seen_paths = HashSet::new();
-            let mut all_paths = Vec::with_capacity(entries.len());
-            for entry in entries {
-                if seen_paths.insert(entry.full_path.to_ascii_lowercase()) {
+            let mut all_paths = Vec::with_capacity(ranked.len());
+            for (_, lower_path, entry) in ranked {
+                if seen_paths.insert(lower_path) {
                     all_paths.push(entry.full_path);
                 }
             }
@@ -230,23 +233,20 @@ fn is_excluded_directory(directory_name: &str) -> bool {
         .any(|excluded| lower == *excluded || lower.contains(excluded))
 }
 
-fn is_reparse_point(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return true;
-    };
+fn non_reparse_metadata(path: &Path) -> Option<fs::Metadata> {
+    let meta = fs::symlink_metadata(path).ok()?;
     if meta.file_type().is_symlink() {
-        return true;
+        return None;
     }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return None;
+        }
     }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    Some(meta)
 }
 
 fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
@@ -289,10 +289,7 @@ fn scan_recursive(
             return;
         }
         let path = entry.path();
-        if is_reparse_point(&path) {
-            continue;
-        }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
+        let Some(meta) = non_reparse_metadata(&path) else {
             continue;
         };
         if meta.is_dir() {

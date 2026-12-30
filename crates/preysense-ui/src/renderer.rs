@@ -1009,6 +1009,7 @@ struct AttachedSurface {
     dashed_stroke: ID2D1StrokeStyle,
     opacity_layer: Option<ID2D1Layer>,
     blur_effect: Option<Option<ID2D1Effect>>,
+    blur_scratch: Option<(u32, u32, bool, u32, u32, ID2D1Bitmap)>,
     active_layer_depth: u32,
 }
 
@@ -1238,6 +1239,7 @@ impl DashboardRenderer {
             dashed_stroke,
             opacity_layer: None,
             blur_effect: None,
+            blur_scratch: None,
             active_layer_depth: 0,
         });
         Ok(())
@@ -1412,6 +1414,7 @@ impl DashboardRenderer {
                 dashed_stroke,
                 opacity_layer: None,
                 blur_effect: None,
+                blur_scratch: None,
                 active_layer_depth: 0,
             };
             let text_cache = self.text_cache.as_mut().ok_or(RenderError::NotAttached)?;
@@ -1672,8 +1675,10 @@ impl<'a> Canvas<'a> {
                     &props,
                 )?
             };
-            if self.surface.shadow_bitmaps.len() >= 32 {
-                self.surface.shadow_bitmaps.clear();
+            if self.surface.shadow_bitmaps.len() >= 32
+                && let Some(evict) = self.surface.shadow_bitmaps.keys().next().copied()
+            {
+                self.surface.shadow_bitmaps.remove(&evict);
             }
             self.surface.shadow_bitmaps.insert(key, bitmap);
         }
@@ -1768,21 +1773,35 @@ impl<'a> Canvas<'a> {
         } else {
             D2D1_ALPHA_MODE_IGNORE
         };
-        let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: alpha_mode,
-            },
-            dpiX: self.surface.dpi.dpi_x as f32,
-            dpiY: self.surface.dpi.dpi_y as f32,
-        };
-        let size = D2D_SIZE_U {
-            width: copy_w,
-            height: copy_h,
-        };
-        // SAFETY: Allocates a transient region bitmap matching target format & DPI.
-        let Ok(snapshot) = (unsafe { self.surface.target.CreateBitmap(size, None, 0, &props) })
-        else {
+        let dpi_x_bits = (self.surface.dpi.dpi_x as f32).to_bits();
+        let dpi_y_bits = (self.surface.dpi.dpi_y as f32).to_bits();
+        let transparent = self.surface.transparent;
+        let need_new = !matches!(
+            self.surface.blur_scratch,
+            Some((w, h, tr, dx, dy, _))
+                if w >= copy_w && h >= copy_h && tr == transparent && dx == dpi_x_bits && dy == dpi_y_bits
+        );
+        if need_new {
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: alpha_mode,
+                },
+                dpiX: self.surface.dpi.dpi_x as f32,
+                dpiY: self.surface.dpi.dpi_y as f32,
+            };
+            let size = D2D_SIZE_U {
+                width: copy_w,
+                height: copy_h,
+            };
+            // SAFETY: Allocates/grows a surface-owned scratch bitmap matching target format & DPI.
+            let Ok(bmp) = (unsafe { self.surface.target.CreateBitmap(size, None, 0, &props) })
+            else {
+                return false;
+            };
+            self.surface.blur_scratch = Some((copy_w, copy_h, transparent, dpi_x_bits, dpi_y_bits, bmp));
+        }
+        let Some((_, _, _, _, _, snapshot)) = self.surface.blur_scratch.as_ref() else {
             return false;
         };
         let src = D2D_RECT_U {
@@ -1854,8 +1873,8 @@ impl<'a> Canvas<'a> {
                     )
                     .is_ok();
             if input_ok {
-                let snapshot_image: ID2D1Image = snapshot.into();
-                effect.SetInput(0, &snapshot_image, true);
+                let snapshot_image: &ID2D1Image = snapshot.into();
+                effect.SetInput(0, snapshot_image, true);
                 if let Ok(output) = effect.GetOutput()
                     && let Ok(img_brush) =
                         dc.CreateImageBrush(&output, &img_props, Some(&brush_props))
@@ -2240,8 +2259,10 @@ impl<'a> Canvas<'a> {
                 else {
                     continue;
                 };
-                if self.surface.styled_brushes.len() >= 32 {
-                    self.surface.styled_brushes.clear();
+                if self.surface.styled_brushes.len() >= 32
+                    && let Some(evict) = self.surface.styled_brushes.keys().next().copied()
+                {
+                    self.surface.styled_brushes.remove(&evict);
                 }
                 self.surface.styled_brushes.insert(color, brush);
             }
@@ -2305,8 +2326,10 @@ impl<'a> Canvas<'a> {
                     &props,
                 )?
             };
-            if self.surface.wheel_bitmaps.len() >= MAX_COLOR_WHEEL_CACHE {
-                self.surface.wheel_bitmaps.clear();
+            if self.surface.wheel_bitmaps.len() >= MAX_COLOR_WHEEL_CACHE
+                && let Some(evict) = self.surface.wheel_bitmaps.keys().next().copied()
+            {
+                self.surface.wheel_bitmaps.remove(&evict);
             }
             self.surface.wheel_bitmaps.insert(key, bitmap);
         }

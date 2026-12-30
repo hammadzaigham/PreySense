@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use crate::dpi::DipRect;
+use crate::dpi::{DipPoint, DipRect};
 use crate::motion::{
     AnimatedProperty, MotionEngine, TrackKey, anchor_scale_translate_matrix, control_child_node_id,
 };
@@ -353,14 +353,124 @@ impl SegmentedTabs {
         Self::new(labels)
     }
 
+    fn segment_metrics_for(rect: DipRect, count: usize, gap_dip: f32) -> f32 {
+        if count == 0 {
+            return 0.0;
+        }
+        let total_gap = gap_dip * (count - 1) as f32;
+        ((rect.width - total_gap) / count as f32).max(0.0)
+    }
+
+    /// Allocation-free rect for one segment in a `count`-way segmented control.
+    pub fn segment_rect_at(
+        rect: DipRect,
+        count: usize,
+        gap_dip: f32,
+        index: usize,
+    ) -> Option<DipRect> {
+        if index >= count {
+            return None;
+        }
+        let w = Self::segment_metrics_for(rect, count, gap_dip);
+        Some(DipRect::new(
+            rect.x + index as f32 * (w + gap_dip),
+            rect.y,
+            w,
+            SpacingTokens::COMPACT_SELECTION_HEIGHT,
+        ))
+    }
+
+    /// Allocation-free hit test for a `count`-way segmented control.
+    pub fn segment_at(rect: DipRect, count: usize, gap_dip: f32, pt: DipPoint) -> Option<usize> {
+        if count == 0 || !rect.contains(pt) {
+            return None;
+        }
+        let w = Self::segment_metrics_for(rect, count, gap_dip);
+        (0..count).find(|&i| {
+            DipRect::new(
+                rect.x + i as f32 * (w + gap_dip),
+                rect.y,
+                w,
+                SpacingTokens::COMPACT_SELECTION_HEIGHT,
+            )
+            .contains(pt)
+        })
+    }
+
+    /// Allocation-free underline origin X for segment `index`.
+    pub fn underline_x_at(rect: DipRect, count: usize, gap_dip: f32, index: usize) -> Option<f32> {
+        if index >= count {
+            return None;
+        }
+        let w = Self::segment_metrics_for(rect, count, gap_dip);
+        let cx = rect.x + index as f32 * (w + gap_dip) + w * 0.5;
+        Some(cx - SpacingTokens::UNDERLINE_WIDTH * 0.5)
+    }
+
+    /// Cancels per-segment hover/press tracks when the pointer leaves the control.
+    pub fn cancel_segment_interactions(motion: &mut MotionEngine, node_id: u64, count: usize) {
+        for i in 0..count {
+            motion.cancel_node(control_child_node_id(node_id, i));
+        }
+    }
+
+    /// Allocation-free selection sync for programmatic changes (resets, mode switches).
+    pub fn sync_selection_at(
+        motion: &mut MotionEngine,
+        rect: DipRect,
+        count: usize,
+        gap_dip: f32,
+        node_id: u64,
+        selected_index: usize,
+        now: Instant,
+    ) {
+        if let Some(target_x) = Self::underline_x_at(rect, count, gap_dip, selected_index) {
+            motion.sync_tab_selection(node_id, selected_index, target_x, now);
+        }
+    }
+
+    /// Allocation-free synchronizer for selection underline and per-segment button motion.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_motion_states(
+        motion: &mut MotionEngine,
+        rect: DipRect,
+        gap_dip: f32,
+        node_id: u64,
+        selected_index: usize,
+        states: &[InteractionState],
+        idle_bg: Rgba,
+        theme: &ThemeTokens,
+        now: Instant,
+    ) {
+        Self::sync_selection_at(
+            motion,
+            rect,
+            states.len(),
+            gap_dip,
+            node_id,
+            selected_index,
+            now,
+        );
+        for (i, &st) in states.iter().enumerate() {
+            let selected = i == selected_index;
+            let (bg, _) = tab_colors(st, selected, idle_bg, theme);
+            motion.sync_button(
+                control_child_node_id(node_id, i),
+                bg,
+                st.pressed,
+                st.disabled,
+                None,
+                now,
+            );
+        }
+    }
+
     fn segment_metrics(&self, rect: DipRect) -> (usize, f32) {
         let count = self.labels.len();
-        if count == 0 {
-            return (0, 0.0);
-        }
-        let total_gap = self.gap_dip * (count - 1) as f32;
-        let w = ((rect.width - total_gap) / count as f32).max(0.0);
-        (count, w)
+        (
+            count,
+            Self::segment_metrics_for(rect, count, self.gap_dip),
+        )
     }
 
     pub fn segment_rects(&self, rect: DipRect) -> Vec<DipRect> {
@@ -378,12 +488,7 @@ impl SegmentedTabs {
     }
 
     pub fn underline_x_for(&self, rect: DipRect, index: usize) -> Option<f32> {
-        let (count, w) = self.segment_metrics(rect);
-        if count == 0 || index >= count {
-            return None;
-        }
-        let cx = rect.x + index as f32 * (w + self.gap_dip) + w * 0.5;
-        Some(cx - SpacingTokens::UNDERLINE_WIDTH * 0.5)
+        Self::underline_x_at(rect, self.labels.len(), self.gap_dip, index)
     }
 
     /// Slides the `22×3` active indicator underline (`150 ms` ease-out).

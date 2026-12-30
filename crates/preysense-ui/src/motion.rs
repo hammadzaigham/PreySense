@@ -631,14 +631,14 @@ impl MotionEngine {
         }
     }
 
-    /// Advances all active tracks and damped switch springs, removing completed ones.
-    pub fn tick(&mut self, now: Instant) -> Vec<AnimationUpdate> {
-        let mut updates = Vec::with_capacity(self.tracks.len() + self.switch_springs.len());
+    /// Advances all active tracks and damped switch springs into `out` (reusing caller storage).
+    pub fn tick_into(&mut self, now: Instant, out: &mut Vec<AnimationUpdate>) {
+        out.clear();
         if !self.tracks.is_empty() {
             self.tracks.retain(|&key, track| {
                 let (value, completed) = track.sample(now);
                 track.current = value;
-                updates.push(AnimationUpdate {
+                out.push(AnimationUpdate {
                     key,
                     value,
                     completed,
@@ -650,7 +650,7 @@ impl MotionEngine {
         for (&node_id, spring) in &mut self.switch_springs {
             if spring.active {
                 let still_active = spring.step(now);
-                updates.push(AnimationUpdate {
+                out.push(AnimationUpdate {
                     key: TrackKey::new(node_id, AnimatedProperty::TranslateX),
                     value: AnimatedValue::Float(spring.pos),
                     completed: !still_active,
@@ -658,6 +658,12 @@ impl MotionEngine {
                 });
             }
         }
+    }
+
+    /// Advances all active tracks and damped switch springs, removing completed ones.
+    pub fn tick(&mut self, now: Instant) -> Vec<AnimationUpdate> {
+        let mut updates = Vec::with_capacity(self.tracks.len());
+        self.tick_into(now, &mut updates);
         updates
     }
 

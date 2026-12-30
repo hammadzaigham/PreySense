@@ -91,7 +91,7 @@ impl HotkeyHostSync {
         use HotkeyAction::*;
         let mut report = HotkeySyncReport::default();
         let mut pending = Vec::new();
-        let entries: Vec<(HotkeyAction, Option<&SparseField<String>>)> = vec![
+        let entries: [(HotkeyAction, Option<&SparseField<String>>); 9] = [
             (Dashboard, Some(&prefs.dashboard)),
             (Games, Some(&prefs.games)),
             (Overlay, Some(&prefs.overlay)),

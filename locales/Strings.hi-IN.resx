@@ -3220,4 +3220,13 @@
   <data name="Details" xml:space="preserve">
     <value>विवरण</value>
   </data>
+  <data name="Overlay_Tab_Design" xml:space="preserve">
+    <value>डिज़ाइन</value>
+  </data>
+  <data name="Overlay_Tab_Appearance" xml:space="preserve">
+    <value>दिखावट</value>
+  </data>
+  <data name="Overlay_Studio_Palette" xml:space="preserve">
+    <value>Studio पैलेट</value>
+  </data>
 </root>

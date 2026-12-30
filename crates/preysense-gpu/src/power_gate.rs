@@ -14,9 +14,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use preysense_platform::hid::OwnedDevInfoSet;
 use preysense_platform::power::{
-    SingleDisplayMatch, find_single_present_display_device,
+    DevicePowerState, SPDRP_DEVICE_POWER_DATA, SingleDisplayMatch,
+    decode_display_device_power_state as platform_decode_power_state,
+    find_single_present_display_device,
     is_discrete_gpu_only_display as platform_is_discrete_gpu_only_display,
     read_nvidia_display_disabled as platform_read_nvidia_display_disabled,
+};
+use preysense_platform::win32::{
+    sha256_hex_fips as platform_sha256_hex_fips, to_wide_null,
 };
 use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_DISABLE_UI_NOT_OK, CM_Disable_DevNode, CM_Enable_DevNode, CM_Get_DevNode_PropertyW,
@@ -31,11 +36,6 @@ use preysense_platform::windows::Win32::Devices::Properties::{
     DEVPKEY_Device_PowerData, DEVPROP_TYPE_BINARY, DEVPROPTYPE,
 };
 use preysense_platform::windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, FreeLibrary, HMODULE};
-use preysense_platform::windows::Win32::Security::Cryptography::{
-    BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
-    BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
-    BCryptFinishHash, BCryptHashData, BCryptOpenAlgorithmProvider,
-};
 use preysense_platform::windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
 };
@@ -54,24 +54,15 @@ pub const POWER_DEVICE_D1: i32 = 2;
 pub const POWER_DEVICE_D2: i32 = 3;
 pub const POWER_DEVICE_D3: i32 = 4;
 
-fn to_wide_null(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 /// Decodes `PD_MostRecentPowerState` from a raw `CM_POWER_DATA` / `DEVPKEY_Device_PowerData` blob.
 /// Returns `Some(1..=4)` (`1 = D0`, `2 = D1`, `3 = D2`, `4 = D3`), or `None` when malformed/unspecified.
 pub fn decode_display_device_power_state(power_data: &[u8]) -> Option<i32> {
-    if power_data.len() < 8 {
-        return None;
-    }
-    let size = u32::from_le_bytes(power_data[0..4].try_into().ok()?) as usize;
-    if size < 8 || size > power_data.len() {
-        return None;
-    }
-    let state = i32::from_le_bytes(power_data[4..8].try_into().ok()?);
-    (POWER_DEVICE_D0..=POWER_DEVICE_D3)
-        .contains(&state)
-        .then_some(state)
+    platform_decode_power_state(power_data).map(|state| match state {
+        DevicePowerState::D0 => POWER_DEVICE_D0,
+        DevicePowerState::D1 => POWER_DEVICE_D1,
+        DevicePowerState::D2 => POWER_DEVICE_D2,
+        DevicePowerState::D3 => POWER_DEVICE_D3,
+    })
 }
 
 /// Returns `true` only when the adapter is passively confirmed awake in D0 (`1`)
@@ -203,62 +194,7 @@ pub struct WindowsAdapterInfo {
 
 /// Computes uppercase hex SHA-256 via Windows CNG (`BCrypt`).
 pub fn sha256_upper_hex_fips(data: &[u8]) -> Result<String, String> {
-    struct AlgGuard(BCRYPT_ALG_HANDLE);
-    impl Drop for AlgGuard {
-        fn drop(&mut self) {
-            if !self.0.is_invalid() {
-                // SAFETY: `self.0` was opened by BCryptOpenAlgorithmProvider.
-                let _ = unsafe { BCryptCloseAlgorithmProvider(self.0, 0) };
-            }
-        }
-    }
-    struct HashGuard(BCRYPT_HASH_HANDLE);
-    impl Drop for HashGuard {
-        fn drop(&mut self) {
-            if !self.0.is_invalid() {
-                // SAFETY: `self.0` was created by BCryptCreateHash.
-                let _ = unsafe { BCryptDestroyHash(self.0) };
-            }
-        }
-    }
-    let mut alg = BCRYPT_ALG_HANDLE::default();
-    // SAFETY: Opening OS-provided SHA-256 CNG provider.
-    if unsafe {
-        BCryptOpenAlgorithmProvider(
-            &mut alg,
-            BCRYPT_SHA256_ALGORITHM,
-            PCWSTR::null(),
-            BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
-        )
-    }
-    .is_err()
-    {
-        return Err("BCryptOpenAlgorithmProvider(SHA256) failed.".to_string());
-    }
-    let alg = AlgGuard(alg);
-    let mut hash = BCRYPT_HASH_HANDLE::default();
-    // SAFETY: Valid algorithm handle; CNG allocates internal hash object.
-    if unsafe { BCryptCreateHash(alg.0, &mut hash, None, None, 0) }.is_err() {
-        return Err("BCryptCreateHash failed.".to_string());
-    }
-    let hash = HashGuard(hash);
-    if !data.is_empty() {
-        // SAFETY: Valid hash handle and readable input buffer.
-        if unsafe { BCryptHashData(hash.0, data, 0) }.is_err() {
-            return Err("BCryptHashData failed.".to_string());
-        }
-    }
-    let mut digest = [0u8; 32];
-    // SAFETY: Valid hash handle and 32-byte digest buffer.
-    if unsafe { BCryptFinishHash(hash.0, &mut digest, 0) }.is_err() {
-        return Err("BCryptFinishHash failed.".to_string());
-    }
-    let mut hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{b:02X}");
-    }
-    Ok(hex)
+    platform_sha256_hex_fips(data, true)
 }
 
 /// Validates an absolute local DLL path before loading (no traversal, UNC, NUL, or relative paths).
@@ -362,10 +298,9 @@ impl SafeLibrary {
 
     /// Resolves an exported symbol address as a non-null raw pointer.
     pub fn get_proc_address(&self, symbol: &str) -> Option<*const c_void> {
-        let mut c_name = symbol.as_bytes().to_vec();
-        c_name.push(0);
+        let c_name = std::ffi::CString::new(symbol).ok()?;
         // SAFETY: `self.module` is loaded and `c_name` is NUL-terminated ASCII.
-        let addr = unsafe { GetProcAddress(self.module, PCSTR(c_name.as_ptr())) }?;
+        let addr = unsafe { GetProcAddress(self.module, PCSTR(c_name.as_ptr().cast::<u8>())) }?;
         Some(addr as *const c_void)
     }
 }
@@ -822,13 +757,15 @@ impl GpuPowerStateProvider for WindowsPowerStateProvider {
                 _ => String::new(),
             };
             let mut pwr = [0u8; 256];
-            let power_state = Self::read_reg_prop(devices.as_raw(), &info, 0x1E, &mut pwr)
-                .and_then(|n| decode_display_device_power_state(&pwr[..n]));
+            let power_state =
+                Self::read_reg_prop(devices.as_raw(), &info, SPDRP_DEVICE_POWER_DATA.0, &mut pwr)
+                    .and_then(|n| decode_display_device_power_state(&pwr[..n]));
             let driver_binding = Self::read_utf16_prop(devices.as_raw(), &info, SPDRP_SERVICE.0);
             let name = Self::read_utf16_prop(devices.as_raw(), &info, SPDRP_FRIENDLYNAME.0)
                 .or_else(|| Self::read_utf16_prop(devices.as_raw(), &info, SPDRP_DEVICEDESC.0))
                 .unwrap_or_else(|| "NVIDIA GPU".to_string());
-            let hash = sha256_upper_hex_fips(instance.as_bytes()).unwrap_or_default();
+            let hash = sha256_upper_hex_fips(instance.as_bytes())
+                .map_err(|e| format!("Failed to hash Windows display adapter identity: {e}"))?;
             let device = extract_token(&instance, "DEV_", 4);
             let subsystem = {
                 let s = extract_token(&instance, "SUBSYS_", 8);

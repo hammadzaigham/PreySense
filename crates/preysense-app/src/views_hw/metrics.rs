@@ -403,12 +403,12 @@ impl HwViewSurface for MetricsView {
         self.settings.cancel_pointer();
         self.hover = None;
         self.pressed = None;
-        self.motion.clear_all();
     }
 
     fn on_hidden(&mut self) {
         self.settings.finish_offset_edit();
         self.cancel_pointer();
+        self.motion.clear_all();
         self.live_demand_active = false;
         self.overlay_renderer.release_all();
     }

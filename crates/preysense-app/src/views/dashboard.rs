@@ -305,6 +305,8 @@ pub struct DashboardView {
     last_gpu_tile: Option<GpuModeTile>,
     prev_mode_ul_x: Option<f32>,
     prev_gpu_ul_x: Option<f32>,
+    cached_mode_ul_xs: std::cell::RefCell<Vec<(PowerMode, f32)>>,
+    cached_gpu_ul_xs: std::cell::RefCell<Vec<(GpuModeTile, f32)>>,
     odometer: OdometerState,
     battery_meter: BatteryMeterState,
     last_locale: preysense_i18n::Locale,
@@ -410,6 +412,8 @@ impl DashboardView {
             last_gpu_tile,
             prev_mode_ul_x: None,
             prev_gpu_ul_x: None,
+            cached_mode_ul_xs: std::cell::RefCell::new(Vec::new()),
+            cached_gpu_ul_xs: std::cell::RefCell::new(Vec::new()),
             odometer: OdometerState::new(client_area_animations_enabled()),
             battery_meter: BatteryMeterState::new(0x1090),
             last_locale: preysense_i18n::Locale::EnUs,
@@ -598,18 +602,13 @@ impl DashboardView {
         self.snapshot = snapshot;
         let now = Instant::now();
         self.sync_odometer(now);
-        let ctx_tmp = ViewContext::new(
-            WindowSurfaceId::Dashboard,
-            preysense_ui::theme::ThemeTokens::default(),
-            preysense_i18n::Locale::EnUs,
-        );
-        let (_, layout) = self.compute_layout(&ctx_tmp, ctx_tmp.max_work_height_dip);
-        if let Some((_, rect)) = layout
-            .mode_rects
+        if let Some((_, target_x)) = self
+            .cached_mode_ul_xs
+            .borrow()
             .iter()
             .find(|(m, _)| *m == self.snapshot.active_mode)
+            .copied()
         {
-            let target_x = ModeTile::underline_rect(*rect).x;
             if mode_changed && let Some(prev_x) = self.prev_mode_ul_x {
                 self.motion.start_float(
                     TrackKey::new(TRACK_MODE_INDICATOR, AnimatedProperty::SelectionUnderline),
@@ -623,9 +622,13 @@ impl DashboardView {
             self.prev_mode_ul_x = Some(target_x);
         }
         if let Some(active_gpu) = self.snapshot.active_gpu_tile
-            && let Some((_, rect)) = layout.gpu_rects.iter().find(|(g, _)| *g == active_gpu)
+            && let Some((_, target_x)) = self
+                .cached_gpu_ul_xs
+                .borrow()
+                .iter()
+                .find(|(g, _)| *g == active_gpu)
+                .copied()
         {
-            let target_x = ModeTile::underline_rect(*rect).x;
             if gpu_changed && let Some(prev_x) = self.prev_gpu_ul_x {
                 self.motion.start_float(
                     TrackKey::new(TRACK_GPU_INDICATOR, AnimatedProperty::SelectionUnderline),
@@ -891,7 +894,7 @@ impl DashboardView {
         let mode_count = modes.len().max(1);
         let mode_w = ((inner_w - mode_gap * (mode_count - 1) as f32) / mode_count as f32).max(0.0);
         let mode_y = perf_header.bottom() + 8.0;
-        let mode_rects = modes
+        let mode_rects: Vec<(PowerMode, DipRect)> = modes
             .into_iter()
             .enumerate()
             .map(|(i, m)| {
@@ -982,6 +985,22 @@ impl DashboardView {
         let battery_rect = DipRect::new(pad_x, scroll_viewport.bottom(), card_w, battery_h);
         let nav_rect = DipRect::new(pad_x, battery_rect.bottom() + footer_gap, card_w, nav_h);
         let nav_cells = Self::nav_cell_rects(nav_rect);
+        {
+            let mut m = self.cached_mode_ul_xs.borrow_mut();
+            m.clear();
+            m.extend(
+                mode_rects
+                    .iter()
+                    .map(|(mode, rect)| (*mode, ModeTile::underline_rect(*rect).x)),
+            );
+            let mut g = self.cached_gpu_ul_xs.borrow_mut();
+            g.clear();
+            g.extend(
+                gpu_rects
+                    .iter()
+                    .map(|(tile, rect)| (*tile, ModeTile::underline_rect(*rect).x)),
+            );
+        }
 
         (
             win_size,
@@ -1696,40 +1715,21 @@ impl NativeView for DashboardView {
             5,
             odom_now,
         )?;
-        let details_label = ctx.tr(StringKey::Details);
-        let details_fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_CONTROL,
-            TextWeight::Medium,
-            ctx.locale.code(),
-        )
-        .with_align(TextAlign::Leading, VerticalAlign::Center);
-        let details_text_w = canvas
-            .measure_text(details_label, &details_fmt, 120.0, 22.0, None)
-            .map(|m| m.width)
-            .unwrap_or(38.0);
-        let details_pill_w = details_text_w + 10.0 + 4.0 + 12.0 + 7.0;
+        let gear_pill_size = 22.0;
         let details_pill_rect = DipRect::new(
-            br.right() - SpacingTokens::CARD_PADDING - details_pill_w,
+            br.right() - SpacingTokens::CARD_PADDING - gear_pill_size,
             top_y,
-            details_pill_w,
-            22.0,
+            gear_pill_size,
+            gear_pill_size,
         );
         canvas.fill_rounded_rect(details_pill_rect, RadiiTokens::CONTROL, details_pill_bg)?;
-        canvas.draw_text(
-            details_label,
-            DipRect::new(details_pill_rect.x + 10.0, top_y, details_text_w + 2.0, 22.0),
-            &details_fmt,
-            ctx.theme.text_primary,
-            None,
-        )?;
-        ThemedIcon::stroke("Lucide.ChevronRight").draw(
+        ThemedIcon::stroke("Lucide.Settings").draw(
             canvas,
             DipRect::new(
-                details_pill_rect.right() - 7.0 - 12.0,
-                details_pill_rect.center_y() - 6.0,
-                12.0,
-                12.0,
+                details_pill_rect.center_x() - 6.5,
+                details_pill_rect.center_y() - 6.5,
+                13.0,
+                13.0,
             ),
             chev_color,
         )?;
@@ -1909,16 +1909,15 @@ impl NativeView for DashboardView {
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
         self.sync_motion_allowed(ctx);
-        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         if self.has_open_popup() {
-            let (_, layout) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            let (window_size, layout) = self.compute_layout(ctx, ctx.max_work_height_dip);
             let hovered = if self.refresh_dropdown_open {
-                self.refresh_popup(&layout, frame.window_size).hit(pt)
+                self.refresh_popup(&layout, window_size).hit(pt)
             } else if self.display_dropdown_open {
                 let anchor = layout
                     .display_selector_rect
                     .unwrap_or(layout.refresh_combo_rect);
-                self.display_popup(anchor, frame.window_size, ctx).hit(pt)
+                self.display_popup(anchor, window_size, ctx).hit(pt)
             } else {
                 None
             };
@@ -1926,6 +1925,7 @@ impl NativeView for DashboardView {
             self.popup.hovered_index = hovered;
             return changed;
         }
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame
             .hit_control(pt)
             .filter(|c| c.is_enabled)

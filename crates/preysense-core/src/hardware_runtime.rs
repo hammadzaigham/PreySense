@@ -1193,7 +1193,7 @@ impl HardwareRuntimeConfig {
             battery_calibration_write_qualified: false,
             rated_adapter_confirmed: false,
             preserve_external_gpu_cap: true,
-            block_gpu_power_cap_on_battery: true,
+            block_gpu_power_cap_on_battery: false,
             cool_boost_supported: false,
             dds_confirmation_attempts: 3,
             dds_confirmation_delay: Duration::ZERO,
@@ -1455,6 +1455,7 @@ struct SessionBaselines {
     verified_eram_base: Option<u64>,
     seeded_eram_base: Option<u64>,
     eram_probe_retry_after_ms: Option<u64>,
+    mchbar_probe_retry_after_ms: Option<u64>,
     last_lighting_tick_ms: Option<u64>,
     lighting_was_active_before_suspend: bool,
     suspended: bool,
@@ -2033,8 +2034,10 @@ impl ProductionHardwareBackend {
         self.config.ec_version = ec_version;
         self.baselines.verified_eram_base = None;
         self.baselines.seeded_eram_base = None;
+        self.baselines.static_cpu_limits = None;
         self.baselines.cached_mchbar = None;
         self.baselines.seeded_mchbar_base = None;
+        self.baselines.mchbar_probe_retry_after_ms = None;
         self.baselines.eram_probe_retry_after_ms = None;
         self.eram_region.reset();
         let fan_identity = self.config.fan_identity();
@@ -2523,33 +2526,20 @@ impl ProductionHardwareBackend {
         &mut self,
         percent: u8,
     ) -> Result<u8, HardwareBackendError> {
-        let normalized = match percent {
-            0 => 0u8,
-            10 => 10u8,
-            20 => 20u8,
-            30 => 30u8,
-            other => {
-                return Err(HardwareBackendError::Rejected(format!(
-                    "USB Power-Off Charging cutoff must be 0, 10, 20, or 30 (got {other})."
-                )));
-            }
+        let Some(payload) = crate::battery::encode_usb_charging_level(percent) else {
+            return Err(HardwareBackendError::Rejected(format!(
+                "USB Power-Off Charging cutoff must be 0, 10, 20, or 30 (got {percent})."
+            )));
         };
         let current = self.read_usb_power_off_charging_cutoff()?;
-        if current == normalized {
+        if current == percent {
             return Ok(current);
         }
-        let payload: u64 = match normalized {
-            0 => 0x0A_1F_04,
-            10 => 0x0A_0F_04,
-            20 => 0x14_0F_04,
-            30 => 0x1E_0F_04,
-            _ => unreachable!(),
-        };
         self.exec_apge_wmi("SetFunction", payload)?;
         let after = self.read_usb_power_off_charging_cutoff()?;
-        if after != normalized {
+        if after != percent {
             return Err(HardwareBackendError::Failed(format!(
-                "USB Power-Off Charging readback mismatch: expected {normalized}%, got {after}%."
+                "USB Power-Off Charging readback mismatch: expected {percent}%, got {after}%."
             )));
         }
         Ok(after)
@@ -2595,7 +2585,16 @@ impl ProductionHardwareBackend {
         // enable-bit + non-zero base + PCI-ID layout when first persisted in preysense.json).
         if let Some(hint) = self.baselines.seeded_mchbar_base {
             self.baselines.cached_mchbar = Some(hint);
+            self.baselines.mchbar_probe_retry_after_ms = None;
             return Some(hint);
+        }
+        let now_ms = self.monotonic_ms();
+        if self
+            .baselines
+            .mchbar_probe_retry_after_ms
+            .is_some_and(|retry_at| now_ms < retry_at)
+        {
+            return None;
         }
         // Full cross-validated host-bridge discovery when uncached for this identity.
         let decoded = if let (Some(id), Some(low), Some(high)) = (
@@ -2610,6 +2609,9 @@ impl ProductionHardwareBackend {
         if let Some(base) = decoded {
             self.baselines.cached_mchbar = Some(base);
             self.baselines.seeded_mchbar_base = Some(base);
+            self.baselines.mchbar_probe_retry_after_ms = None;
+        } else {
+            self.baselines.mchbar_probe_retry_after_ms = Some(now_ms.saturating_add(60_000));
         }
         decoded
     }
@@ -2899,21 +2901,27 @@ impl ProductionHardwareBackend {
             }
         };
         before.writes = self.baselines.limit_writes;
-        // Only a complete static calibration or the first valid, pre-write MSR pair
-        // may authorize a raise. Never learn thresholds from per-mode MMIO or our own writes.
-        if self.baselines.static_cpu_limits.is_none() {
-            let raw = before.msr();
-            self.baselines.static_cpu_limits = match (
-                self.config.cpu_static_pl1_floor_watts,
-                self.config.cpu_static_pl2_floor_watts,
-            ) {
-                (Some(a), Some(b)) => Some((a, b)),
-                (None, None) if raw.pl1_enabled && raw.pl2_enabled => {
-                    Some((raw.pl1_watts, raw.pl2_watts))
-                }
-                _ => None,
-            }
+        // Prefer a complete, valid static calibration whenever present. Only fall back
+        // to the live MSR pair before any PreySense limit write has occurred so existing
+        // uncalibrated setups keep their initial floor without learning from our own writes.
+        let configured_floors = self
+            .config
+            .cpu_static_pl1_floor_watts
+            .zip(self.config.cpu_static_pl2_floor_watts)
             .filter(|(a, b)| (5..=1000).contains(a) && (5..=1000).contains(b));
+        if configured_floors.is_some() {
+            self.baselines.static_cpu_limits = configured_floors;
+        } else if self.baselines.static_cpu_limits.is_none()
+            && self.baselines.limit_writes.is_empty()
+        {
+            let raw = before.msr();
+            if raw.pl1_enabled
+                && raw.pl2_enabled
+                && (5..=1000).contains(&raw.pl1_watts)
+                && (5..=1000).contains(&raw.pl2_watts)
+            {
+                self.baselines.static_cpu_limits = Some((raw.pl1_watts, raw.pl2_watts));
+            }
         }
         let (floor1, floor2) = self.baselines.static_cpu_limits.unzip();
         let request = preysense_driver::msr::PowerLimitWriteRequest {
@@ -4804,6 +4812,7 @@ impl ProductionHardwareBackend {
         self.cpu_usage_monitor.invalidate_baseline();
         self.baselines.verified_eram_base = None;
         self.baselines.eram_probe_retry_after_ms = None;
+        self.baselines.mchbar_probe_retry_after_ms = None;
         self.software_fan_loop.reset_runtime_state();
         self.software_hybrid_baseline_mode = None;
         self.software_last_applied_percent = None;
@@ -4828,6 +4837,7 @@ impl ProductionHardwareBackend {
         self.cpu_clock_worker.invalidate();
         self.baselines.verified_eram_base = None;
         self.baselines.eram_probe_retry_after_ms = None;
+        self.baselines.mchbar_probe_retry_after_ms = None;
         self.baselines.cool_boost_probe_cached = None;
         if self.baselines.cached_supported_modes_is_fallback
             || self
@@ -5265,6 +5275,40 @@ impl ProductionHardwareBackend {
                 .is_some_and(|guard| guard.session.is_some() || guard.factory.is_some())
     }
 
+    fn probe_cool_boost_state(&mut self) -> Result<Option<bool>, HardwareBackendError> {
+        if is_known_cool_boost_stub_model(&self.config.product_name) {
+            self.baselines.cool_boost_probe_cached = Some(false);
+            self.config.cool_boost_supported = false;
+            return Err(HardwareBackendError::Unsupported(
+                "CoolBoost is not supported on this model.".to_string(),
+            ));
+        }
+        if self.baselines.cool_boost_probe_cached == Some(false) {
+            return Err(HardwareBackendError::Unsupported(
+                "CoolBoost is not supported on this hardware.".to_string(),
+            ));
+        }
+        if self.baselines.cool_boost_probe_cached.is_none() {
+            let kind = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY)?;
+            if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
+                self.baselines.cool_boost_probe_cached = Some(false);
+                self.config.cool_boost_supported = false;
+                return Err(HardwareBackendError::Unsupported(
+                    "Firmware APGE function 0x0007 does not advertise CoolBoost.".to_string(),
+                ));
+            }
+        }
+        let val = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_STATE_QUERY)?;
+        self.baselines.cool_boost_probe_cached = Some(true);
+        self.config.cool_boost_supported = true;
+        let raw = (val >> 8) & 0xFF;
+        match raw {
+            0 => Ok(Some(false)),
+            1 => Ok(Some(true)),
+            _ => Ok(None),
+        }
+    }
+
     fn read_cool_boost_readonly(&mut self) -> (Option<bool>, Option<bool>) {
         if is_known_cool_boost_stub_model(&self.config.product_name) {
             self.baselines.cool_boost_probe_cached = Some(false);
@@ -5277,31 +5321,9 @@ impl ProductionHardwareBackend {
         {
             return (self.config.cool_boost_supported.then_some(true), None);
         }
-        if self.baselines.cool_boost_probe_cached == Some(false) {
-            return (Some(false), None);
-        }
-        if self.baselines.cool_boost_probe_cached.is_none() {
-            let kind = match self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY) {
-                Ok(val) => val,
-                Err(_) => return (None, None),
-            };
-            if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
-                self.baselines.cool_boost_probe_cached = Some(false);
-                self.config.cool_boost_supported = false;
-                return (Some(false), None);
-            }
-        }
-        match self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_STATE_QUERY) {
-            Ok(val) => {
-                self.baselines.cool_boost_probe_cached = Some(true);
-                self.config.cool_boost_supported = true;
-                let raw = (val >> 8) & 0xFF;
-                match raw {
-                    0 => (Some(true), Some(false)),
-                    1 => (Some(true), Some(true)),
-                    _ => (Some(true), None),
-                }
-            }
+        match self.probe_cool_boost_state() {
+            Ok(state) => (Some(true), state),
+            Err(HardwareBackendError::Unsupported(_)) => (Some(false), None),
             Err(_) => (self.baselines.cool_boost_probe_cached, None),
         }
     }
@@ -6349,13 +6371,26 @@ impl HardwareBackend for ProductionHardwareBackend {
         if let Some(wmi) = self.subsystems.direct_ec_wmi_adapter.as_mut() {
             wmi.invalidate_fan_targets();
         }
-        let actual = match self.read_power_mode() {
+        // Poll briefly for async Acer EC power-mode transitions so a stale 0 ms
+        // readback does not cache the old mode and turn a successful switch into PartialFailure.
+        let mut actual = match self.read_power_mode() {
             Ok(actual) => actual,
             Err(e) => {
                 self.software_power_mode_stale = true;
                 return Err(e);
             }
         };
+        if actual != mode && !cfg!(test) {
+            for _ in 0..4 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                if let Ok(polled) = self.read_power_mode() {
+                    actual = polled;
+                    if actual == mode {
+                        break;
+                    }
+                }
+            }
+        }
         self.baselines.last_power_mode = Some(actual);
         self.software_power_mode_stale = false;
         Ok(actual)
@@ -6731,36 +6766,11 @@ impl HardwareBackend for ProductionHardwareBackend {
     }
 
     fn set_cool_boost(&mut self, enabled: bool) -> Result<bool, HardwareBackendError> {
-        if is_known_cool_boost_stub_model(&self.config.product_name) {
-            self.baselines.cool_boost_probe_cached = Some(false);
-            self.config.cool_boost_supported = false;
+        let Some(current_enabled) = self.probe_cool_boost_state()? else {
             return Err(HardwareBackendError::Unsupported(
-                "CoolBoost is not supported on this model.".to_string(),
+                "CoolBoost state query returned an unsupported byte.".to_string(),
             ));
-        }
-        if self.baselines.cool_boost_probe_cached == Some(false) {
-            return Err(HardwareBackendError::Unsupported(
-                "CoolBoost is not supported on this hardware.".to_string(),
-            ));
-        }
-        let kind = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_KIND_QUERY)?;
-        if ((kind >> 16) & 0xFF) as u8 != WMI_APGE_KIND_COOL_BOOST {
-            self.baselines.cool_boost_probe_cached = Some(false);
-            self.config.cool_boost_supported = false;
-            return Err(HardwareBackendError::Unsupported(
-                "Firmware APGE function 0x0007 does not advertise CoolBoost.".to_string(),
-            ));
-        }
-        let current = self.exec_apge_wmi("GetFunction", WMI_APGE_COOL_BOOST_STATE_QUERY)?;
-        let current_raw = (current >> 8) & 0xFF;
-        if current_raw > 1 {
-            return Err(HardwareBackendError::Unsupported(format!(
-                "CoolBoost state query returned unsupported byte 0x{current_raw:02X}."
-            )));
-        }
-        self.baselines.cool_boost_probe_cached = Some(true);
-        self.config.cool_boost_supported = true;
-        let current_enabled = current_raw == 1;
+        };
         if current_enabled == enabled {
             return Ok(enabled);
         }
@@ -7186,7 +7196,9 @@ impl HardwareBackend for ProductionHardwareBackend {
         }
 
         if need_cpu_clocks && !self.baselines.suspended {
-            if let Some(driver) = clock_driver {
+            if let Some(driver) = clock_driver
+                && !self.cpu_clock_worker.is_busy()
+            {
                 self.cpu_clock_worker.request_sample(
                     metrics.contains(TelemetryMetrics::CPU_EFFECTIVE_CLOCK),
                     driver,
@@ -7579,16 +7591,29 @@ impl ProductionHardwareBackend {
             apply_nvml_gpu_sample(&mut out, &sample, now_ns);
         }
 
-        let want_nvapi = demand.contains(TelemetryDemand::METRICS_WINDOW)
-            || if self.demand_tracker.has_overlay_selection() {
-                metrics.contains(TelemetryMetrics::GPU_HOTSPOT)
-                    || metrics.contains(TelemetryMetrics::GPU_MEMORY_TEMPERATURE)
+        let (want_hotspot, want_memory) =
+            if demand.contains(TelemetryDemand::METRICS_WINDOW) {
+                (true, true)
+            } else if self.demand_tracker.has_overlay_selection() {
+                (
+                    metrics.contains(TelemetryMetrics::GPU_HOTSPOT),
+                    metrics.contains(TelemetryMetrics::GPU_MEMORY_TEMPERATURE),
+                )
+            } else if demand.contains(TelemetryDemand::OVERLAY) {
+                (true, true)
             } else {
-                demand.contains(TelemetryDemand::OVERLAY)
+                (false, false)
             };
-        if want_nvapi && let Some(nvapi) = &self.subsystems.nvapi_thermal {
-            self.baselines.last_nvapi_thermal =
-                nvapi.read_temperatures_gated(&self.subsystems.power_gate, false, None, true, true);
+        if (want_hotspot || want_memory)
+            && let Some(nvapi) = &self.subsystems.nvapi_thermal
+        {
+            self.baselines.last_nvapi_thermal = nvapi.read_temperatures_gated(
+                &self.subsystems.power_gate,
+                false,
+                None,
+                want_hotspot,
+                want_memory,
+            );
         }
         let want_voltage = if self.demand_tracker.has_overlay_selection() {
             metrics.contains(TelemetryMetrics::GPU_VOLTAGE)
@@ -9301,8 +9326,8 @@ fn probe_wmi_class_exists(
         Err(WmiError::Operation { message, .. })
             if message.contains("0x80041010")
                 || message.contains("0x8004100E")
-                || message.to_ascii_lowercase().contains("invalid class")
-                || message.to_ascii_lowercase().contains("invalid namespace") =>
+                || preysense_defs::contains_ignore_ascii_case(&message, "invalid class")
+                || preysense_defs::contains_ignore_ascii_case(&message, "invalid namespace") =>
         {
             permit.complete_ok(clock.monotonic_nanos() / 1_000_000);
             Some(false)

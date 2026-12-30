@@ -1874,6 +1874,40 @@ impl OemUsbLightingProtocol {
         Ok(frame)
     }
 
+    pub fn fill_static_frame_packed_rgb(
+        family: OemUsbKeyboardFamily,
+        product_id: u16,
+        packed_rgb: &[u32],
+        destination: &mut [u8],
+    ) -> Result<usize, String> {
+        let entry = Self::layout_entry(family, product_id)?;
+        if packed_rgb.len() > (entry.max_index + 1).max(0) as usize {
+            return Err("Color count exceeds the recovered keyboard layout".into());
+        }
+        let length = family.payload_length();
+        if destination.len() < length {
+            return Err("Destination buffer is too small".into());
+        }
+        let frame = &mut destination[..length];
+        frame.fill(0);
+        for key in &entry.keys {
+            if key.index < 0
+                || key.index as usize >= packed_rgb.len()
+                || key.slot < 0
+                || key.slot as usize * 4 + 3 >= length
+                || key.name == "Unused"
+            {
+                continue;
+            }
+            let offset = key.slot as usize * 4;
+            let packed = packed_rgb[key.index as usize];
+            frame[offset + 1] = Self::apply_led_gamma(((packed >> 16) & 0xFF) as u8);
+            frame[offset + 2] = Self::apply_led_gamma(((packed >> 8) & 0xFF) as u8);
+            frame[offset + 3] = Self::apply_led_gamma((packed & 0xFF) as u8);
+        }
+        Ok(length)
+    }
+
     pub fn fill_static_frame(
         family: OemUsbKeyboardFamily,
         product_id: u16,
@@ -2567,7 +2601,7 @@ pub fn build_ec_modes(is_keyboard: bool, led_count: usize) -> Vec<LightingModeIn
                 supports_random_colors: false,
                 speed_min: 0,
                 speed_max: 10,
-                direction_flags: 0,
+                direction_flags: if matches!(i + 1, 4..=6) { 0x02 } else { 0 },
                 default_direction: 1,
             });
         }

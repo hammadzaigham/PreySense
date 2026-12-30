@@ -258,6 +258,12 @@ fn parse_effect_settings(cfg: &DeviceLightingConfig, zone_count: usize) -> Effec
         speed: effect_speed_multiplier(cfg.speed),
         auto_color: cfg.auto_color,
         zone_count: zone_count.clamp(1, 16),
+        direction: cfg
+            .direction
+            .unwrap_or(i32::from(
+                preysense_lighting::effects::DEFAULT_EFFECT_DIRECTION,
+            ))
+            .clamp(0, 5) as u8,
     }
 }
 
@@ -273,22 +279,35 @@ fn resolve_overlay_effect(overlay_effect_id: Option<&str>) -> Option<Box<dyn Eff
 fn build_overlay_settings(
     base: &EffectSettings,
     overlay_id: &str,
-    overlay_color_hex: Option<&str>,
+    overlay_colors: [&str; 4],
     overlay_auto_color: Option<bool>,
 ) -> EffectSettings {
     let multi_stop = overlay_id.eq_ignore_ascii_case("typ-paint");
-    let primary = overlay_color_hex
-        .and_then(rgb_parse_hex)
-        .unwrap_or(base.color2);
+    let c1 = rgb_parse_hex(overlay_colors[0]).unwrap_or(base.color2);
+    let c2 = rgb_parse_hex(overlay_colors[1]).unwrap_or(c1);
+    let c3 = rgb_parse_hex(overlay_colors[2]).unwrap_or(base.color3);
+    let c4 = rgb_parse_hex(overlay_colors[3]).unwrap_or(base.color4);
     EffectSettings {
-        color: primary,
-        color2: if multi_stop { base.color } else { primary },
-        color3: base.color3,
-        color4: base.color4,
+        color: c1,
+        color2: if multi_stop { c2 } else { c1 },
+        color3: if multi_stop { c3 } else { base.color3 },
+        color4: if multi_stop { c4 } else { base.color4 },
         speed: base.speed,
         auto_color: overlay_auto_color.unwrap_or(base.auto_color),
         zone_count: base.zone_count,
+        direction: base.direction,
     }
+}
+
+const DEFAULT_OVERLAY_COLORS: [&str; 4] = ["#FF0080", "#00AEC7", "#8C00FF", "#00FF3C"];
+
+fn resolve_overlay_colors(saved: &[Option<String>; 4]) -> [&str; 4] {
+    [
+        saved[0].as_deref().unwrap_or(DEFAULT_OVERLAY_COLORS[0]),
+        saved[1].as_deref().unwrap_or(DEFAULT_OVERLAY_COLORS[1]),
+        saved[2].as_deref().unwrap_or(DEFAULT_OVERLAY_COLORS[2]),
+        saved[3].as_deref().unwrap_or(DEFAULT_OVERLAY_COLORS[3]),
+    ]
 }
 
 fn resolve_keyboard_zone_count(
@@ -437,11 +456,6 @@ fn plan_sink_config(
     config
 }
 
-fn is_light_bar_device_id(device_id: &str, discovered: Option<&[LightingDeviceInfo]>) -> bool {
-    device_id == "light_bar"
-        || discovered.is_some_and(|list| list.iter().any(|d| d.id == device_id && d.is_light_bar()))
-}
-
 /// How the host realizes a secondary device profile.
 #[derive(Debug, Clone, PartialEq)]
 enum SecondaryOwnership {
@@ -464,7 +478,7 @@ fn secondary_ownership(
     match settings.software_effect_id.as_deref().map(str::trim) {
         Some(id)
             if !id.is_empty()
-                && is_light_bar_device_id(device_id, discovered)
+                && !is_keyboard_device_id(device_id, discovered)
                 && EffectRegistry::create(id).is_some() =>
         {
             SecondaryOwnership::Independent(id.to_owned())
@@ -706,7 +720,7 @@ fn spawn_continuous_runner(
         initial_plan_rev,
         initial_overlay_rev,
         initial_audio_rev,
-        initial_overlay_color,
+        initial_overlay_colors,
         initial_overlay_auto,
         live_brightness,
     ) = {
@@ -719,7 +733,7 @@ fn spawn_continuous_runner(
             state.sink_plan_revision,
             state.overlay_revision,
             state.audio_revision,
-            state.typing_overlay_color_hex.clone(),
+            state.typing_overlay_colors_hex.clone(),
             state.typing_overlay_auto_color,
             bri,
         )
@@ -859,7 +873,7 @@ fn spawn_continuous_runner(
                     let ov_settings = build_overlay_settings(
                         engine.settings(),
                         ov_id,
-                        initial_overlay_color.as_deref(),
+                        resolve_overlay_colors(&initial_overlay_colors),
                         initial_overlay_auto,
                     );
                     engine.update_overlay_settings(|s| *s = ov_settings);
@@ -900,8 +914,6 @@ fn spawn_continuous_runner(
                 let mut applied_brightness = brightness.min(100);
                 pacer.reset(Instant::now());
                 let mut applied_plan_rev = initial_plan_rev;
-                let mut oneshot_deadline: Option<Instant> = None;
-                const ONESHOT_ACK_WINDOW: Duration = Duration::from_secs(2);
                 let mut outcome = engine.step_once(0.0);
                 publish(&engine);
                 if let Some(err) = engine.take_last_error() {
@@ -914,54 +926,45 @@ fn spawn_continuous_runner(
                             && state.sink_plan_revision == applied_plan_rev
                         {
                             if let Some(retry_at) = outcome.min_next_retry_at {
-                                let deadline = *oneshot_deadline
-                                    .get_or_insert_with(|| Instant::now() + ONESHOT_ACK_WINDOW);
-                                if let Some(left) = deadline
-                                    .checked_duration_since(Instant::now())
-                                    .filter(|d| !d.is_zero())
-                                {
-                                    let delay = Duration::from_secs_f64(
-                                        (retry_at - engine.clock_seconds()).clamp(0.001, 0.25),
-                                    )
-                                    .min(left);
-                                    let started = Instant::now();
-                                    let (guard, _) = wake_worker
-                                        .idle
-                                        .wait_timeout_while(state, delay, |s| {
-                                            !stop_worker.load(Ordering::Acquire)
-                                                && s.sink_plan_revision == applied_plan_rev
-                                        })
-                                        .unwrap_or_else(|e| e.into_inner());
-                                    let changed = guard.sink_plan_revision != applied_plan_rev;
-                                    drop(guard);
-                                    if !changed && !stop_worker.load(Ordering::Acquire) {
-                                        outcome = engine.step_once(started.elapsed().as_secs_f64());
-                                        if outcome.frames_sent > 0 {
-                                            publish(&engine);
-                                        }
-                                        if let Some(err) = engine.take_last_error() {
-                                            status
-                                                .lock()
-                                                .unwrap_or_else(|e| e.into_inner())
-                                                .error = Some(err);
-                                        }
+                                let delay = Duration::from_secs_f64(
+                                    (retry_at - engine.clock_seconds()).clamp(0.001, 0.25),
+                                );
+                                let started = Instant::now();
+                                let (guard, _) = wake_worker
+                                    .idle
+                                    .wait_timeout_while(state, delay, |s| {
+                                        !stop_worker.load(Ordering::Acquire)
+                                            && s.sink_plan_revision == applied_plan_rev
+                                    })
+                                    .unwrap_or_else(|e| e.into_inner());
+                                let changed = guard.sink_plan_revision != applied_plan_rev;
+                                drop(guard);
+                                if !changed && !stop_worker.load(Ordering::Acquire) {
+                                    outcome = engine.step_once(started.elapsed().as_secs_f64());
+                                    if outcome.frames_sent > 0 {
+                                        publish(&engine);
                                     }
-                                    continue;
+                                    if let Some(err) = engine.take_last_error() {
+                                        status
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .error = Some(err);
+                                    }
                                 }
+                                continue;
                             }
                             // Cleared under the lock so a concurrent plan bump either
                             // lands before this check or sees the runner as exited.
                             live_worker.store(false, Ordering::Release);
                             break;
                         }
-                        oneshot_deadline = None;
                         let plan = (state.sink_plan_revision != applied_plan_rev)
                             .then(|| (state.sink_plan_revision, state.sink_plan.clone()));
                         let ov = if state.overlay_revision != applied_overlay_rev {
                             Some((
                                 state.overlay_revision,
                                 state.typing_overlay_id.clone(),
-                                state.typing_overlay_color_hex.clone(),
+                                state.typing_overlay_colors_hex.clone(),
                                 state.typing_overlay_auto_color,
                             ))
                         } else {
@@ -1002,7 +1005,7 @@ fn spawn_continuous_runner(
                         applied_brightness = next_bri;
                         engine.set_brightness_percent(next_bri);
                     }
-                    if let Some((rev, ov_id, ov_color, ov_auto)) = next_overlay {
+                    if let Some((rev, ov_id, ov_colors, ov_auto)) = next_overlay {
                         applied_overlay_rev = rev;
                         // Typing overlays belong to the keyboard effect only.
                         if keyboard_driven
@@ -1012,7 +1015,7 @@ fn spawn_continuous_runner(
                             let ov_settings = build_overlay_settings(
                                 engine.settings(),
                                 id,
-                                ov_color.as_deref(),
+                                resolve_overlay_colors(&ov_colors),
                                 ov_auto,
                             );
                             engine.update_overlay_settings(|s| *s = ov_settings);
@@ -1209,6 +1212,9 @@ pub enum LightingHostCommand {
     SetTypingOverlay(Option<String>),
     SetTypingOverlayStyle {
         color_hex: String,
+        secondary_color_hex: String,
+        third_color_hex: String,
+        fourth_color_hex: String,
         auto_color: bool,
     },
     SetDemoAudio(bool),
@@ -1413,7 +1419,7 @@ struct Status {
     sink_plan: SecondarySinkPlan,
     sink_plan_revision: u64,
     typing_overlay_id: Option<String>,
-    typing_overlay_color_hex: Option<String>,
+    typing_overlay_colors_hex: [Option<String>; 4],
     typing_overlay_auto_color: Option<bool>,
     overlay_revision: u64,
     demo_audio_enabled: bool,
@@ -1698,11 +1704,19 @@ impl LightingHost {
                         }
                         LightingHostCommand::SetTypingOverlayStyle {
                             color_hex,
+                            secondary_color_hex,
+                            third_color_hex,
+                            fourth_color_hex,
                             auto_color,
                         } => {
                             let mut state = working.lock().unwrap_or_else(|e| e.into_inner());
                             state.started_ms = None;
-                            state.typing_overlay_color_hex = Some(color_hex.clone());
+                            state.typing_overlay_colors_hex = [
+                                Some(color_hex.clone()),
+                                Some(secondary_color_hex.clone()),
+                                Some(third_color_hex.clone()),
+                                Some(fourth_color_hex.clone()),
+                            ];
                             state.typing_overlay_auto_color = Some(*auto_color);
                             state.overlay_revision = state.overlay_revision.wrapping_add(1);
                             wake_worker.notify_all();
@@ -1848,7 +1862,14 @@ impl LightingHost {
                     {
                         let mut state = working.lock().unwrap_or_else(|e| e.into_inner());
                         let discovered = state.discovered.clone();
-                        if !is_keyboard_device_id(device_id, discovered.as_deref()) {
+                        if is_keyboard_device_id(device_id, discovered.as_deref()) {
+                            if keyboard_start_pending {
+                                // A StartSoftwareEffect / StartCustomAnimation later in this same
+                                // batch immediately takes keyboard ownership; skip the stale write.
+                                state.started_ms = None;
+                                continue;
+                            }
+                        } else {
                             let (ownership, unresolved_sync) = match &command {
                                 LightingHostCommand::ApplyDevice { settings, .. } => (
                                     secondary_ownership(device_id, settings, discovered.as_deref()),
@@ -1980,12 +2001,8 @@ impl LightingHost {
                             state.error = Some(error.clone());
                             None
                         } else if let Some((device_id, brightness)) = rearm_brightness {
-                            let is_keyboard = device_id.eq_ignore_ascii_case("keyboard")
-                                || state.discovered.as_ref().is_some_and(|list| {
-                                    list.iter().any(|d| {
-                                        d.id == device_id && d.kind.eq_ignore_ascii_case("Keyboard")
-                                    })
-                                });
+                            let is_keyboard =
+                                is_keyboard_device_id(&device_id, state.discovered.as_deref());
                             if is_keyboard && !state.continuous_effect_active {
                                 state
                                     .configured_backlight_timeout_seconds
@@ -2750,10 +2767,16 @@ mod tests {
         assert_eq!(s3.color, Rgb::new(0x00, 0xAE, 0xC7));
         assert_eq!(s3.color2, Rgb::new(0xFF, 0x00, 0x80));
 
-        let ov = build_overlay_settings(&s3, "nitro-type-flash", None, None);
+        let ov = build_overlay_settings(&s3, "nitro-type-flash", DEFAULT_OVERLAY_COLORS, None);
         assert_eq!(ov.zone_count, 3);
         assert_eq!(ov.color, Rgb::new(0xFF, 0x00, 0x80));
         assert_eq!(ov.color2, Rgb::new(0xFF, 0x00, 0x80));
+
+        let ov_paint = build_overlay_settings(&s3, "typ-paint", DEFAULT_OVERLAY_COLORS, None);
+        assert_eq!(ov_paint.color, Rgb::new(0xFF, 0x00, 0x80));
+        assert_eq!(ov_paint.color2, Rgb::new(0x00, 0xAE, 0xC7));
+        assert_eq!(ov_paint.color3, Rgb::new(0x8C, 0x00, 0xFF));
+        assert_eq!(ov_paint.color4, Rgb::new(0x00, 0xFF, 0x3C));
 
         assert!(resolve_overlay_effect(Some("ripple")).is_some());
         assert!(resolve_overlay_effect(Some("rainbow")).is_none());
@@ -3400,7 +3423,7 @@ mod tests {
         );
         assert_eq!(
             secondary_ownership("cover", &independent, None),
-            SecondaryOwnership::Firmware
+            SecondaryOwnership::Independent("wave".into())
         );
         let unknown = DeviceLightingConfig {
             software_effect_id: Some("not-an-effect".into()),
@@ -3656,5 +3679,95 @@ mod tests {
         assert_eq!(pacer.remaining(resumed), slow);
         let dt = pacer.begin_frame(resumed + slow);
         assert!((dt - slow.as_secs_f64()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn batch_with_start_software_effect_skips_stale_keyboard_apply() {
+        struct BatchBackend {
+            execs: Arc<Mutex<Vec<String>>>,
+        }
+        impl LightingBackend for BatchBackend {
+            fn execute(
+                &self,
+                command: &LightingHostCommand,
+                _: &CancellationToken,
+            ) -> Result<Option<u8>, String> {
+                match command {
+                    LightingHostCommand::ApplyDevice { device_id, .. } => {
+                        self.execs.lock().unwrap().push(format!("apply:{device_id}"));
+                    }
+                    LightingHostCommand::ApplyOff { device_id } => {
+                        self.execs.lock().unwrap().push(format!("off:{device_id}"));
+                    }
+                    _ => {}
+                }
+                Ok(None)
+            }
+            fn discover_devices(
+                &self,
+                _: &CancellationToken,
+            ) -> Result<Vec<LightingDeviceInfo>, String> {
+                Ok(vec![LightingDeviceInfo {
+                    id: "kb-usb".into(),
+                    name: "USB KB".into(),
+                    kind: "Keyboard".into(),
+                    details: String::new(),
+                    leds: Vec::new(),
+                    modes: Vec::new(),
+                }])
+            }
+            fn create_continuous_sinks(
+                &self,
+            ) -> Result<Vec<Box<dyn LightingTransportSink>>, String> {
+                Ok(vec![Box::new(RecordingSink::new(
+                    "kb-usb",
+                    LightingSinkKind::PerKeyKeyboard,
+                    128,
+                    60,
+                ))])
+            }
+        }
+        let execs = Arc::new(Mutex::new(Vec::<String>::new()));
+        let host = LightingHost::with_backlight_backend(
+            Arc::new(BatchBackend {
+                execs: Arc::clone(&execs),
+            }),
+            FakeBacklight::new(true),
+        );
+        assert!(host.request_discovery());
+        assert!(host.worker.wait_idle_timeout(WAIT));
+
+        assert!(host.worker.submit(Batch {
+            _owner: host.worker.clone(),
+            commands: vec![
+                LightingHostCommand::ApplyDevice {
+                    device_id: "kb-usb".into(),
+                    settings: Box::new(DeviceLightingConfig {
+                        enabled: true,
+                        mode: 1,
+                        brightness: 100,
+                        ..Default::default()
+                    }),
+                },
+                LightingHostCommand::StartSoftwareEffect {
+                    effect_id: "rainbow".into(),
+                    settings: Box::new(DeviceLightingConfig {
+                        enabled: true,
+                        mode: -1,
+                        brightness: 100,
+                        software_effect_id: Some("rainbow".into()),
+                        ..Default::default()
+                    }),
+                    overlay_effect_id: None,
+                },
+            ],
+        }));
+        assert!(host.worker.wait_idle_timeout(WAIT));
+        assert!(
+            execs.lock().unwrap().is_empty(),
+            "stale keyboard ApplyDevice should be skipped when StartSoftwareEffect is pending: {:?}",
+            execs.lock().unwrap()
+        );
+        assert!(host.shutdown());
     }
 }

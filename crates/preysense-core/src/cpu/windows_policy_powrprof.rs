@@ -23,8 +23,8 @@ use preysense_platform::windows::Win32::System::Services::{
 use preysense_platform::windows_core::{GUID, PCWSTR};
 
 use super::{
-    BALANCED_SCHEME_GUID, MAX_FREQUENCY_CLASS1_GUID, MAX_FREQUENCY_GUID, NO_SUBGROUP_GUID,
-    POWER_SCHEME_PERSONALITY_GUID, PROCESSOR_SUBGROUP_GUID, PowerSchemeStore,
+    BALANCED_SCHEME_GUID, MAX_FREQUENCY_CLASS1_GUID, MAX_FREQUENCY_CLASS2_GUID, MAX_FREQUENCY_GUID,
+    NO_SUBGROUP_GUID, POWER_SCHEME_PERSONALITY_GUID, PROCESSOR_SUBGROUP_GUID, PowerSchemeStore,
 };
 
 type OverlayQueryFn = unsafe extern "system" fn(*mut GUID) -> u32;
@@ -254,6 +254,7 @@ impl PowerSchemeStore for PowrProfSchemeStore {
 
         self.has_non_zero_ac_setting(active_scheme, MAX_FREQUENCY_GUID)
             || self.has_non_zero_ac_setting(active_scheme, MAX_FREQUENCY_CLASS1_GUID)
+            || self.has_non_zero_ac_setting(active_scheme, MAX_FREQUENCY_CLASS2_GUID)
     }
 
     fn scheme_personality(&self, scheme: u128) -> Option<u128> {
@@ -713,7 +714,7 @@ mod tests {
             result
                 .warnings
                 .iter()
-                .any(|w| w.to_ascii_lowercase().contains("partial or failed write"))
+                .any(|w| preysense_defs::contains_ignore_ascii_case(w, "partial or failed write"))
         );
         assert_eq!(
             store.read_ac_dc(BALANCED_SCHEME_GUID, MAX_FREQUENCY_GUID),

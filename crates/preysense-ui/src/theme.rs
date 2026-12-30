@@ -39,9 +39,7 @@ impl Rgba {
         }
         match s.len() {
             6 => {
-                let r = u8::from_str_radix(&s[0..2], 16).ok()?;
-                let g = u8::from_str_radix(&s[2..4], 16).ok()?;
-                let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+                let (r, g, b) = preysense_defs::parse_hex_color(s)?;
                 Some(Self::from_rgb(r, g, b))
             }
             8 => {
@@ -101,20 +99,7 @@ impl Rgba {
 
     /// WCAG 2.1 relative luminance (0.0 black .. 1.0 white).
     pub fn relative_luminance(self) -> f64 {
-        static LUT: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
-        let lut = LUT.get_or_init(|| {
-            core::array::from_fn(|i| {
-                let v = i as f64 / 255.0;
-                if v <= 0.04045 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            })
-        });
-        0.2126 * lut[usize::from(self.r)]
-            + 0.7152 * lut[usize::from(self.g)]
-            + 0.0722 * lut[usize::from(self.b)]
+        preysense_defs::relative_luminance_rgb(self.r, self.g, self.b)
     }
 
     /// WCAG 2.1 contrast ratio between two colors (1.0 .. 21.0).
@@ -615,7 +600,7 @@ impl Default for ThemeTokens {
 
 impl ThemeTokens {
     /// Resolves a complete semantic token set for any theme, including `Custom`
-    /// (falling back to `Graphite` if unreadable) and `Glass` (falling back to Dark
+    /// (falling back to `Glass` if unreadable) and `Glass` (falling back to Dark
     /// solid surfaces when `glass_supported` is `false`).
     pub fn resolve(
         theme: ApplicationTheme,
@@ -645,26 +630,20 @@ impl ThemeTokens {
             && glass_supported
             && backdrop != crate::window::BackdropMode::Solid;
         let base_seed = if theme == ApplicationTheme::Custom {
-            if let Some(c) = custom.filter(|p| {
-                Rgba::from_hex(&p.background).is_some()
-                    && Rgba::from_hex(&p.surface).is_some()
-                    && Rgba::from_hex(&p.control).is_some()
-                    && Rgba::from_hex(&p.text).is_some()
-                    && Rgba::from_hex(&p.secondary).is_some()
-                    && Rgba::from_hex(&p.border).is_some()
-                    && Rgba::from_hex(&p.accent).is_some()
-            }) {
-                ThemeSeed {
-                    background: Rgba::from_hex(&c.background).unwrap(),
-                    surface: Rgba::from_hex(&c.surface).unwrap(),
-                    control: Rgba::from_hex(&c.control).unwrap(),
-                    text: Rgba::from_hex(&c.text).unwrap(),
-                    secondary: Rgba::from_hex(&c.secondary).unwrap(),
-                    border: Rgba::from_hex(&c.border).unwrap(),
-                    accent: Rgba::from_hex(&c.accent).unwrap(),
+            if let Some(c) = custom.and_then(|p| {
+                Some(ThemeSeed {
+                    background: Rgba::from_hex(&p.background)?,
+                    surface: Rgba::from_hex(&p.surface)?,
+                    control: Rgba::from_hex(&p.control)?,
+                    text: Rgba::from_hex(&p.text)?,
+                    secondary: Rgba::from_hex(&p.secondary)?,
+                    border: Rgba::from_hex(&p.border)?,
+                    accent: Rgba::from_hex(&p.accent)?,
                     chart_cpu: rgb(0x00AEC7),
                     chart_gpu: rgb(0xA78BFA),
-                }
+                })
+            }) {
+                c
             } else {
                 builtin_seed(ApplicationTheme::Graphite)
             }
@@ -684,10 +663,20 @@ impl ThemeTokens {
 
         let on_accent = if theme == ApplicationTheme::Glass && glass_accent_override.is_none() {
             rgb(0x141418)
+        } else if theme == ApplicationTheme::Glass && glass_accent_override.is_some() {
+            if accent.relative_luminance() > 0.179 {
+                rgb(0x061317)
+            } else {
+                Rgba::WHITE
+            }
         } else if theme == ApplicationTheme::Light {
             Rgba::WHITE
-        } else if theme == ApplicationTheme::Dark || theme == ApplicationTheme::Glass {
-            rgb(0x061317)
+        } else if theme == ApplicationTheme::Dark {
+            if accent.relative_luminance() > 0.179 {
+                rgb(0x061317)
+            } else {
+                Rgba::WHITE
+            }
         } else if accent.relative_luminance() > 0.179 {
             Rgba::BLACK
         } else {

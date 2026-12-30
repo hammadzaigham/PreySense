@@ -54,6 +54,27 @@ pub trait LightingTransportSink: Send + Sync {
         direction: i32,
         random_colors: bool,
     ) -> bool;
+
+    /// Dispatches a `BuiltInEffect` enum discriminant using the sink's native mapping.
+    /// Defaults to [`Self::apply_hardware_effect`] for sinks whose protocol already maps it.
+    fn apply_built_in_hardware_effect(
+        &mut self,
+        mode_id: i32,
+        color: LightingRgb,
+        speed_percent: u8,
+        brightness_percent: u8,
+        direction: i32,
+        random_colors: bool,
+    ) -> bool {
+        self.apply_hardware_effect(
+            mode_id,
+            color,
+            speed_percent,
+            brightness_percent,
+            direction,
+            random_colors,
+        )
+    }
 }
 
 /// Abstract hardware backend consumed by the authoritative coordinator.

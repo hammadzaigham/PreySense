@@ -911,28 +911,22 @@ pub fn draw_pill(
     canvas.draw_text(text, rect, &fmt, fg, None)
 }
 
+/// Standard full-width title bar rect anchored to the top of `bounds`.
+pub fn title_bar_rect(bounds: DipRect) -> DipRect {
+    DipRect::new(
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        SpacingTokens::TITLE_BAR_HEIGHT,
+    )
+}
+
 /// Standard 22 DIP slider header rect positioned directly above `track`.
 pub fn slider_header_rect(track: DipRect) -> DipRect {
     DipRect::new(track.x, track.y - 22.0, track.width, 22.0)
 }
 
-/// Draws a crisp 1px subtle horizontal separator inside a card.
-pub fn draw_separator(
-    canvas: &mut Canvas<'_>,
-    x: f32,
-    y: f32,
-    width: f32,
-    theme: &ThemeTokens,
-) -> Result<(), RenderError> {
-    let sy = y.floor() + 0.5;
-    canvas.draw_line(
-        DipPoint::new(x, sy),
-        DipPoint::new(x + width.max(0.0), sy),
-        theme.separator,
-        1.0,
-        false,
-    )
-}
+pub use crate::views::common::draw_separator;
 
 /// Helper to insert one UIA node into `UiaTreeStore` and link it to `root_id`.
 #[allow(clippy::too_many_arguments)]

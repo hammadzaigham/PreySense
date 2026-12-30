@@ -39,14 +39,7 @@ const BODY_TOP: f32 = SpacingTokens::TITLE_BAR_HEIGHT
     + SELECTOR_CARD_HEIGHT
     + SpacingTokens::MAIN_SECTION_MARGIN;
 
-fn title_bar_rect(bounds: DipRect) -> DipRect {
-    DipRect::new(
-        bounds.x,
-        bounds.y,
-        bounds.width,
-        SpacingTokens::TITLE_BAR_HEIGHT,
-    )
-}
+use super::common::title_bar_rect;
 
 fn settings_gear_hit_rect(bar: DipRect) -> DipRect {
     title_bar_settings_gear_rect(bar)
@@ -974,7 +967,6 @@ impl HwViewSurface for TuningWorkspace {
         self.last_mode_popup = None;
         self.tuning.cancel_pointer();
         self.fans.cancel_pointer();
-        self.motion.clear_all();
     }
 
     fn set_motion_allowed(&mut self, allowed: bool) {
@@ -1006,6 +998,7 @@ impl HwViewSurface for TuningWorkspace {
 
     fn on_hidden(&mut self) {
         self.cancel_pointer();
+        self.motion.clear_all();
         self.tuning.on_hidden();
         self.fans.on_hidden();
     }

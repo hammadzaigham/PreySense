@@ -9,8 +9,9 @@ use std::f64::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 use crate::effects::{
-    Effect, EffectCategory, EffectContext, EffectMath, Frame, RGB_BLACK, RGB_WHITE, Rgb, Rng,
-    Shaping, clamped_dt, rgb_from_hsv, rgb_lerp, rgb_scale,
+    DIRECTION_ALL_2D, DIRECTION_LEFT_RIGHT, Effect, EffectCategory, EffectContext, EffectMath,
+    Frame, RGB_BLACK, RGB_WHITE, Rgb, Rng, Shaping, clamped_dt, directional_coord, rgb_from_hsv,
+    rgb_lerp, rgb_scale,
 };
 use crate::layouts::{FRAME_CELL_COUNT, KeyGeometry, KeyGrid, KeyMap, PhysicalLayout, ZoneLayout};
 use crate::screen_mirror::ScreenGrid;
@@ -24,9 +25,13 @@ impl Effect for GradientEffect {
     fn name(&self) -> &str {
         "Gradient"
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_ALL_2D
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
+        let dir = ctx.settings.direction;
         for &cell in KeyGeometry::cells() {
-            let u = KeyGeometry::u(cell);
+            let u = directional_coord(dir, KeyGeometry::u(cell), KeyGeometry::v(cell));
             frame.set(
                 cell,
                 if ctx.settings.auto_color {
@@ -68,13 +73,24 @@ impl Effect for RainbowWaveEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_ALL_2D
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         let pw = PhysicalLayout::width();
+        let ph = PhysicalLayout::height();
+        let dir = ctx.settings.direction;
         for cell in 0..FRAME_CELL_COUNT {
-            let x = PhysicalLayout::for_cell(cell)
-                .map(|r| r.center_x() / pw)
-                .unwrap_or_else(|| (cell / KeyMap::ROWS) as f64 / KeyMap::COLUMNS as f64);
-            frame.set(cell, rgb_from_hsv(x * 300.0 - ctx.time * 120.0, 1.0, 1.0));
+            let (u, v) = PhysicalLayout::for_cell(cell)
+                .map(|r| (r.center_x() / pw, r.center_y() / ph))
+                .unwrap_or_else(|| {
+                    (
+                        (cell / KeyMap::ROWS) as f64 / KeyMap::COLUMNS as f64,
+                        (cell % KeyMap::ROWS) as f64 / KeyMap::ROWS.saturating_sub(1).max(1) as f64,
+                    )
+                });
+            let axis = directional_coord(dir, u, v);
+            frame.set(cell, rgb_from_hsv(axis * 300.0 - ctx.time * 120.0, 1.0, 1.0));
         }
     }
 }
@@ -91,14 +107,18 @@ impl Effect for ColorWaveEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_ALL_2D
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
+        let dir = ctx.settings.direction;
         for &cell in KeyGeometry::cells() {
-            let u = KeyGeometry::u(cell);
-            let t = 0.5 + 0.5 * ((u * 2.0 - ctx.time * 0.6) * TAU).sin();
+            let axis = directional_coord(dir, KeyGeometry::u(cell), KeyGeometry::v(cell));
+            let t = 0.5 + 0.5 * ((axis * 2.0 - ctx.time * 0.6) * TAU).sin();
             frame.set(
                 cell,
                 if ctx.settings.auto_color {
-                    rgb_from_hsv(u * 360.0 - ctx.time * 90.0, 1.0, 1.0)
+                    rgb_from_hsv(axis * 360.0 - ctx.time * 90.0, 1.0, 1.0)
                 } else {
                     ctx.palette(t)
                 },
@@ -160,15 +180,24 @@ impl Effect for SnakeEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         let path = snake_path();
         if path.is_empty() {
             return;
         }
         let len = path.len() as f64;
+        let reverse = ctx.settings.direction == 0;
         let head = (ctx.time * 14.0).rem_euclid(len);
         for (i, &cell) in path.iter().enumerate() {
-            let behind = (head - i as f64 + len).rem_euclid(len);
+            let idx = if reverse {
+                path.len() - 1 - i
+            } else {
+                i
+            };
+            let behind = (head - idx as f64 + len).rem_euclid(len);
             if behind > 12.0 {
                 continue;
             }
@@ -193,13 +222,21 @@ impl Effect for RadarEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         let cx = KeyGeometry::width() / 2.0;
         let cy = KeyGeometry::height() / 2.0;
+        let reverse = ctx.settings.direction == 0;
         let beam = (ctx.time * PI).rem_euclid(TAU);
         for &cell in KeyGeometry::cells() {
             let angle = (KeyGeometry::y(cell) - cy).atan2(KeyGeometry::x(cell) - cx);
-            let behind = (beam - angle).rem_euclid(TAU);
+            let behind = if reverse {
+                (angle + beam).rem_euclid(TAU)
+            } else {
+                (beam - angle).rem_euclid(TAU)
+            };
             let level = (-behind * 2.2).exp();
             frame.set(
                 cell,
@@ -734,9 +771,17 @@ impl Effect for FireballEffect {
     fn category(&self) -> &str {
         EffectCategory::NATURE
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         let span = KeyGeometry::width() + 6.0;
-        let x = (ctx.time * 9.0).rem_euclid(span) - 3.0;
+        let raw_x = (ctx.time * 9.0).rem_euclid(span) - 3.0;
+        let x = if ctx.settings.direction == 0 {
+            KeyGeometry::width() - raw_x
+        } else {
+            raw_x
+        };
         let y = KeyGeometry::height() * (0.5 + 0.28 * (ctx.time * 2.3).sin());
         let cooling = clamped_dt(ctx) * 1.8;
         for &cell in KeyGeometry::cells() {
@@ -1043,7 +1088,11 @@ impl Effect for MarqueeEffect {
     fn category(&self) -> &str {
         EffectCategory::PATTERNS
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
+        let dir_sign = if ctx.settings.direction == 0 { -1.0 } else { 1.0 };
         for &cell in KeyGeometry::cells() {
             let u = KeyGeometry::u(cell);
             let v = KeyGeometry::v(cell);
@@ -1058,7 +1107,7 @@ impl Effect for MarqueeEffect {
             } else {
                 continue;
             };
-            let pulse = (1.0 + (TAU * (along / 4.6 - ctx.time * 0.85)).cos()) / 2.0;
+            let pulse = (1.0 + (TAU * (along / 4.6 - dir_sign * ctx.time * 0.85)).cos()) / 2.0;
             frame.set(
                 cell,
                 rgb_scale(ctx.primary(along / 46.0), 0.06 + 0.94 * pulse * pulse),

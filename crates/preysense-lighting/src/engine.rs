@@ -210,9 +210,19 @@ impl SinkEntry {
             return (0, None);
         }
         match result {
-            Ok(output) => {
+            Ok((output, elapsed, completed_at)) => {
                 self.last = Some(output);
                 self.consecutive_failures = 0;
+                // Measure the MCU recovery gap from actual completion time rather than
+                // late tick collection time so 8.3–16 ms USB writes keep 60 FPS cadence.
+                let min_interval = 1.0 / self.delivery.max_fps as f64;
+                if elapsed.as_secs_f64() >= min_interval * 0.5 {
+                    let recovery_gap = (min_interval * 0.25).max(0.004);
+                    let remaining = recovery_gap - completed_at.elapsed().as_secs_f64();
+                    if remaining > 0.0 {
+                        self.next_allowed_at = self.next_allowed_at.max(now + remaining);
+                    }
+                }
                 (1, None)
             }
             Err(()) => (0, self.failed(now)),
@@ -230,10 +240,16 @@ impl SinkEntry {
             return Some(self.next_allowed_at);
         }
         if !self.delivery.submit(output) {
-            // A previous registration can still own this device. Its eventual
-            // completion must allow recovery even after a long outage.
-            if self.delivery.health().in_flight {
-                self.next_allowed_at = now + 1.0;
+            // A previous registration can still own this device. Follow transport
+            // health backoff instead of freezing healthy effect switches for 1 s.
+            let health = self.delivery.health();
+            if health.in_flight {
+                let delay = match health.state {
+                    TransportHealthState::Stalled => 1.0,
+                    TransportHealthState::Slow => 0.1,
+                    _ => interval,
+                };
+                self.next_allowed_at = now + delay;
                 return Some(self.next_allowed_at);
             }
             return self.failed(now);
@@ -508,7 +524,11 @@ impl UnifiedLightingEngine {
     }
 
     pub fn set_overlay(&mut self, overlay: Option<Box<dyn Effect>>) {
+        let changed = self.overlay.as_deref().map(|e| e.id()) != overlay.as_deref().map(|e| e.id());
         self.overlay = overlay;
+        if changed {
+            self.invalidate_all_sinks();
+        }
         self.reconcile_lazy_resources();
     }
 

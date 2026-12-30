@@ -11,8 +11,8 @@ use std::f64::consts::PI;
 
 use crate::audio::BeatDetector;
 use crate::effects::{
-    Effect, EffectCategory, EffectContext, EffectMath, Frame, RGB_BLACK, Rgb, Rng, Shaping,
-    rgb_from_hsv, rgb_lerp, rgb_scale,
+    DIRECTION_LEFT_RIGHT, Effect, EffectCategory, EffectContext, EffectMath, Frame, RGB_BLACK,
+    Rgb, Rng, Shaping, rgb_from_hsv, rgb_lerp, rgb_scale,
 };
 use crate::layouts::ZoneLayout;
 
@@ -34,6 +34,15 @@ fn render_zones(
     ZoneLayout::spread(&zones[..count], frame.cells_mut(), count);
 }
 
+#[inline]
+fn zone_dir_index(z: usize, count: usize, direction: u8) -> usize {
+    if direction == 0 {
+        count.saturating_sub(1).saturating_sub(z)
+    } else {
+        z
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ColourDriftEffect;
 impl Effect for ColourDriftEffect {
@@ -46,10 +55,16 @@ impl Effect for ColourDriftEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
+            let count = zones.len();
+            let dir = ctx.settings.direction;
             for (z, slot) in zones.iter_mut().enumerate() {
-                *slot = rgb_from_hsv(ctx.time * 24.0 - z as f64 * 35.0, 1.0, 1.0);
+                let zd = zone_dir_index(z, count, dir);
+                *slot = rgb_from_hsv(ctx.time * 24.0 - zd as f64 * 35.0, 1.0, 1.0);
             }
         });
     }
@@ -67,12 +82,17 @@ impl Effect for TwoToneSweepEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
             let count = zones.len();
+            let dir = ctx.settings.direction;
             let edge = ((ctx.time * 0.9).sin() + 1.0) / 2.0 * (count as f64 + 1.0) - 0.5;
             for (z, slot) in zones.iter_mut().enumerate() {
-                let s = Shaping::smooth01(edge - z as f64);
+                let zd = zone_dir_index(z, count, dir);
+                let s = Shaping::smooth01(edge - zd as f64);
                 *slot = if !ctx.settings.auto_color {
                     ctx.palette(1.0 - s)
                 } else {
@@ -95,9 +115,13 @@ impl Effect for ScannerEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
             let count = zones.len();
+            let dir = ctx.settings.direction;
             let phase = (ctx.time / 2.4).rem_euclid(1.0);
             let pos = if phase < 0.5 {
                 phase * 2.0
@@ -106,11 +130,8 @@ impl Effect for ScannerEffect {
             } * count.saturating_sub(1).max(1) as f64;
             let right = phase < 0.5;
             for (z, slot) in zones.iter_mut().enumerate() {
-                let behind = if right {
-                    pos - z as f64
-                } else {
-                    z as f64 - pos
-                };
+                let zd = zone_dir_index(z, count, dir) as f64;
+                let behind = if right { pos - zd } else { zd - pos };
                 let lvl = if behind >= 0.0 {
                     (-behind * 1.6).exp()
                 } else {
@@ -134,22 +155,27 @@ impl Effect for FillEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
             let count = zones.len();
+            let dir = ctx.settings.direction;
             let count_f = count as f64;
             let step = ctx.time * 1.6;
             let cycle = (step / (2.0 * count_f)).floor() as i32;
             let phase = step - cycle as f64 * 2.0 * count_f;
             let color = ctx.palette((cycle.rem_euclid(4)) as f64 / 3.0);
             for (z, slot) in zones.iter_mut().enumerate() {
+                let zd = zone_dir_index(z, count, dir);
                 let lvl = if phase < count_f {
-                    Shaping::smooth01(phase - z as f64)
+                    Shaping::smooth01(phase - zd as f64)
                 } else {
-                    1.0 - Shaping::smooth01(phase - count_f - z as f64)
+                    1.0 - Shaping::smooth01(phase - count_f - zd as f64)
                 };
                 let c = if ctx.settings.auto_color {
-                    rgb_from_hsv((cycle * 70 + z as i32 * 20) as f64, 1.0, 1.0)
+                    rgb_from_hsv((cycle * 70 + zd as i32 * 20) as f64, 1.0, 1.0)
                 } else {
                     color
                 };
@@ -400,12 +426,17 @@ impl Effect for ZoneBreathingWaveEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
             let count = zones.len();
+            let dir = ctx.settings.direction;
             for (z, slot) in zones.iter_mut().enumerate() {
+                let zd = zone_dir_index(z, count, dir);
                 let breath =
-                    Shaping::smooth01((1.0 + (ctx.time * 1.6 - z as f64 * 0.9).sin()) / 2.0);
+                    Shaping::smooth01((1.0 + (ctx.time * 1.6 - zd as f64 * 0.9).sin()) / 2.0);
                 *slot = rgb_scale(ctx.primary(zone_u(z, count)), 0.12 + 0.88 * breath);
             }
         });
@@ -424,11 +455,16 @@ impl Effect for ColourChaseEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
             let count = zones.len();
+            let dir = ctx.settings.direction;
             for (z, slot) in zones.iter_mut().enumerate() {
-                let mix = (1.0 + ((ctx.time * 0.8 - z as f64) * PI).cos()) / 2.0;
+                let zd = zone_dir_index(z, count, dir);
+                let mix = (1.0 + ((ctx.time * 0.8 - zd as f64) * PI).cos()) / 2.0;
                 *slot = ctx.blend(Shaping::smooth01(mix), zone_u(z, count));
             }
         });
@@ -472,13 +508,18 @@ impl Effect for ZoneCometEffect {
     fn category(&self) -> &str {
         EffectCategory::ANIMATED
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
             let count = zones.len();
+            let dir = ctx.settings.direction;
             let phase = (ctx.time / 2.6).rem_euclid(1.0);
             let head = phase * (count as f64 + 3.0) - 1.0;
             for (z, slot) in zones.iter_mut().enumerate() {
-                let behind = head - z as f64;
+                let zd = zone_dir_index(z, count, dir);
+                let behind = head - zd as f64;
                 let lvl = if behind >= 0.0 {
                     (-behind * 1.1).exp()
                 } else {
@@ -799,19 +840,24 @@ impl Effect for MusicFlowEffect {
     fn uses_audio(&self) -> bool {
         true
     }
+    fn direction_flags(&self) -> u32 {
+        DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
         render_zones(frame, ctx, |zones, ctx| {
             let Some(audio) = ctx.audio.as_deref_mut() else {
                 return;
             };
             let count = zones.len();
+            let dir = ctx.settings.direction;
             audio.copy_bands(&mut self.bands[..count]);
             let dt = ctx.delta_time.clamp(0.0, 0.2);
             let lvl = (audio.level() as f64 * 1.6).clamp(0.0, 1.0);
             self.shown += (lvl - self.shown) * (dt * 2.0).clamp(0.0, 1.0);
             self.hue = (self.hue + dt * (10.0 + 160.0 * self.shown)) % 360.0;
             for (z, slot) in zones.iter_mut().enumerate() {
-                let h = self.hue + z as f64 * 25.0;
+                let zd = zone_dir_index(z, count, dir);
+                let h = self.hue + zd as f64 * 25.0;
                 let c = if ctx.settings.auto_color {
                     rgb_from_hsv(h, 1.0, 1.0)
                 } else {

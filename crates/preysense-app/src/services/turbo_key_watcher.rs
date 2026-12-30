@@ -161,24 +161,48 @@ pub fn matches_turbo_hid_device(
 
 /// Classifies an enumerated HID collection into its special-key transport source.
 pub fn classify_hid_source(info: &HidDeviceInfo) -> Option<HidReportSource> {
+    classify_hid_source_inner(info, false)
+}
+
+/// Strict HID source classification for the dedicated input loop (skips Windows-exclusive
+/// collections and `COL08`, and treats Acer EC collections with Nitro caps as `NitroSpecialKey`).
+pub fn classify_hid_source_for_input_loop(info: &HidDeviceInfo) -> Option<HidReportSource> {
+    classify_hid_source_inner(info, true)
+}
+
+fn classify_hid_source_inner(
+    info: &HidDeviceInfo,
+    skip_exclusive_and_col08: bool,
+) -> Option<HidReportSource> {
+    if skip_exclusive_and_col08
+        && (info.is_windows_exclusive || is_windows_exclusive_hid_path(&info.path))
+    {
+        return None;
+    }
+    let nitro = is_nitro_special_key_caps(info.usage_page, info.usage, info.input_report_len);
+    let has_acer_ec = preysense_defs::contains_ignore_ascii_case(&info.path, ACER_EC_HARDWARE_ID);
+    if skip_exclusive_and_col08 && has_acer_ec {
+        // COL08 is wireless radio. Some EC collections have Nitro caps.
+        if preysense_defs::contains_ignore_ascii_case(&info.path, "COL08")
+            || info.input_report_len < 2
+        {
+            return None;
+        }
+        return Some(if nitro {
+            HidReportSource::NitroSpecialKey
+        } else {
+            HidReportSource::AcerEc
+        });
+    }
     if is_chicony_special_key_path(&info.path)
         && is_chicony_special_key_caps(info.usage_page, info.input_report_len)
     {
         return Some(HidReportSource::ChiconyModeKey);
     }
-    let upper = info.path.to_ascii_uppercase();
-    if upper.contains(ACER_EC_HARDWARE_ID)
-        && !is_windows_exclusive_hid_path(&info.path)
-        && info.input_report_len >= 2
-    {
+    if has_acer_ec && !is_windows_exclusive_hid_path(&info.path) && info.input_report_len >= 2 {
         return Some(HidReportSource::AcerEc);
     }
-    if is_nitro_special_key_path(&info.path)
-        && is_nitro_special_key_caps(info.usage_page, info.usage, info.input_report_len)
-    {
-        return Some(HidReportSource::NitroSpecialKey);
-    }
-    None
+    (nitro && is_nitro_special_key_path(&info.path)).then_some(HidReportSource::NitroSpecialKey)
 }
 
 /// Subscription handle returned by a `TurboKeyEventBackend` when watching starts.

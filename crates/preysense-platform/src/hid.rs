@@ -27,7 +27,7 @@ use windows_core::{GUID, PCWSTR};
 
 use crate::overlapped::OverlappedDevice;
 use crate::try_lock_unpoisoned;
-use crate::win32::{OwnedHandle, PlatformError, from_wide_null, to_wide_null};
+use crate::win32::{OwnedHandle, PlatformError, from_wide_null, to_wide_null, win32_error_code};
 
 pub const ACER_EC_HARDWARE_ID: &str = "1025174B";
 pub const CHICONY_VENDOR_ID: u16 = 0x04F2;
@@ -128,14 +128,20 @@ pub fn is_chicony_special_key_path(path: &str) -> bool {
     if path.is_empty() || is_windows_exclusive_hid_path(path) {
         return false;
     }
-    let upper = path.to_ascii_uppercase();
-    let vid_token = format!("VID_{CHICONY_VENDOR_ID:04X}");
-    if !upper.contains(&vid_token) {
+    let bytes = path.as_bytes();
+    let has_vid = bytes
+        .windows(8)
+        .any(|w| w.eq_ignore_ascii_case(b"VID_04F2"));
+    if !has_vid {
         return false;
     }
-    hw_ids::CHICONY_MODE_KEY_PRODUCT_IDS
-        .iter()
-        .any(|pid| upper.contains(&format!("PID_{pid:04X}")))
+    bytes.windows(8).any(|w| {
+        w[..4].eq_ignore_ascii_case(b"PID_")
+            && std::str::from_utf8(&w[4..])
+                .ok()
+                .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+                .is_some_and(|pid| hw_ids::CHICONY_MODE_KEY_PRODUCT_IDS.contains(&pid))
+    })
 }
 
 pub const fn is_chicony_special_key_caps(usage_page: u16, input_report_len: u16) -> bool {
@@ -190,7 +196,7 @@ pub fn enumerate_hid_devices(filter: &HidFilter) -> Result<Vec<HidDeviceInfo>, P
             }
             return Err(PlatformError::Win32 {
                 context: "SetupDiEnumDeviceInterfaces",
-                code: error.code().0 as u32 & 0xffff,
+                code: win32_error_code(&error),
             });
         }
         index += 1;
@@ -238,18 +244,7 @@ fn get_interface_device_path(
 }
 
 fn query_hid_info(path: &str) -> HidDeviceInfo {
-    let mut info = HidDeviceInfo {
-        path: path.to_string(),
-        vendor_id: 0,
-        product_id: 0,
-        version_number: 0,
-        usage_page: 0,
-        usage: 0,
-        input_report_len: 0,
-        output_report_len: 0,
-        feature_report_len: 0,
-        is_windows_exclusive: is_windows_exclusive_hid_path(path),
-    };
+    let mut info = empty_hid_info(path);
     let wide = to_wide_null(path);
     // Open with desiredAccess = 0 so metadata reads work even on Windows-exclusive collections.
     // SAFETY: `wide` is null-terminated; handle is immediately wrapped in `OwnedHandle`.
@@ -270,13 +265,32 @@ fn query_hid_info(path: &str) -> HidDeviceInfo {
     let Some(handle) = OwnedHandle::new(raw_handle) else {
         return info;
     };
+    populate_hid_info(handle.as_raw(), &mut info);
+    info
+}
 
+fn empty_hid_info(path: &str) -> HidDeviceInfo {
+    HidDeviceInfo {
+        path: path.to_string(),
+        vendor_id: 0,
+        product_id: 0,
+        version_number: 0,
+        usage_page: 0,
+        usage: 0,
+        input_report_len: 0,
+        output_report_len: 0,
+        feature_report_len: 0,
+        is_windows_exclusive: is_windows_exclusive_hid_path(path),
+    }
+}
+
+fn populate_hid_info(handle: HANDLE, info: &mut HidDeviceInfo) {
     let mut attrs = HIDD_ATTRIBUTES {
         Size: std::mem::size_of::<HIDD_ATTRIBUTES>() as u32,
         ..Default::default()
     };
     // SAFETY: `attrs` has `Size` initialized and `handle` is a live HID collection handle.
-    if unsafe { HidD_GetAttributes(handle.as_raw(), &mut attrs) } != 0 {
+    if unsafe { HidD_GetAttributes(handle, &mut attrs) } != 0 {
         info.vendor_id = attrs.VendorID;
         info.product_id = attrs.ProductID;
         info.version_number = attrs.VersionNumber;
@@ -284,7 +298,7 @@ fn query_hid_info(path: &str) -> HidDeviceInfo {
 
     let mut preparsed = PHIDP_PREPARSED_DATA::default();
     // SAFETY: `preparsed` is freed immediately via `HidD_FreePreparsedData` below.
-    if unsafe { HidD_GetPreparsedData(handle.as_raw(), &mut preparsed) } != 0 {
+    if unsafe { HidD_GetPreparsedData(handle, &mut preparsed) } != 0 {
         let mut caps = HIDP_CAPS::default();
         // SAFETY: `preparsed` was returned by `HidD_GetPreparsedData`.
         if unsafe { HidP_GetCaps(preparsed, &mut caps) } == HIDP_STATUS_SUCCESS {
@@ -299,7 +313,11 @@ fn query_hid_info(path: &str) -> HidDeviceInfo {
             let _ = HidD_FreePreparsedData(preparsed);
         }
     }
+}
 
+fn query_hid_info_handle(handle: HANDLE, path: &str) -> HidDeviceInfo {
+    let mut info = empty_hid_info(path);
+    populate_hid_info(handle, &mut info);
     info
 }
 
@@ -335,7 +353,7 @@ impl HidDevice {
         .map_err(|_| PlatformError::last_os("CreateFileW(HID)"))?;
         let handle = OwnedHandle::new(raw)
             .ok_or_else(|| PlatformError::Unavailable(format!("HID handle invalid: {path}")))?;
-        let info = query_hid_info(path);
+        let info = query_hid_info_handle(handle.as_raw(), path);
         Ok(Self {
             handle: Mutex::new(OverlappedDevice::new(handle)?),
             raw: raw.0 as usize,

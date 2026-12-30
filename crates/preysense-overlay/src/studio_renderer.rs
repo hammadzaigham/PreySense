@@ -1295,16 +1295,23 @@ impl StudioOverlayRenderer {
             // Auto-updating live Y-axis scale labels tucked inside the right edge (wide graphs only).
             let label_size = (8.0 * scale).max(6.0);
             if h >= label_size * 2.6 && w >= 100.0 * scale && text_opacity_pct > 0 {
-                let max_label = match metric {
-                    StudioMetricId::FrameMs => format!("{g_max:.0}ms"),
-                    _ => format!("{g_max:.0}"),
+                let mut label_buf = [0u8; 32];
+                let max_label = {
+                    use std::io::Write as _;
+                    let mut cursor = std::io::Cursor::new(&mut label_buf[..]);
+                    let _ = match metric {
+                        StudioMetricId::FrameMs => write!(cursor, "{g_max:.0}ms"),
+                        _ => write!(cursor, "{g_max:.0}"),
+                    };
+                    let n = cursor.position() as usize;
+                    std::str::from_utf8(&label_buf[..n]).unwrap_or("")
                 };
                 let label_color = scale_alpha(palette.muted.with_alpha(190), text_opacity_pct);
                 let label_x = (rect.right - 4.0 * scale).round();
                 let top_label_y = (rect.top + 2.0 * scale).round();
                 let bot_label_y = (rect.bottom - label_size - 3.5 * scale).round();
                 self.draw_studio_text(
-                    &max_label,
+                    max_label,
                     resolved_font,
                     StudioTextWeight::Regular,
                     false,

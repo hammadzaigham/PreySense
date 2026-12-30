@@ -91,11 +91,15 @@ pub fn query_nvidia_active_apps() -> Option<Vec<NvidiaActiveApp>> {
     }
     let mut apps = Vec::new();
     let mut any_ok = false;
+    let mut buf = vec![0u8; MAX_ACTIVE_APPS * ACTIVE_APP_ENTRY_LEN];
     for &gpu in handles[..count as usize].iter().filter(|&&h| h != 0) {
         if !native_nvidia_awake() {
             break;
         }
-        let mut buf = build_active_apps_request();
+        buf.fill(0);
+        for entry in buf.as_chunks_mut::<ACTIVE_APP_ENTRY_LEN>().0 {
+            entry[..4].copy_from_slice(&ACTIVE_APP_VERSION.to_le_bytes());
+        }
         let mut n = MAX_ACTIVE_APPS as u32;
         // SAFETY: `buf` holds `MAX_ACTIVE_APPS` versioned entries and `n` matches its capacity.
         let ret = guard_ffi_call(-1, || unsafe { apps_fn(gpu, buf.as_mut_ptr(), &mut n) });

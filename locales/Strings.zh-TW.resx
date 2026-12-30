@@ -3290,4 +3290,13 @@
   <data name="Details" xml:space="preserve">
     <value>詳細資料</value>
   </data>
+  <data name="Overlay_Tab_Design" xml:space="preserve">
+    <value>設計</value>
+  </data>
+  <data name="Overlay_Tab_Appearance" xml:space="preserve">
+    <value>外觀</value>
+  </data>
+  <data name="Overlay_Studio_Palette" xml:space="preserve">
+    <value>Studio 配色</value>
+  </data>
 </root>

@@ -439,6 +439,30 @@ impl Shaping {
     }
 }
 
+/// Direction bitmask flags matching `LightingModeInfo::directions_for_flags`.
+pub const DIRECTION_LEFT_RIGHT: u32 = 0x02;
+pub const DIRECTION_UP_DOWN: u32 = 0x04;
+pub const DIRECTION_HORIZ_VERT: u32 = 0x08;
+pub const DIRECTION_ALL_2D: u32 = DIRECTION_LEFT_RIGHT | DIRECTION_UP_DOWN | DIRECTION_HORIZ_VERT;
+
+/// Default effect direction (`1` = Right), matching `MainViewModel.LightingDirection.cs`.
+pub const DEFAULT_EFFECT_DIRECTION: u8 = 1;
+
+/// Projects normalized `(u, v)` coordinates onto a directional sweep axis
+/// (`0 = Left`, `1 = Right`, `2 = Up`, `3 = Down`, `4 = Horizontal`, `5 = Vertical`).
+/// With default `1` (Right), returns `u` so existing effects render identically.
+#[inline]
+pub fn directional_coord(direction: u8, u: f64, v: f64) -> f64 {
+    match direction {
+        0 => 1.0 - u,
+        2 => 1.0 - v,
+        3 => v,
+        4 => (2.0 * u - 1.0).abs(),
+        5 => (2.0 * v - 1.0).abs(),
+        _ => u,
+    }
+}
+
 /// Settings shared by every effect, mutated live by the UI or engine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EffectSettings {
@@ -449,6 +473,9 @@ pub struct EffectSettings {
     pub speed: f64,
     pub auto_color: bool,
     pub zone_count: usize,
+    /// Direction code matching `LightingModeInfo::directions_for_flags`:
+    /// `0 = Left`, `1 = Right`, `2 = Up`, `3 = Down`, `4 = Horizontal`, `5 = Vertical`.
+    pub direction: u8,
 }
 
 impl Default for EffectSettings {
@@ -461,6 +488,7 @@ impl Default for EffectSettings {
             speed: 1.0,
             auto_color: false,
             zone_count: 4,
+            direction: DEFAULT_EFFECT_DIRECTION,
         }
     }
 }
@@ -734,6 +762,10 @@ pub trait Effect: Send {
     fn built_in_effect(&self) -> Option<(BuiltInEffect, bool)> {
         None
     }
+    /// Bitmask of supported direction options matching `LightingModeInfo::directions_for_flags`.
+    fn direction_flags(&self) -> u32 {
+        0
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>);
 }
 
@@ -971,13 +1003,9 @@ impl EffectRegistry {
         ]
     }
 
-    /// All 3-zone effect IDs (excludes `nitro-collision`).
+    /// All 3-zone effect IDs (matches Nitro IDs; collision adapts to any zone count).
     pub fn three_zone_ids() -> Vec<&'static str> {
-        Self::nitro_ids()
-            .iter()
-            .copied()
-            .filter(|&id| id != "nitro-collision")
-            .collect()
+        Self::nitro_ids().to_vec()
     }
 
     /// All 5 hardware preview effect IDs.
@@ -1009,6 +1037,31 @@ impl EffectRegistry {
             "nitro-drift"
         } else {
             "static"
+        }
+    }
+
+    /// Returns the supported direction bitmask (`0x02`/`0x04`/`0x08`) for a software effect ID.
+    pub fn direction_flags(id: &str) -> u32 {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "gradient" | "rainbow" | "wave" => DIRECTION_ALL_2D,
+            "snake"
+            | "radar"
+            | "fireball"
+            | "marquee"
+            | "pat-stripes"
+            | "pat-chevrons"
+            | "pat-turning-gradient"
+            | "sci-scan-beam"
+            | "cel-candy-cane"
+            | "nitro-drift"
+            | "nitro-sweep"
+            | "nitro-scanner"
+            | "nitro-fill"
+            | "nitro-breathe-wave"
+            | "nitro-chase"
+            | "nitro-comet"
+            | "nitro-music-flow" => DIRECTION_LEFT_RIGHT,
+            _ => 0,
         }
     }
 

@@ -69,9 +69,47 @@ pub fn sanitize_with_explicit(
     )
 }
 
+/// Pre-resolved environment identity and path overrides so batch sanitizers
+/// (e.g., recursive JSON export) read process environment variables only once.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedSanitizer {
+    user_name: Option<String>,
+    machine_name: Option<String>,
+    user_profile_path: Option<String>,
+    local_app_data_path: Option<String>,
+    app_data_path: Option<String>,
+}
+
+impl ResolvedSanitizer {
+    /// Captures overrides from process environment variables once.
+    pub fn from_env() -> Self {
+        Self {
+            user_name: env_non_empty("USERNAME").or_else(|| env_non_empty("USER")),
+            machine_name: env_non_empty("COMPUTERNAME").or_else(|| env_non_empty("HOSTNAME")),
+            user_profile_path: env_non_empty("USERPROFILE"),
+            local_app_data_path: env_non_empty("LOCALAPPDATA"),
+            app_data_path: env_non_empty("APPDATA"),
+        }
+    }
+
+    pub fn sanitize(&self, input: &str) -> String {
+        if input.is_empty() {
+            return String::new();
+        }
+        sanitize_with_resolved(
+            input,
+            self.user_name.as_deref(),
+            self.machine_name.as_deref(),
+            self.user_profile_path.as_deref(),
+            self.local_app_data_path.as_deref(),
+            self.app_data_path.as_deref(),
+        )
+    }
+}
+
 /// Sanitizes diagnostic text using the current process environment defaults.
 pub fn sanitize_default(input: &str) -> String {
-    sanitize_diagnostic_text(input, None, None, None, None, None)
+    ResolvedSanitizer::from_env().sanitize(input)
 }
 
 fn sanitize_with_resolved(

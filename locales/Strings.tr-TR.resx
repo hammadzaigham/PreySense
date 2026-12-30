@@ -3220,4 +3220,13 @@ Maks. 35 MB, 32-bit altı renk</value>
   <data name="Details" xml:space="preserve">
     <value>Ayrıntılar</value>
   </data>
+  <data name="Overlay_Tab_Design" xml:space="preserve">
+    <value>Tasarım</value>
+  </data>
+  <data name="Overlay_Tab_Appearance" xml:space="preserve">
+    <value>Görünüm</value>
+  </data>
+  <data name="Overlay_Studio_Palette" xml:space="preserve">
+    <value>Studio Paleti</value>
+  </data>
 </root>

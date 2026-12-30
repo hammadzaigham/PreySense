@@ -1759,6 +1759,9 @@ fn plan_keyboard(
     let id = info.id.as_str();
     let mut commands = vec![LightingHostCommand::SetTypingOverlayStyle {
         color_hex: lighting.keyboard.overlay_color_hex.clone(),
+        secondary_color_hex: lighting.keyboard.overlay_secondary_color_hex.clone(),
+        third_color_hex: lighting.keyboard.overlay_third_color_hex.clone(),
+        fourth_color_hex: lighting.keyboard.overlay_fourth_color_hex.clone(),
         auto_color: lighting.keyboard.overlay_auto_color,
     }];
     if !saved.enabled {

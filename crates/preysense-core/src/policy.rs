@@ -133,7 +133,7 @@ impl Default for PowerSourcePolicyInput {
             supported_modes: PowerMode::ALL.to_vec(),
             ac_preferred_mode: None,
             battery_preferred_mode: Some(PowerMode::Eco),
-            block_gpu_power_cap_on_battery: true,
+            block_gpu_power_cap_on_battery: false,
         }
     }
 }
@@ -762,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn battery_falls_back_turbo_and_blocks_gpu_power_cap() {
+    fn battery_falls_back_turbo_and_allows_gpu_power_cap_by_default() {
         let mut input = base_input();
         input.power_source.power_source = PowerSourceKind::Battery;
         input.requested_mode = PowerMode::Turbo;
@@ -776,9 +776,15 @@ mod tests {
         );
         let out = ProfileResolver::resolve_with_diagnostics(&input);
         assert_eq!(out.policy.power_mode, PowerMode::Eco);
-        assert!(!out.policy.gpu.apply_limits);
-        assert_eq!(out.policy.gpu.source_layer, Some(PolicyLayer::PowerSource));
-        assert!(out.warnings.len() >= 2);
+        assert!(out.policy.gpu.apply_limits);
+        assert_eq!(out.policy.gpu.power_cap_watts, Some(90));
+
+        // Explicit opt-in blocking remains supported when requested.
+        input.power_source.block_gpu_power_cap_on_battery = true;
+        let blocked = ProfileResolver::resolve_with_diagnostics(&input);
+        assert!(!blocked.policy.gpu.apply_limits);
+        assert_eq!(blocked.policy.gpu.source_layer, Some(PolicyLayer::PowerSource));
+        assert!(blocked.warnings.len() >= 2);
     }
 
     #[test]
@@ -838,7 +844,7 @@ mod tests {
             },
         );
         let with_diag = ProfileResolver::resolve_with_diagnostics(&input);
-        assert!(with_diag.warnings.len() >= 4);
+        assert!(with_diag.warnings.len() >= 3);
         assert_eq!(ProfileResolver::resolve(&input), with_diag.policy);
     }
 }

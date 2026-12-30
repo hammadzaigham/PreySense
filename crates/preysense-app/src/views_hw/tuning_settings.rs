@@ -87,18 +87,8 @@ pub(super) fn draw_index_slider(
     slider.draw(canvas, DipRect::ZERO, track, &ctx.theme, ctx.locale_code())
 }
 
-fn switch_rect(row: DipRect) -> DipRect {
-    DipRect::new(
-        row.right() - SpacingTokens::SWITCH_WIDTH,
-        row.center_y() - SpacingTokens::SWITCH_HEIGHT * 0.5,
-        SpacingTokens::SWITCH_WIDTH,
-        SpacingTokens::SWITCH_HEIGHT,
-    )
-}
-
-fn slider_header(track: DipRect) -> DipRect {
-    DipRect::new(track.x, track.y - 22.0, track.width, 22.0)
-}
+use super::common::slider_header_rect as slider_header;
+use super::mode_settings::switch_rect;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsHit {

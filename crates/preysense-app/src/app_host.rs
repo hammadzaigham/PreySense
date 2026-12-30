@@ -204,6 +204,28 @@ pub fn extract_simulate_flag_checked(
     Ok((rest, scenario))
 }
 
+fn format_display_refresh_outcome(
+    outcome: &preysense_core::display::DisplayRefreshOutcome,
+) -> String {
+    use preysense_core::display::DisplayRefreshOutcome as O;
+    match outcome {
+        O::Partial {
+            refresh_hz,
+            message,
+            ..
+        } => format!(
+            "Partial ({refresh_hz} Hz): {}",
+            sanitize_local_text(message)
+        ),
+        O::Rejected(msg) => format!("Rejected: {}", sanitize_local_text(msg)),
+        O::TemporarilyUnavailable(msg) => {
+            format!("TemporarilyUnavailable: {}", sanitize_local_text(msg))
+        }
+        O::Failed(msg) => format!("Failed: {}", sanitize_local_text(msg)),
+        other => format!("{other:?}"),
+    }
+}
+
 pub fn sanitize_local_text(raw: &str) -> String {
     struct LocalEnv {
         user: Option<String>,
@@ -367,6 +389,7 @@ mod mode_tuning;
 mod optimus_guard;
 mod processor_snapshot;
 mod session_restore;
+use session_restore::format_command_issue;
 mod update_flow;
 mod windows_power;
 use crate::game_tuning::{GameEdit, GameTuning, Overrides};
@@ -1587,13 +1610,15 @@ impl HardwareBackendSlot {
                     .is_empty()
             {
                 let prev_demand = runtime.coordinator().state().telemetry_demand;
-                let (fresh_rt, fresh_rx) = Self::open_production_lazy_with_product(
+                let prev_guard = runtime.coordinator().backend().display_return_guard();
+                let (mut fresh_rt, fresh_rx) = Self::open_production_lazy_with_product(
                     Arc::clone(store),
                     product,
                     board.clone(),
                     bios.clone(),
                     ec.clone(),
                 );
+                optimus_guard::install_display_return_guard(&mut fresh_rt, &prev_guard);
                 *runtime = fresh_rt;
                 *events = fresh_rx;
                 if !prev_demand.is_empty() {
@@ -1884,6 +1909,8 @@ pub struct AppRuntimeCore {
     previous_refresh_rate_hz: Option<u32>,
     preview_monitor: Option<String>,
     refresh_confirm_deadline: Option<Instant>,
+    auto_refresh_retry_pending: bool,
+    auto_refresh_retry_at: Option<Instant>,
     active_modal: ActiveModalKind,
     mode_toast_layered: Option<crate::views::mode_toast::ModeToastLayeredHost>,
     run_on_startup: bool,
@@ -2160,6 +2187,8 @@ impl AppRuntimeCore {
             previous_refresh_rate_hz: None,
             preview_monitor: None,
             refresh_confirm_deadline: None,
+            auto_refresh_retry_pending: false,
+            auto_refresh_retry_at: None,
             active_modal: ActiveModalKind::Generic,
             mode_toast_layered: None,
             run_on_startup: false,
@@ -2968,15 +2997,23 @@ impl AppRuntimeCore {
     }
 
     fn submit_typing_overlay_style(&mut self) {
-        let (color_hex, auto_color) = self.store.read(|cfg| {
-            (
-                cfg.lighting.keyboard.overlay_color_hex.clone(),
-                cfg.lighting.keyboard.overlay_auto_color,
-            )
-        });
+        let (color_hex, secondary_color_hex, third_color_hex, fourth_color_hex, auto_color) =
+            self.store.read(|cfg| {
+                let kb = &cfg.lighting.keyboard;
+                (
+                    kb.overlay_color_hex.clone(),
+                    kb.overlay_secondary_color_hex.clone(),
+                    kb.overlay_third_color_hex.clone(),
+                    kb.overlay_fourth_color_hex.clone(),
+                    kb.overlay_auto_color,
+                )
+            });
         if let Some(host) = self.ensure_lighting_host() {
             let _ = host.submit(LightingHostCommand::SetTypingOverlayStyle {
                 color_hex,
+                secondary_color_hex,
+                third_color_hex,
+                fourth_color_hex,
                 auto_color,
             });
         }
@@ -4673,7 +4710,7 @@ impl AppRuntimeCore {
             return;
         }
         let cfg_id = runtime.coordinator().backend().config();
-        let product = cfg_id.product_name.trim().to_owned();
+        let product = cfg_id.product_name.trim();
         if product.is_empty() {
             return;
         }
@@ -4681,19 +4718,12 @@ impl AppRuntimeCore {
         if eram_base.is_none() && mchbar_base.is_none() && fan_variant_bit.is_none() {
             return;
         }
-        let board = cfg_id.board_product.clone();
-        let bios = cfg_id.bios_version.clone();
-        let ec = cfg_id.ec_version.clone();
+        let board = cfg_id.board_product.as_deref();
+        let bios = cfg_id.bios_version.as_deref();
+        let ec = cfg_id.ec_version.as_deref();
         let needs_write = self.store.read(|cfg| {
             match cfg.calibration.discovery_cache.as_ref() {
-                Some(dc)
-                    if dc.matches_identity(
-                        &product,
-                        board.as_deref(),
-                        bios.as_deref(),
-                        ec.as_deref(),
-                    ) =>
-                {
+                Some(dc) if dc.matches_identity(product, board, bios, ec) => {
                     let next_eram = eram_base.or(dc.eram_base);
                     let next_mchbar = mchbar_base.or(dc.mchbar_base);
                     let next_var = fan_variant_bit.or(dc.fan_variant_bit);
@@ -4707,6 +4737,10 @@ impl AppRuntimeCore {
         if !needs_write {
             return;
         }
+        let product = product.to_owned();
+        let board = board.map(str::to_owned);
+        let bios = bios.map(str::to_owned);
+        let ec = ec.map(str::to_owned);
         let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
             let prev = cfg.calibration.discovery_cache.as_ref().filter(|dc| {
                 dc.matches_identity(&product, board.as_deref(), bios.as_deref(), ec.as_deref())
@@ -5116,13 +5150,16 @@ impl AppRuntimeCore {
             if self.tuning_probe_wake_pending {
                 self.request_tuning_probe_with_wake(true);
             }
-            if self.windows.is_visible(WindowSurfaceId::ModeSettings)
-                && self.windows.mode_settings.is_some()
-            {
+            let mode_settings_visible = self.windows.is_visible(WindowSurfaceId::ModeSettings)
+                && self.windows.mode_settings.is_some();
+            let quick_gaming_visible = self.windows.is_visible(WindowSurfaceId::QuickGaming)
+                && self.windows.quick_gaming.is_some();
+            let shared_cfg =
+                (mode_settings_visible || quick_gaming_visible).then(|| self.store.shared_snapshot());
+            if mode_settings_visible && let Some(cfg) = shared_cfg.as_deref() {
                 let gpu_range = self.effective_gpu_cap_range();
                 let on_battery = self.live_mode_power_source() == PowerSourceKind::Battery;
                 let active_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
-                let cfg = self.store.shared_snapshot();
                 let gpu_cap = cfg
                     .profiles
                     .mode(mode_config_key(active_mode))
@@ -5130,7 +5167,7 @@ impl AppRuntimeCore {
                     .gpu_power_cap_watts
                     .as_option()
                     .copied();
-                let factory_tau = self.resolve_factory_tau_by_mode(&cfg, false);
+                let factory_tau = self.resolve_factory_tau_by_mode(cfg, false);
                 let (factory_pl1, factory_pl2) = self
                     .cached_factory_limits
                     .as_ref()
@@ -5162,11 +5199,8 @@ impl AppRuntimeCore {
                 }
             }
             self.sync_open_thermal_limit_snapshots();
-            if self.windows.is_visible(WindowSurfaceId::QuickGaming)
-                && self.windows.quick_gaming.is_some()
-            {
-                let cfg = self.store.shared_snapshot();
-                let factory_tau = self.resolve_factory_tau_by_mode(&cfg, false);
+            if quick_gaming_visible && let Some(cfg) = shared_cfg.as_deref() {
+                let factory_tau = self.resolve_factory_tau_by_mode(cfg, false);
                 let gpu_range = self
                     .tuning_probe
                     .gpu_range
@@ -5190,6 +5224,10 @@ impl AppRuntimeCore {
             }
         }
         if let Some(Some(mode)) = take_ready(&mut self.dashboard_mode_rx)
+            && !self.suspended
+            && self.manual_mode_rx.is_none()
+            && self.staged_mode.is_none()
+            && self.session_restore_rx.is_none()
             && self.windows.is_visible(WindowSurfaceId::Dashboard)
         {
             self.state.active_mode = mode;
@@ -5894,14 +5932,13 @@ impl AppRuntimeCore {
             self.refresh_available_modes(live_source);
         }
         if prev_source != PowerSourceKind::Unknown {
+            self.auto_refresh_retry_pending = false;
+            self.auto_refresh_retry_at = None;
             // Power source can change without a mode change. Re-apply the active
             // mode's saved CPU/Windows/GPU tuning (without touching game-session ownership).
             if self.game_session.is_active() {
                 if let Some(watts) = self.session_applied.gpu_watts {
-                    let target = (live_source == PowerSourceKind::Ac).then_some(watts);
-                    self.request_gpu_cap(target);
-                } else if live_source == PowerSourceKind::Battery && self.mode_gpu_cap_applied {
-                    self.apply_mode_gpu_cap(Overrides::default());
+                    self.request_gpu_cap(Some(watts));
                 }
             } else if !applied_mode {
                 let saved = self.store.read(|cfg| {
@@ -6023,11 +6060,12 @@ impl AppRuntimeCore {
     }
 
     fn request_power_inlet_probe(&mut self) {
-        if self.power_inlet_probe_rx.is_some()
-            || self.raw_power_source() != PowerSourceKind::Ac
-        {
+        if self.raw_power_source() != PowerSourceKind::Ac {
+            self.power_inlet_probe_rx = None;
             return;
         }
+        // Drop any stale in-flight probe so a pre-swap result can never overwrite the latest read.
+        self.power_inlet_probe_rx = None;
         let HardwareBackendSlot::Production {
             runtime,
             events,
@@ -6280,7 +6318,7 @@ impl AppRuntimeCore {
             } else {
                 self.apply_saved_mode_tuning(mode);
             }
-            self.apply_active_fan_profile();
+            self.apply_effective_fan_profile();
             self.show_mode_toast(mode);
         }
         self.refresh_stale_tuning_workspace();
@@ -7258,6 +7296,10 @@ impl AppRuntimeCore {
         for report in &reports {
             use preysense_core::display::DisplayRefreshOutcome as O;
             match (&report.write, &report.outcome) {
+                (DisplayWrite::Auto(_), O::Applied { .. } | O::NoOp { .. }) => {
+                    self.auto_refresh_retry_pending = false;
+                    self.auto_refresh_retry_at = None;
+                }
                 (
                     DisplayWrite::Manual {
                         display_id,
@@ -7290,27 +7332,24 @@ impl AppRuntimeCore {
                         self.clear_or_revert_pending_refresh_rate(false);
                     }
                 }
-                (_, O::Applied { .. } | O::NoOp { .. }) => {}
                 (DisplayWrite::Auto(source), outcome) => {
-                    let detail = match outcome {
-                        O::Partial {
-                            refresh_hz,
-                            message,
-                            ..
-                        } => format!(
-                            "Partial ({refresh_hz} Hz): {}",
-                            sanitize_local_text(message)
-                        ),
-                        O::Rejected(msg) => format!("Rejected: {}", sanitize_local_text(msg)),
-                        O::TemporarilyUnavailable(msg) => {
-                            format!("TemporarilyUnavailable: {}", sanitize_local_text(msg))
-                        }
-                        O::Failed(msg) => format!("Failed: {}", sanitize_local_text(msg)),
-                        other => format!("{other:?}"),
-                    };
+                    let detail = format_display_refresh_outcome(outcome);
                     self.log.logger().warn(&format!(
                         "Auto AC/Battery refresh rate ({source:?}) could not be confirmed: {detail}"
                     ));
+                    if self.auto_refresh_retry_pending
+                        && *source == PowerSourceKind::Battery
+                        && self.live_mode_power_source() == PowerSourceKind::Battery
+                        && self.store.read(|cfg| cfg.display.auto_refresh_rate)
+                        && !self.suspended
+                        && !self.shut_down
+                    {
+                        self.auto_refresh_retry_pending = false;
+                        self.auto_refresh_retry_at =
+                            Some(Instant::now() + Duration::from_secs(5));
+                    } else {
+                        self.auto_refresh_retry_pending = false;
+                    }
                 }
                 (
                     DisplayWrite::Manual {
@@ -7320,17 +7359,7 @@ impl AppRuntimeCore {
                     },
                     outcome,
                 ) => {
-                    let detail = match outcome {
-                        O::Partial { message, .. } => {
-                            format!("Partial: {}", sanitize_local_text(message))
-                        }
-                        O::Rejected(msg) => format!("Rejected: {}", sanitize_local_text(msg)),
-                        O::TemporarilyUnavailable(msg) => {
-                            format!("TemporarilyUnavailable: {}", sanitize_local_text(msg))
-                        }
-                        O::Failed(msg) => format!("Failed: {}", sanitize_local_text(msg)),
-                        other => format!("{other:?}"),
-                    };
+                    let detail = format_display_refresh_outcome(outcome);
                     self.log.logger().warn(&format!(
                         "Refresh rate {refresh_hz} Hz was not confirmed ({detail})."
                     ));
@@ -7834,8 +7863,18 @@ impl AppRuntimeCore {
                         v.set_factory_tau(factory_tau_by_mode);
                         v.on_battery = on_battery;
                         if !keep_unsaved_tuning {
-                            v.apply_windows_power_mode = apply_windows_power_mode;
-                            v.windows_power_mode = windows_power_mode;
+                            let spec = crate::window_specs::spec_for(WindowSurfaceId::ModeSettings);
+                            let bounds = preysense_ui::dpi::DipRect::new(
+                                0.0,
+                                0.0,
+                                spec.width_dip as f32,
+                                spec.height_dip.unwrap_or(720) as f32,
+                            );
+                            v.sync_windows_power_mode_selection(
+                                apply_windows_power_mode,
+                                windows_power_mode,
+                                bounds,
+                            );
                             v.apply_cpu_limits = apply_cpu_limits;
                             v.set_pl1_manual(pl1);
                             v.set_pl2_manual(pl2);
@@ -8677,7 +8716,13 @@ impl AppRuntimeCore {
                     self.usb_c_pd_active = false;
                     self.usb_c_pd_watts = None;
                 } else if raw_source == PowerSourceKind::Ac {
-                    self.ac_inlet = AcInletState::Unknown;
+                    // Only reset to Unknown when leaving Battery/Unknown; keep confirmed Barrel/PD
+                    // while re-probing on AC->AC notifications to avoid a spurious Unknown bounce.
+                    if self.last_power_source_for_mode != PowerSourceKind::Ac
+                        && !self.usb_c_pd_active
+                    {
+                        self.ac_inlet = AcInletState::Unknown;
+                    }
                     self.request_power_inlet_probe();
                 }
                 let live_source = self.mode_power_source_for(raw_source);
@@ -9159,6 +9204,9 @@ impl AppRuntimeCore {
                     if source == PowerSourceKind::Battery {
                         self.apply_auto_refresh_rate_for_source(source);
                     }
+                } else {
+                    self.auto_refresh_retry_pending = false;
+                    self.auto_refresh_retry_at = None;
                 }
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
@@ -11907,6 +11955,8 @@ impl AppRuntimeCore {
                 self.cancel_lighting_restore();
                 self.cancel_calibration_for_suspend();
                 self.session_restore_rx = None;
+                self.auto_refresh_retry_pending = false;
+                self.auto_refresh_retry_at = None;
                 self.deferred_mode_key = None;
                 self.boot_animation_rx = None;
                 self.manual_mode_rx = None;
@@ -11921,6 +11971,17 @@ impl AppRuntimeCore {
                 self.frequency_limits_rx = None;
                 self.cool_boost_probe_rx = None;
                 self.lcd_overdrive_probe_rx = None;
+                self.staged_mode = None;
+                self.pending_tuning = None;
+                self.tuning_probe_rx = None;
+                self.tuning_probe_wake_pending = false;
+                self.dashboard_mode_rx = None;
+                self.battery_ec_rx = None;
+                self.display_summary_rx = None;
+                self.power_inlet_probe_rx = None;
+                self.ac_inlet = AcInletState::Unknown;
+                self.usb_c_pd_active = false;
+                self.usb_c_pd_watts = None;
                 self.state.mode_scheduler.cancel();
                 self.suspended = true;
             }
@@ -11929,6 +11990,9 @@ impl AppRuntimeCore {
             | SessionPowerEvent::ResumeAutomatic => {
                 self.suspended = false;
                 self.last_telemetry_poll = None;
+                if self.raw_power_source() == PowerSourceKind::Ac {
+                    self.request_power_inlet_probe();
+                }
                 if self.game_restore_failures != 0 {
                     self.game_restore_at = Some(Instant::now());
                 }
@@ -12684,6 +12748,7 @@ pub fn run_native_app_with_options(
             idle_dim_tick,
             focus_tick,
             core.mode_lighting_restore_at,
+            core.auto_refresh_retry_at.filter(|_| !core.suspended),
             core.display_deadline(now),
             core.gpu_cap_deadline(),
             core.update_check_deadline(),
@@ -12822,6 +12887,16 @@ pub fn run_native_app_with_options(
                 .error(&format!("Failed to persist preysense.json: {err}"));
         }
         core.check_refresh_confirm_timeout(now);
+        if core.auto_refresh_retry_at.is_some_and(|at| now >= at) {
+            core.auto_refresh_retry_at = None;
+            if !core.suspended
+                && !core.shut_down
+                && core.live_mode_power_source() == PowerSourceKind::Battery
+                && core.store.read(|cfg| cfg.display.auto_refresh_rate)
+            {
+                core.apply_auto_refresh_rate_for_source(PowerSourceKind::Battery);
+            }
+        }
         core.poll_pending_power_mode(now_ns() / 1_000_000);
         core.poll_demanded_telemetry_tick(now);
         core.poll_lighting_animation_tick(now);
@@ -15689,9 +15764,9 @@ mod tests {
             Some(80)
         );
         for (source, expected) in [
-            (PowerSourceKind::Battery, None),
+            (PowerSourceKind::Battery, Some(80)),
             (PowerSourceKind::Ac, Some(80)),
-            (PowerSourceKind::Battery, None),
+            (PowerSourceKind::Battery, Some(80)),
         ] {
             core.backend.simulator_mut().unwrap().power_source = source;
             core.handle_tray_event(TrayEvent::PowerStatusChanged);

@@ -1232,10 +1232,10 @@ where
         inner.config.write_charge_limit_enabled(mode.is_enabled())
     }
 
-    /// Applies the charge-limit mode to firmware if and only if calibration guards allow it.
-    /// Does not modify persisted config.
-    pub fn apply_battery_limit(&self, mode: BatteryChargeLimitMode) -> bool {
-        let mut inner = self.lock_inner();
+    fn apply_battery_limit_locked(
+        inner: &mut BatteryServiceInner<W, C, S>,
+        mode: BatteryChargeLimitMode,
+    ) -> bool {
         let reading = inner.wmi.read_health_control_status();
         // Fail closed when persisted calibration state cannot be read.
         let persisted_in_progress = inner.config.read_calibration_in_progress().unwrap_or(true);
@@ -1248,18 +1248,17 @@ where
             .set_battery_health_control(build_battery_mode_args(mode))
     }
 
+    /// Applies the charge-limit mode to firmware if and only if calibration guards allow it.
+    /// Does not modify persisted config.
+    pub fn apply_battery_limit(&self, mode: BatteryChargeLimitMode) -> bool {
+        let mut inner = self.lock_inner();
+        Self::apply_battery_limit_locked(&mut inner, mode)
+    }
+
     /// Applies the charge-limit mode to firmware and persists it only if hardware accepted it.
     pub fn set_battery_limit(&self, mode: BatteryChargeLimitMode) -> bool {
         let mut inner = self.lock_inner();
-        let reading = inner.wmi.read_health_control_status();
-        let persisted_in_progress = inner.config.read_calibration_in_progress().unwrap_or(true);
-        let sleep_guard_active = inner.sleep_guard.is_active();
-        if !can_apply_charge_limit(&reading, persisted_in_progress, sleep_guard_active) {
-            return false;
-        }
-        let applied = inner
-            .wmi
-            .set_battery_health_control(build_battery_mode_args(mode));
+        let applied = Self::apply_battery_limit_locked(&mut inner, mode);
         if applied {
             let _ = inner.config.write_charge_limit_enabled(mode.is_enabled());
         }
@@ -1326,7 +1325,9 @@ where
         if let Err(err) = inner.config.write_calibration_in_progress(true) {
             message.push_str(&format!(" (Failed to persist calibration state: {err})"));
         }
-        let _ = inner.sleep_guard.acquire();
+        if !inner.sleep_guard.acquire() {
+            message.push_str(" (Warning: failed to acquire system sleep guard.)");
+        }
         BatteryCalibrationStartResult {
             started: true,
             capability,

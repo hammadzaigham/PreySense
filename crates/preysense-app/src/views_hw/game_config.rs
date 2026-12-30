@@ -112,35 +112,25 @@ enum Target {
 }
 
 pub(super) fn windows_mode_at(rect: DipRect, pt: DipPoint) -> Option<WindowsPowerMode> {
-    if !rect.contains(pt) {
-        return None;
-    }
-    let mut tabs = SegmentedTabs::new(vec![String::new(); 3]);
-    tabs.gap_dip = 0.0;
+    let idx = SegmentedTabs::segment_at(rect, 3, SpacingTokens::SEGMENTED_TAB_GAP, pt)?;
     [
         WindowsPowerMode::Efficiency,
         WindowsPowerMode::Balanced,
         WindowsPowerMode::Performance,
     ]
-    .into_iter()
-    .zip(tabs.segment_rects(rect))
-    .find_map(|(mode, seg)| seg.contains(pt).then_some(mode))
+    .get(idx)
+    .copied()
 }
 
 pub(super) fn fan_at(rect: DipRect, pt: DipPoint) -> Option<FanControlMode> {
-    if !rect.contains(pt) {
-        return None;
-    }
-    let mut tabs = SegmentedTabs::new(vec![String::new(); 3]);
-    tabs.gap_dip = 0.0;
+    let idx = SegmentedTabs::segment_at(rect, 3, SpacingTokens::SEGMENTED_TAB_GAP, pt)?;
     [
         FanControlMode::Auto,
         FanControlMode::Max,
         FanControlMode::Custom,
     ]
-    .into_iter()
-    .zip(tabs.segment_rects(rect))
-    .find_map(|(mode, seg)| seg.contains(pt).then_some(mode))
+    .get(idx)
+    .copied()
 }
 
 pub(super) fn drag_power(row: &mut CpuPowerLimitSliderRow, track: DipRect, x: f32, commit: bool) {
@@ -1278,6 +1268,8 @@ impl GameConfigView {
             }
             Target::ModeItem(i) => {
                 self.mode_open = false;
+                self.popup_motion
+                    .trigger_popup_open(0x3700, false, Instant::now());
                 if let Some(&mode) = self.available_modes.get(i) {
                     draft.power_mode = mode;
                     self.refresh_frequency_rows();
@@ -1291,6 +1283,8 @@ impl GameConfigView {
             }
             Target::BoostItem(i) => {
                 self.boost_open = false;
+                self.popup_motion
+                    .trigger_popup_open(0x3701, false, Instant::now());
                 let clamped = i.min(BOOST_MODE_KEYS.len() - 1) as u8;
                 self.last_boost = clamped;
                 draft.cpu_boost_override = Some(clamped);
@@ -1474,8 +1468,9 @@ impl GameConfigView {
         EditorViewport::new(bounds, Self::BODY_TOP, self.body_height(), self.scroll_y)
     }
 
-    fn sync_switch_motions(&mut self, ctx: &HwViewContext) {
+    fn sync_switch_motions(&mut self, bounds: DipRect, ctx: &HwViewContext) {
         let now = Instant::now();
+        let l = self.layout(bounds);
         let entries = [
             (0x4600_u64, Target::Admin, self.editor.draft.run_as_admin),
             (
@@ -1520,6 +1515,50 @@ impl GameConfigView {
             };
             sw.sync_motion(&mut self.popup_motion, id, &ctx.theme, now);
         }
+        let wm_selected = match self.editor.draft.windows_power_mode_override {
+            Some(WindowsPowerMode::Balanced) => 1,
+            Some(WindowsPowerMode::Performance) => 2,
+            _ => 0,
+        };
+        let wm_states = [
+            WindowsPowerMode::Efficiency,
+            WindowsPowerMode::Balanced,
+            WindowsPowerMode::Performance,
+        ]
+        .map(|m| self.state(Target::WindowsMode(m)));
+        SegmentedTabs::sync_motion_states(
+            &mut self.popup_motion,
+            l.windows_tabs,
+            SpacingTokens::SEGMENTED_TAB_GAP,
+            0x4609,
+            wm_selected,
+            &wm_states,
+            ctx.theme.button_main,
+            &ctx.theme,
+            now,
+        );
+        let fan_selected = match self.editor.draft.fan_mode_override {
+            Some(FanControlMode::Max) => 1,
+            Some(FanControlMode::Custom) => 2,
+            _ => 0,
+        };
+        let fan_states = [
+            FanControlMode::Auto,
+            FanControlMode::Max,
+            FanControlMode::Custom,
+        ]
+        .map(|m| self.state(Target::Fan(m)));
+        SegmentedTabs::sync_motion_states(
+            &mut self.popup_motion,
+            l.fan,
+            SpacingTokens::SEGMENTED_TAB_GAP,
+            0x4608,
+            fan_selected,
+            &fan_states,
+            ctx.theme.button_main,
+            &ctx.theme,
+            now,
+        );
     }
 }
 
@@ -1587,7 +1626,7 @@ impl HwViewSurface for GameConfigView {
         let cover_changed = std::mem::replace(&mut self.cover_hovered, cover_next) != cover_next;
         let hover_changed = std::mem::replace(&mut self.hover, next) != next;
         if hover_changed {
-            self.sync_switch_motions(ctx);
+            self.sync_switch_motions(bounds, ctx);
         }
         hover_changed || cover_changed
     }
@@ -1626,7 +1665,7 @@ impl HwViewSurface for GameConfigView {
             self.field_box_mut(i)
                 .handle_pointer_down(rect, pt, super::common::is_shift_held());
         }
-        self.sync_switch_motions(ctx);
+        self.sync_switch_motions(bounds, ctx);
         true
     }
 
@@ -1650,7 +1689,7 @@ impl HwViewSurface for GameConfigView {
         } else if self.hit(pt, bounds, ctx) == Some(target) {
             self.activate(target);
         }
-        self.sync_switch_motions(ctx);
+        self.sync_switch_motions(bounds, ctx);
         true
     }
 
@@ -1738,7 +1777,6 @@ impl HwViewSurface for GameConfigView {
         self.dismiss_popups();
         self.hover = None;
         self.cover_hovered = false;
-        self.popup_motion.clear_all();
     }
 
     fn on_shown(&mut self) {
@@ -1747,6 +1785,7 @@ impl HwViewSurface for GameConfigView {
 
     fn on_hidden(&mut self) {
         self.cancel_pointer();
+        self.popup_motion.clear_all();
         self.focus(None);
         self.set_artwork_cache_active(false);
     }
@@ -1933,9 +1972,15 @@ impl HwViewSurface for GameConfigView {
             None,
         );
         let windows_open = tuning && self.editor.draft.windows_power_mode_override.is_some();
-        let mut win_tabs_uia = SegmentedTabs::new(vec![String::new(); 3]);
-        win_tabs_uia.gap_dip = 0.0;
-        let win_rects = win_tabs_uia.segment_rects(l.windows_tabs);
+        let win_rects: [DipRect; 3] = [0, 1, 2].map(|i| {
+            SegmentedTabs::segment_rect_at(
+                l.windows_tabs,
+                3,
+                SpacingTokens::SEGMENTED_TAB_GAP,
+                i,
+            )
+            .unwrap_or(l.windows_tabs)
+        });
         for (i, (id, key, mode)) in [
             (
                 "GameConfiguration.WindowsPowerEfficiency",
@@ -2064,7 +2109,6 @@ impl HwViewSurface for GameConfigView {
             None,
         );
         let fan_open = tuning && self.editor.draft.fan_mode_override.is_some();
-        let fan_seg_w = l.fan.width / 3.0;
         for (i, (node_id, auto_id, label_key, mode)) in [
             (1819, "GameConfiguration.FanModeAuto", StringKey::Auto, FanControlMode::Auto),
             (1820, "GameConfiguration.FanModeMax", StringKey::Max, FanControlMode::Max),
@@ -2073,7 +2117,13 @@ impl HwViewSurface for GameConfigView {
         .into_iter()
         .enumerate()
         {
-            let seg = DipRect::new(l.fan.x + fan_seg_w * i as f32, l.fan.y, fan_seg_w, l.fan.height);
+            let seg = SegmentedTabs::segment_rect_at(
+                l.fan,
+                3,
+                SpacingTokens::SEGMENTED_TAB_GAP,
+                i,
+            )
+            .unwrap_or(DipRect::ZERO);
             push_uia_node(
                 store,
                 root_id,
@@ -2105,6 +2155,40 @@ impl HwViewSurface for GameConfigView {
             None,
             None,
         );
+        let limits_open = tuning && self.cpu_limits_open;
+        let gpu_open = tuning && self.editor.draft.gpu_power_limit_watts.is_some();
+        for (node_id, slider, track, enabled) in [
+            (1840_u64, &self.pl1_row.slider, l.tracks[0], limits_open),
+            (1841_u64, &self.pl2_row.slider, l.tracks[1], limits_open),
+            (1842_u64, &self.tau_slider, l.tracks[4], limits_open),
+            (1843_u64, &self.gpu_slider, l.gpu_slider, gpu_open),
+        ] {
+            let rect = track
+                .intersect(l.policy_clip())
+                .filter(|_| enabled)
+                .unwrap_or(DipRect::ZERO);
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                node_id,
+                &slider.automation_id,
+                &slider.title,
+                UiaControlKind::Slider,
+                body(rect, enabled),
+                enabled,
+                Some(slider.format_display_value()),
+                None,
+                Some(UiaRangeState {
+                    value: slider.draft_value,
+                    min: slider.min,
+                    max: slider.max,
+                    small_change: slider.small_change,
+                    large_change: slider.large_change,
+                }),
+                None,
+            );
+        }
         let unlimited = ctx.tr(StringKey::Frequency_Unlimited);
         for (core, node_id, title) in [
             (0, 1809, self.p_core_title_key()),
@@ -2518,7 +2602,14 @@ impl HwViewSurface for GameConfigView {
                             .map(|m| self.state(Target::WindowsMode(m)))
                             .to_vec(),
                         };
-                        wm_tabs.draw(canvas, l.windows_tabs, theme, loc)?;
+                        wm_tabs.draw_with_motion(
+                            canvas,
+                            l.windows_tabs,
+                            theme,
+                            loc,
+                            &self.popup_motion,
+                            0x4609,
+                        )?;
                     }
 
                     // Card 4: CPU Tuning (Boost + Power Limits + Frequency)
@@ -2750,7 +2841,7 @@ impl HwViewSurface for GameConfigView {
                                 Some(FanControlMode::Custom) => 2,
                                 _ => 0,
                             },
-                            gap_dip: 6.0,
+                            gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
                             states: [
                                 FanControlMode::Auto,
                                 FanControlMode::Max,
@@ -2776,19 +2867,21 @@ impl HwViewSurface for GameConfigView {
         canvas.pop_clip();
         viewport.draw_scrollbar(canvas, theme)?;
         self.footer(ctx).draw(canvas, viewport.footer, theme, loc)?;
-        if self.mode_open {
-            let hovered = if let Some(Target::ModeItem(i)) = self.hover {
+        let mode_progress = self.popup_motion.popup_progress(0x3700, self.mode_open);
+        if self.mode_open || mode_progress > 0.001 {
+            let hovered = if self.mode_open
+                && let Some(Target::ModeItem(i)) = self.hover
+            {
                 Some(i)
             } else {
                 None
             };
-            let progress = self.popup_motion.popup_progress(0x3700, true);
             l.popup(bounds, self.available_modes.len()).draw_animated(
                 canvas,
                 ctx,
                 Some(self.mode_index(self.editor.draft.power_mode)),
                 hovered,
-                progress,
+                mode_progress,
                 |i| {
                     self.available_modes
                         .get(i)
@@ -2797,13 +2890,17 @@ impl HwViewSurface for GameConfigView {
                 },
             )?;
         }
-        if self.boost_open && self.editor.draft.cpu_boost_override.is_some() {
-            let hovered = if let Some(Target::BoostItem(i)) = self.hover {
+        let boost_progress = self.popup_motion.popup_progress(0x3701, self.boost_open);
+        if (self.boost_open || boost_progress > 0.001)
+            && self.editor.draft.cpu_boost_override.is_some()
+        {
+            let hovered = if self.boost_open
+                && let Some(Target::BoostItem(i)) = self.hover
+            {
                 Some(i)
             } else {
                 None
             };
-            let progress = self.popup_motion.popup_progress(0x3701, true);
             let selected = self
                 .editor
                 .draft
@@ -2814,7 +2911,7 @@ impl HwViewSurface for GameConfigView {
                 ctx,
                 selected,
                 hovered,
-                progress,
+                boost_progress,
                 |i| ctx.tr(BOOST_MODE_KEYS[i]).to_string(),
             )?;
         }

@@ -560,7 +560,7 @@ pub fn try_get_read_only_diagnostic_profile(
 
 pub fn has_verified_quanta_actp_decode(product_name: &str) -> bool {
     try_get_profile(product_name)
-        .is_some_and(|p| p.platform_name.to_ascii_lowercase().contains("quanta actp"))
+        .is_some_and(|p| preysense_defs::contains_ignore_ascii_case(p.platform_name, "quanta actp"))
 }
 
 pub fn try_decode_code(presets: &[AdapterPowerPreset], code: u8) -> Option<i32> {
@@ -588,15 +588,15 @@ pub fn evaluate_barrel_preset_applicability(
     };
 
     if profile.is_zpd {
-        let verified_barrel = inlet_kind == PowerInletKind::Barrel
+        let verified_ac = matches!(inlet_kind, PowerInletKind::Barrel | PowerInletKind::UsbCPd)
             && telemetry.is_some_and(|t| t.source_mirror_matches);
         return BarrelAdapterPresetApplicability {
-            can_apply: verified_barrel,
+            can_apply: verified_ac,
             inlet: inlet_kind,
-            reason: if verified_barrel {
-                "Verify the current ZPD barrel ACTP code and charger staging.".into()
+            reason: if verified_ac {
+                "Verify the current ZPD ACTP code and charger staging.".into()
             } else {
-                "This adapter preset requires a verified barrel power connection.".into()
+                "This adapter preset requires a verified external power connection.".into()
             },
         };
     }
@@ -638,10 +638,10 @@ pub fn evaluate_barrel_preset_applicability(
             "USB-C active".into()
         };
         return BarrelAdapterPresetApplicability {
-            can_apply: false,
+            can_apply: true,
             inlet: inlet.inlet,
             reason: format!(
-                "Barrel adapter preset (ACTP) is not applied while USB-C PD is the active power source ({contract}). Configured barrel preference is preserved for when barrel power returns."
+                "Barrel adapter preset (ACTP) allowed while USB-C PD is active ({contract})."
             ),
         };
     }

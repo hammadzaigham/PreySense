@@ -519,6 +519,7 @@ impl NativeView for HotkeysView {
 
     fn on_hidden(&mut self) -> Vec<ViewAction> {
         self.cancel_pointer();
+        self.motion.clear_all();
         HotkeysView::on_hidden(self).into_iter().collect()
     }
 
@@ -852,7 +853,6 @@ impl NativeView for HotkeysView {
         self.hovered_id = None;
         self.pressed_id = None;
         self.popup = DropdownPopupState::default();
-        self.motion.clear_all();
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {

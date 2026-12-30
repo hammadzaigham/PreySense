@@ -304,6 +304,7 @@ pub struct SecondaryDevicePreview {
     pub is_continuous_light_bar: bool,
     pub auto_color: bool,
     pub uses_color: bool,
+    pub direction: u8,
 
     software_effect_id: Option<String>,
     cached_effect_id: Option<String>,
@@ -370,6 +371,7 @@ impl SecondaryDevicePreview {
             is_continuous_light_bar: false,
             auto_color: false,
             uses_color: false,
+            direction: preysense_lighting::effects::DEFAULT_EFFECT_DIRECTION,
             software_effect_id: None,
             cached_effect_id: None,
             cached_effect: None,
@@ -997,6 +999,7 @@ impl SecondaryDevicePreview {
             speed,
             auto_color: self.auto_color,
             zone_count: zones,
+            direction: self.direction,
         };
         let audio: Option<&mut dyn AudioSpectrum> = if effect.uses_audio() {
             let demo = self.preview_audio.get_or_insert_with(DemoAudio::new);

@@ -431,7 +431,7 @@ impl PreySenseConfigV5 {
         if self.general.theme == ApplicationTheme::Custom && self.general.custom_theme.is_none() {
             self.general.theme = DEFAULT_APPLICATION_THEME;
             warnings.push(
-                "General.Theme 'Custom' had no valid palette; fell back to Graphite.".to_owned(),
+                "General.Theme 'Custom' had no valid palette; fell back to Glass.".to_owned(),
             );
         }
 
@@ -5297,6 +5297,9 @@ impl ConfigurationStore {
                 None
             };
             let unchanged = draft == *inner.config;
+            if unchanged && inner.persisted_revision > 0 {
+                return Ok(AtomicWriteOutcome::SkippedUnchanged);
+            }
             let json = if unchanged
                 && let Some(ref cached) = inner.serialized_json
             {
@@ -5339,13 +5342,20 @@ impl ConfigurationStore {
             }
             inner.persisted_revision = inner.revision;
             inner.coalescer.mark_flushed();
-        } else if !unchanged
-            && let Some(merged) = merge_configs_three_way(&base_config, &draft, &inner.config)
-        {
-            inner.config = Arc::new(merged);
-            inner.serialized_json = None;
-            inner.revision = inner.revision.saturating_add(1);
-            inner.coalescer.mark_dirty(std::time::Instant::now());
+        } else if !unchanged {
+            if let Some(merged) = merge_configs_three_way(&base_config, &draft, &inner.config) {
+                inner.config = Arc::new(merged);
+                inner.serialized_json = None;
+                inner.revision = inner.revision.saturating_add(1);
+                inner.coalescer.mark_dirty(std::time::Instant::now());
+            } else {
+                inner.coalescer.mark_dirty(std::time::Instant::now());
+                return Err(ConfigError::Validation {
+                    field: "config",
+                    message: "Concurrent configuration edit conflicted with synchronous save."
+                        .to_owned(),
+                });
+            }
         }
         Ok(outcome)
     }
@@ -5374,26 +5384,56 @@ impl ConfigurationStore {
         now: std::time::Instant,
         mutator: &mut dyn FnMut(&mut PreySenseConfigV5),
     ) -> Result<(), ConfigError> {
-        let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut draft = PreySenseConfigV5::clone(&inner.config);
+        let base_config = {
+            let inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(&inner.config)
+        };
+        let mut draft = PreySenseConfigV5::clone(&base_config);
         mutator(&mut draft);
         draft.schema_version = CONFIG_SCHEMA_VERSION;
         let _ = draft.normalize_and_validate()?;
-        if let Some(secret) = draft.games.steam_grid_db_api_key_runtime.take() {
-            let sealed = inner.credentials.seal_plaintext(
+        let sealed_cred = if let Some(secret) = draft.games.steam_grid_db_api_key_runtime.take() {
+            let mut cache = CredentialCache::new();
+            let sealed = cache.seal_plaintext(
                 secret.as_str(),
                 draft.games.steam_grid_db_api_key_protected.as_deref(),
             )?;
             draft.games.steam_grid_db_api_key_protected = Some(sealed);
-        } else if draft.games.steam_grid_db_api_key_protected
+            Some(cache)
+        } else {
+            None
+        };
+        let mut inner = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut final_draft = if Arc::ptr_eq(&inner.config, &base_config) {
+            draft
+        } else if let Some(merged) = merge_configs_three_way(&base_config, &draft, &inner.config) {
+            merged
+        } else {
+            let mut retry = PreySenseConfigV5::clone(&inner.config);
+            mutator(&mut retry);
+            retry.schema_version = CONFIG_SCHEMA_VERSION;
+            let _ = retry.normalize_and_validate()?;
+            if let Some(secret) = retry.games.steam_grid_db_api_key_runtime.take() {
+                let sealed = inner.credentials.seal_plaintext(
+                    secret.as_str(),
+                    retry.games.steam_grid_db_api_key_protected.as_deref(),
+                )?;
+                retry.games.steam_grid_db_api_key_protected = Some(sealed);
+            }
+            retry
+        };
+        if let Some(cache) = sealed_cred {
+            inner.credentials = cache;
+        } else if final_draft.games.steam_grid_db_api_key_protected
             != inner.config.games.steam_grid_db_api_key_protected
         {
             inner.credentials.invalidate();
         }
-        if draft == *inner.config && inner.persisted_revision > 0 {
+        if final_draft == *inner.config && inner.persisted_revision > 0 {
             return Ok(());
         }
-        inner.config = Arc::new(draft);
+        final_draft.schema_version = CONFIG_SCHEMA_VERSION;
+        inner.config = Arc::new(final_draft);
         inner.serialized_json = None;
         inner.revision = inner.revision.saturating_add(1);
         inner.coalescer.mark_dirty(now);
@@ -5499,8 +5539,7 @@ impl ConfigurationStore {
         inner.retry_at = None;
         if inner.revision == target_revision {
             inner.coalescer.mark_flushed();
-            inner.revision = inner.revision.saturating_add(1);
-            inner.persisted_revision = inner.revision;
+            inner.persisted_revision = target_revision;
         } else {
             // A concurrent mutation arrived during disk I/O; record the written
             // snapshot without clearing the dirty state of the newer revision.

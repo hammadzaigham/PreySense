@@ -353,34 +353,17 @@ pub fn is_rgb_hex(color: &str) -> bool {
 
 /// Parses `#RRGGBB` into `(r, g, b)`.
 pub fn parse_rgb_hex(color: &str) -> Option<(u8, u8, u8)> {
-    if !is_rgb_hex(color) {
+    let trimmed = color.trim();
+    if !trimmed.starts_with('#') || trimmed.len() != 7 {
         return None;
     }
-    let r = u8::from_str_radix(&color[1..3], 16).ok()?;
-    let g = u8::from_str_radix(&color[3..5], 16).ok()?;
-    let b = u8::from_str_radix(&color[5..7], 16).ok()?;
-    Some((r, g, b))
+    preysense_defs::parse_hex_color(trimmed)
 }
 
 /// Computes WCAG relative luminance (`0.0..=1.0`) for `#RRGGBB`.
 pub fn relative_luminance(hex: &str) -> Option<f64> {
     let (r, g, b) = parse_rgb_hex(hex)?;
-    let lut = srgb_linear_lut();
-    Some(0.2126 * lut[usize::from(r)] + 0.7152 * lut[usize::from(g)] + 0.0722 * lut[usize::from(b)])
-}
-
-fn srgb_linear_lut() -> &'static [f64; 256] {
-    static LUT: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
-    LUT.get_or_init(|| {
-        std::array::from_fn(|i| {
-            let c = (i as f64) / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        })
-    })
+    Some(preysense_defs::relative_luminance_rgb(r, g, b))
 }
 
 /// Computes WCAG contrast ratio (`1.0..=21.0`) between two `#RRGGBB` colors.

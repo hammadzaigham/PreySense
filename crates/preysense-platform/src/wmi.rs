@@ -2,7 +2,7 @@
 //! (zero PowerShell / `System.Management`), mockable session trait, Acer ACPI
 //! power-source event decoding, and LCD Overdrive WMI helper.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use preysense_contracts::PowerSourceKind;
@@ -16,7 +16,8 @@ use windows::Win32::System::Com::{
 const RPC_C_AUTHN_WINNT: u32 = 10;
 const RPC_C_AUTHZ_NONE: u32 = 0;
 use windows::Win32::System::Variant::{
-    VT_ARRAY, VT_BOOL, VT_BSTR, VT_I1, VT_I2, VT_I4, VT_I8, VT_NULL, VT_UI1, VT_UI4, VT_UI8,
+    VT_ARRAY, VT_BOOL, VT_BSTR, VT_I1, VT_I2, VT_I4, VT_I8, VT_NULL, VT_UI1, VT_UI2, VT_UI4,
+    VT_UI8,
 };
 use windows::Win32::System::Wmi::{
     IWbemCallResult, IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_CONNECT_USE_MAX_WAIT,
@@ -129,7 +130,9 @@ impl WmiValue {
             variant.to_i32().map_or(Self::Null, Self::I32)
         } else if vt == VT_I8.0 {
             variant.to_i64().map_or(Self::Null, Self::I64)
-        } else if vt == VT_UI4.0 {
+        } else if vt == VT_UI1.0 {
+            variant.to_u8().map_or(Self::Null, Self::U8)
+        } else if vt == VT_UI2.0 || vt == VT_UI4.0 {
             variant.to_u32().map_or(Self::Null, Self::U32)
         } else if vt == VT_UI8.0 {
             variant.to_u64().map_or(Self::Null, Self::U64)
@@ -218,6 +221,14 @@ fn query_has_row(hr: HRESULT, returned: u32) -> Result<bool, WmiError> {
     }
 }
 
+struct CachedWmiMethod {
+    method_bstr: BSTR,
+    in_sig: Option<IWbemClassObject>,
+    params: HashMap<String, (Vec<u16>, i32)>,
+}
+
+const MAX_WMI_CACHE_ENTRIES: usize = 64;
+
 /// Native COM WMI client holding a reusable `IWbemServices` proxy.
 /// Intended to live on a single dedicated MTA worker thread.
 pub struct NativeWmiClient {
@@ -226,7 +237,10 @@ pub struct NativeWmiClient {
     // competing operations on this session while it is still in flight.
     pending: Option<IWbemCallResult>,
     services: IWbemServices,
-    // Declared last so `services` is released before `CoUninitialize` runs on drop.
+    class_cache: HashMap<String, IWbemClassObject>,
+    method_cache: HashMap<(String, String), CachedWmiMethod>,
+    path_bstr_cache: HashMap<String, BSTR>,
+    // Declared last so COM proxies are released before `CoUninitialize` runs on drop.
     _com: ComGuard,
 }
 
@@ -293,6 +307,9 @@ impl NativeWmiClient {
             _com: com,
             namespace: namespace.to_string(),
             services,
+            class_cache: HashMap::new(),
+            method_cache: HashMap::new(),
+            path_bstr_cache: HashMap::new(),
         })
     }
 
@@ -389,6 +406,36 @@ impl NativeWmiClient {
         self.finish_call("GetObject", WMI_TIMEOUT.as_millis() as i32)?
             .ok_or_else(|| WmiError::NotFound(object_path.to_string()))
     }
+    fn invalidate_caches(&mut self) {
+        self.class_cache.clear();
+        self.method_cache.clear();
+        self.path_bstr_cache.clear();
+    }
+
+    fn cached_path_bstr(&mut self, object_path: &str) -> BSTR {
+        if let Some(bstr) = self.path_bstr_cache.get(object_path) {
+            return bstr.clone();
+        }
+        let bstr = BSTR::from(object_path);
+        if self.path_bstr_cache.len() >= MAX_WMI_CACHE_ENTRIES {
+            self.path_bstr_cache.clear();
+        }
+        self.path_bstr_cache
+            .insert(object_path.to_string(), bstr.clone());
+        bstr
+    }
+
+    fn get_cached_class_object(&mut self, class_name: &str) -> Result<IWbemClassObject, WmiError> {
+        if let Some(obj) = self.class_cache.get(class_name) {
+            return Ok(obj.clone());
+        }
+        let obj = self.get_raw_object(class_name)?;
+        if self.class_cache.len() >= MAX_WMI_CACHE_ENTRIES {
+            self.class_cache.clear();
+        }
+        self.class_cache.insert(class_name.to_string(), obj.clone());
+        Ok(obj)
+    }
 }
 
 impl WmiSession for NativeWmiClient {
@@ -453,58 +500,90 @@ impl WmiSession for NativeWmiClient {
         inputs: &[(&str, WmiValue)],
     ) -> Result<WmiObject, WmiError> {
         let class_name = object_path.split('.').next().unwrap_or(object_path);
-        let class_obj = self.get_raw_object(class_name)?;
-        let method_bstr = BSTR::from(method_name);
-
-        let mut in_sig: Option<IWbemClassObject> = None;
-        // SAFETY: `GetMethod` retrieves the input signature class object for `method_name`.
-        unsafe { class_obj.GetMethod(&method_bstr, 0, &mut in_sig, std::ptr::null_mut()) }
-            .map_err(|e| WmiError::Operation {
-                operation: "GetMethod",
-                message: format!("{class_name}.{method_name}: {e}"),
-            })?;
-
-        let in_instance = if let Some(sig) = in_sig {
-            // SAFETY: Instantiates input parameter object from its signature.
-            let inst = unsafe { sig.SpawnInstance(0) }.map_err(|e| WmiError::Operation {
-                operation: "SpawnInstance",
-                message: e.to_string(),
-            })?;
-            for (name, value) in inputs {
-                let name_wide = to_wide_null(name);
-                let mut cim_type = 0i32;
-                // SAFETY: Queries the parameter's CIMTYPE from the method input signature object.
-                unsafe {
-                    sig.Get(
-                        PCWSTR(name_wide.as_ptr()),
-                        0,
-                        std::ptr::null_mut(),
-                        Some(&mut cim_type),
-                        None,
-                    )
-                }
-                .map_err(|e| WmiError::Operation {
-                    operation: "Get",
-                    message: format!("{method_name}({name}): {e}"),
+        let key = (class_name.to_string(), method_name.to_string());
+        if !self.method_cache.contains_key(&key) {
+            let class_obj = self.get_cached_class_object(class_name)?;
+            let method_bstr = BSTR::from(method_name);
+            let mut in_sig: Option<IWbemClassObject> = None;
+            // SAFETY: `GetMethod` retrieves the input signature class object for `method_name`.
+            unsafe { class_obj.GetMethod(&method_bstr, 0, &mut in_sig, std::ptr::null_mut()) }
+                .map_err(|e| {
+                    self.invalidate_caches();
+                    WmiError::Operation {
+                        operation: "GetMethod",
+                        message: format!("{class_name}.{method_name}: {e}"),
+                    }
                 })?;
-                let variant = encode_variant_for_cimtype(value, cim_type)?;
-                // SAFETY: `name_wide` is null-terminated; `variant` is owned for the call duration.
-                unsafe { inst.Put(PCWSTR(name_wide.as_ptr()), 0, variant.as_raw(), 0) }.map_err(
-                    |e| WmiError::Operation {
-                        operation: "Put",
-                        message: format!("{method_name}({name}): {e}"),
-                    },
-                )?;
+            if self.method_cache.len() >= MAX_WMI_CACHE_ENTRIES {
+                self.method_cache.clear();
             }
-            Some(inst)
-        } else {
-            None
+            self.method_cache.insert(
+                key.clone(),
+                CachedWmiMethod {
+                    method_bstr,
+                    in_sig,
+                    params: HashMap::new(),
+                },
+            );
+        }
+
+        let (method_bstr, in_instance) = {
+            let entry = self
+                .method_cache
+                .get_mut(&key)
+                .expect("method cache entry inserted above");
+            let method_bstr = entry.method_bstr.clone();
+            let in_instance = if let Some(ref sig) = entry.in_sig {
+                // SAFETY: Instantiates a clean input parameter object from its cached signature.
+                let inst = unsafe { sig.SpawnInstance(0) }.map_err(|e| WmiError::Operation {
+                    operation: "SpawnInstance",
+                    message: e.to_string(),
+                })?;
+                for (name, value) in inputs {
+                    let (name_wide, cim_type) = match entry.params.get(*name) {
+                        Some(cached) => cached,
+                        None => {
+                            let name_wide = to_wide_null(name);
+                            let mut cim_type = 0i32;
+                            // SAFETY: Queries the parameter's CIMTYPE from the method input signature.
+                            unsafe {
+                                sig.Get(
+                                    PCWSTR(name_wide.as_ptr()),
+                                    0,
+                                    std::ptr::null_mut(),
+                                    Some(&mut cim_type),
+                                    None,
+                                )
+                            }
+                            .map_err(|e| WmiError::Operation {
+                                operation: "Get",
+                                message: format!("{method_name}({name}): {e}"),
+                            })?;
+                            entry
+                                .params
+                                .entry((*name).to_string())
+                                .or_insert((name_wide, cim_type))
+                        }
+                    };
+                    let variant = encode_variant_for_cimtype(value, *cim_type)?;
+                    // SAFETY: `name_wide` is null-terminated; `variant` is owned for the call duration.
+                    unsafe { inst.Put(PCWSTR(name_wide.as_ptr()), 0, variant.as_raw(), 0) }
+                        .map_err(|e| WmiError::Operation {
+                            operation: "Put",
+                            message: format!("{method_name}({name}): {e}"),
+                        })?;
+                }
+                Some(inst)
+            } else {
+                None
+            };
+            (method_bstr, in_instance)
         };
 
-        let path_bstr = BSTR::from(object_path);
+        let path_bstr = self.cached_path_bstr(object_path);
         // SAFETY: The input instance lives through dispatch and the empty slot
         // receives the semisynchronous completion proxy.
-        unsafe {
+        let dispatch_res = unsafe {
             self.services.ExecMethod(
                 &path_bstr,
                 &method_bstr,
@@ -514,19 +593,31 @@ impl WmiSession for NativeWmiClient {
                 None,
                 Some(&mut self.pending),
             )
+        };
+        if let Err(e) = dispatch_res {
+            self.invalidate_caches();
+            return Err(WmiError::Operation {
+                operation: "ExecMethod",
+                message: format!("{object_path}.{method_name}: {e}"),
+            });
         }
-        .map_err(|e| WmiError::Operation {
-            operation: "ExecMethod",
-            message: format!("{object_path}.{method_name}: {e}"),
-        })?;
 
-        match self.finish_call("ExecMethod", WMI_TIMEOUT.as_millis() as i32)? {
-            Some(out) => {
+        match self.finish_call("ExecMethod", WMI_TIMEOUT.as_millis() as i32) {
+            Ok(Some(out)) => {
                 let mut extracted = Self::extract_properties(&out)?;
                 extracted.path = Some(format!("{object_path}.{method_name}"));
                 Ok(extracted)
             }
-            None => Ok(WmiObject::default()),
+            Ok(None) => Ok(WmiObject::default()),
+            Err(err) => {
+                if matches!(
+                    err,
+                    WmiError::Operation { .. } | WmiError::Stalled { .. } | WmiError::NotFound(_)
+                ) {
+                    self.invalidate_caches();
+                }
+                Err(err)
+            }
         }
     }
 }

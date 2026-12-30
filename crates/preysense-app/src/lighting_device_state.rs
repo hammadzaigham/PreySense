@@ -501,8 +501,10 @@ pub fn secondary_controls_visibility(
         mode.kind,
         SecondaryLightingModeKind::DeviceMode | SecondaryLightingModeKind::SoftwareEffect
     ) && mode.supports_speed;
-    let show_direction =
-        mode.kind == SecondaryLightingModeKind::DeviceMode && mode.supports_direction;
+    let show_direction = matches!(
+        mode.kind,
+        SecondaryLightingModeKind::DeviceMode | SecondaryLightingModeKind::SoftwareEffect
+    ) && mode.supports_direction;
     let show_random_colors =
         mode.kind == SecondaryLightingModeKind::DeviceMode && mode.supports_random_colors;
     let is_direct_multi_led = mode.supports_per_led() && led_count > 1;
@@ -525,13 +527,13 @@ pub fn secondary_controls_visibility(
                 || label_l.contains("static")
                 || label_l.contains("custom"))
     };
+    let _ = is_static_like;
     let show_primary_color = if mode.kind == SecondaryLightingModeKind::SoftwareEffect {
         mode.color_slot_count >= 1
     } else {
         mode.kind == SecondaryLightingModeKind::DeviceMode
             && mode.supports_color_fields
             && !is_neon_or_rainbow
-            && !(device == SecondaryDeviceKind::CoverLogo && !is_static_like)
     };
     let show_secondary_color =
         mode.kind == SecondaryLightingModeKind::SoftwareEffect && mode.color_slot_count >= 2;
@@ -659,7 +661,7 @@ pub fn cover_logo_modes(
                 1, "Static", false, true, 0, 1, 5,
             ));
             out.push(SecondaryLightingModeOption::device_mode(
-                3, "Wave", false, false, 0, 1, 5,
+                3, "Wave", false, false, 0x02, 1, 5,
             ));
             out.push(SecondaryLightingModeOption::device_mode(
                 5, "Neon", false, false, 0, 1, 5,
@@ -679,7 +681,7 @@ pub fn cover_logo_modes(
                 9,
             ));
             out.push(SecondaryLightingModeOption::device_mode(
-                3, "Wave", false, false, 0, 1, 5,
+                3, "Wave", false, false, 0x02, 1, 5,
             ));
             out.push(SecondaryLightingModeOption::device_mode(
                 4, "Neon", true, false, 0, 1, 9,
@@ -751,7 +753,7 @@ pub fn light_bar_modes(
             label,
             true,
             supports_color,
-            0,
+            if matches!(value, 4..=6) { 0x02 } else { 0 },
             0,
             10,
         ));
@@ -770,18 +772,12 @@ pub fn dynamic_bar_software_effects() -> Vec<SecondaryLightingModeOption> {
         out.push(software_effect_option(grad.as_ref()));
     }
     for &id in EffectRegistry::nitro_ids() {
-        if matches!(
-            id,
-            "static" | "custom" | "animation" | "nitro-collision" | "nitro-screen-mirror"
-        ) {
+        if matches!(id, "static" | "custom" | "animation") {
             continue;
         }
         let Some(fx) = EffectRegistry::create(id) else {
             continue;
         };
-        if fx.uses_keys() {
-            continue;
-        }
         out.push(software_effect_option(fx.as_ref()));
     }
     out
@@ -801,14 +797,15 @@ fn software_effect_option(
     };
     let supports_auto_color = color_slot_count > 0;
     let supports_speed = !supports_audio && id != "gradient";
+    let direction_flags = EffectRegistry::direction_flags(id);
     SecondaryLightingModeOption {
         kind: SecondaryLightingModeKind::SoftwareEffect,
         value: SECONDARY_MODE_SOFTWARE_VALUE,
         label: title_case_us_english(fx.name()),
         supports_speed,
         supports_color_fields: color_slot_count > 0,
-        supports_direction: false,
-        direction_flags: 0,
+        supports_direction: direction_flags != 0,
+        direction_flags,
         supports_random_colors: false,
         speed_min: 0,
         speed_max: 100,
@@ -891,16 +888,14 @@ pub fn discovered_secondary_modes(
     options
 }
 
-/// Discovered modes for a secondary device, plus the Dynamic Bar software effects
-/// on Light Bars, matching C# `RebuildSecondaryLightingModes`.
+/// Discovered modes for a secondary device, plus software effects so any
+/// secondary device (Light Bar, Logo, Hotkey) can run independent effects.
 pub fn discovered_secondary_modes_for(
     modes: &[LightingModeInfo],
-    is_light_bar: bool,
+    _is_light_bar: bool,
 ) -> Vec<SecondaryLightingModeOption> {
     let mut options = discovered_secondary_modes(modes);
-    if is_light_bar {
-        options.extend(dynamic_bar_software_effects());
-    }
+    options.extend(dynamic_bar_software_effects());
     options
 }
 
@@ -1421,6 +1416,20 @@ mod tests {
                 "missing Turbo Key mode {name}"
             );
         }
+        assert!(
+            turbo
+                .iter()
+                .find(|m| m.value == 7)
+                .is_some_and(|m| m.direction_flags == 0x06 && m.supports_direction),
+            "Turbo/Mode key Wave should advertise keyboard-matching direction flags"
+        );
+        assert!(
+            turbo
+                .iter()
+                .find(|m| m.value == 8)
+                .is_some_and(|m| m.direction_flags == 0x02 && m.supports_direction),
+            "Turbo/Mode key Shifting should advertise keyboard-matching direction flags"
+        );
         // Mask with only Static (2 -> bit 1) and Breathing (4 -> bit 3).
         let masked = turbo_key_modes(false, Some((1 << 1) | (1 << 3)));
         assert_eq!(
@@ -1465,15 +1474,7 @@ mod tests {
                 "missing Light Bar mode {name}"
             );
         }
-        for excluded in [
-            "nitro-collision",
-            "nitro-screen-mirror",
-            "nitro-type-flash",
-            "nitro-type-ripple",
-            "static",
-            "custom",
-            "animation",
-        ] {
+        for excluded in ["static", "custom", "animation"] {
             assert!(
                 !bar.iter()
                     .any(|m| m.software_effect_id.as_deref() == Some(excluded)),
@@ -1514,8 +1515,7 @@ mod tests {
         assert!(!sync_vis.show_brightness);
         assert!(!sync_vis.show_color_editor);
 
-        // CoverLogo hides primary color on non-static modes while BaseLogo and Static keep it
-        // (matching C# MainViewModel.SecondaryLighting.cs ShowSecondaryPrimaryColor).
+        // CoverLogo and BaseLogo both expose primary color when the mode supports it.
         let cover_ec = cover_logo_modes(false, CoverLogoProtocol::EcLogo);
         let cover_static = cover_ec.iter().find(|m| m.label == "Static").unwrap();
         let cover_breathing = cover_ec.iter().find(|m| m.label == "Breathing").unwrap();
@@ -1525,7 +1525,7 @@ mod tests {
                 .show_primary_color
         );
         assert!(
-            !secondary_controls_visibility(SecondaryDeviceKind::CoverLogo, cover_breathing, 1)
+            secondary_controls_visibility(SecondaryDeviceKind::CoverLogo, cover_breathing, 1)
                 .show_primary_color
         );
         assert!(
@@ -1769,7 +1769,7 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_bar_effects_are_offered_only_for_light_bars() {
+    fn secondary_software_effects_are_offered_for_all_secondary_devices() {
         let modes = [mode(SECONDARY_MODE_DIRECT_VALUE, "Static", false, 0)];
         let has_gradient = |options: &[SecondaryLightingModeOption]| {
             options
@@ -1779,9 +1779,7 @@ mod tests {
         let bar = discovered_secondary_modes_for(&modes, true);
         assert!(has_gradient(&bar));
         assert!(bar.iter().any(|o| o.value == SECONDARY_MODE_DIRECT_VALUE));
-        assert!(!has_gradient(&discovered_secondary_modes_for(
-            &modes, false
-        )));
+        assert!(has_gradient(&discovered_secondary_modes_for(&modes, false)));
     }
 
     #[test]

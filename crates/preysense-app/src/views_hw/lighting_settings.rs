@@ -398,7 +398,6 @@ impl HwViewSurface for LightingSettingsView {
     }
 
     fn cancel_pointer(&mut self) {
-        self.motion.clear_all();
         match self.active_drag.take() {
             Some(SettingsDrag::TimeoutSlider) => {
                 self.timeout_slider.cancel_drag();
@@ -425,6 +424,11 @@ impl HwViewSurface for LightingSettingsView {
         self.pressed_fn_device = None;
         self.hex_input.focused = false;
         self.color_wheel.dragging = false;
+    }
+
+    fn on_hidden(&mut self) {
+        self.cancel_pointer();
+        self.motion.clear_all();
     }
 
     fn handle_uia_edit(&mut self, id: &str, value: Option<&str>) -> bool {

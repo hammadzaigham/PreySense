@@ -527,7 +527,7 @@ pub trait HardwareDiagnosticsProbe {
 }
 
 pub fn is_runtime_warning(message: &str) -> bool {
-    message.to_ascii_lowercase().contains("slow ec") || message.contains("[WRN]")
+    preysense_defs::contains_ignore_ascii_case(message, "slow ec") || message.contains("[WRN]")
 }
 
 /// Summary of the trailing 5 steady-state tachometer samples matching `CompassFanRpmWindow.cs`.
@@ -752,7 +752,7 @@ pub fn evaluate_ac_adapter_power_limit(
                 )),
             };
         }
-        if model.to_ascii_uppercase().contains("PHN16-73") {
+        if preysense_defs::contains_ignore_ascii_case(model, "PHN16-73") {
             return DiagnosticCapabilityItem {
                 key: "ac_adapter_power_limit".into(),
                 status: DiagnosticCapabilityStatus::Unsupported,
@@ -1909,7 +1909,7 @@ pub fn format_windows_version(
     if let Some(b) = build
         && let Ok(build_num) = b.parse::<u32>()
         && build_num >= 22_000
-        && product.to_ascii_lowercase().contains("windows 10")
+        && preysense_defs::contains_ignore_ascii_case(&product, "windows 10")
         && let Some(idx) = product.to_ascii_lowercase().find("windows 10")
     {
         product.replace_range(idx..idx + 10, "Windows 11");
@@ -3070,21 +3070,22 @@ pub fn format_diagnostics_json(report: &HardwareDiagnosticsReport) -> Result<Str
         "lightingEc": lighting_ec,
     });
     let mut sanitized = val;
-    sanitize_json_strings(&mut sanitized);
+    let sanitizer = sanitizer::ResolvedSanitizer::from_env();
+    sanitize_json_strings(&mut sanitized, &sanitizer);
     serde_json::to_string_pretty(&sanitized).map_err(|e| e.to_string())
 }
 
-fn sanitize_json_strings(value: &mut Value) {
+fn sanitize_json_strings(value: &mut Value, sanitizer: &sanitizer::ResolvedSanitizer) {
     match value {
-        Value::String(s) => *s = sanitize_default(s),
+        Value::String(s) => *s = sanitizer.sanitize(s),
         Value::Array(items) => {
             for item in items {
-                sanitize_json_strings(item);
+                sanitize_json_strings(item, sanitizer);
             }
         }
         Value::Object(map) => {
             for (_, v) in map.iter_mut() {
-                sanitize_json_strings(v);
+                sanitize_json_strings(v, sanitizer);
             }
         }
         _ => {}

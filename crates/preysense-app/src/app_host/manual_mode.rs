@@ -69,6 +69,7 @@ impl AppRuntimeCore {
             );
             return;
         }
+        self.dashboard_mode_rx = None;
         self.staged_mode = Some(ModeWork {
             request_id: env.request_id,
             mode,
@@ -94,6 +95,12 @@ impl AppRuntimeCore {
             || self.shut_down
             || (work.scheduled && self.state.mode_scheduler.in_flight_mode() != Some(work.mode))
         {
+            if work.draft.is_some() {
+                self.log.logger().debug(&format!(
+                    "Discarded staged tuning draft for {:?} because mode transition was cancelled.",
+                    work.mode
+                ));
+            }
             self.state.mode_scheduler.cancel();
             self.state.mode_request_id = None;
             return;
@@ -157,21 +164,11 @@ impl AppRuntimeCore {
             return;
         };
         if !matches!(outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
-            let reason = detail
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(sanitize_local_text);
-            match reason {
-                Some(text) => self.log.logger().warn(&format!(
-                    "Manual power mode {:?} ({:?}) finished with {outcome:?}: {text}",
-                    work.mode, work.source
-                )),
-                None => self.log.logger().warn(&format!(
-                    "Manual power mode {:?} ({:?}) finished with {outcome:?}.",
-                    work.mode, work.source
-                )),
-            }
+            let summary = format_command_issue(outcome, detail.as_deref());
+            self.log.logger().warn(&format!(
+                "Manual power mode {:?} ({:?}) finished with {summary}.",
+                work.mode, work.source
+            ));
         }
         if self.suspended
             || (self.game_session.is_active() && !work.from_hotkey)

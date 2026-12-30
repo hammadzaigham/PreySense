@@ -27,7 +27,7 @@ const PCORE_ORDINAL_KEY_PATTERN: &str = "^([0-9]|1[0-5])$";
 const FORBIDDEN_API_KEY_PATTERN: &str =
     "^[Ss][Tt][Ee][Aa][Mm][Gg][Rr][Ii][Dd][Dd][Bb][Aa][Pp][Ii][Kk][Ee][Yy]$";
 
-const KNOWN_ROOT_SECTIONS: [&str; 10] = [
+const KNOWN_ROOT_SECTIONS: [&str; 11] = [
     "General",
     "Display",
     "Battery",
@@ -38,6 +38,7 @@ const KNOWN_ROOT_SECTIONS: [&str; 10] = [
     "Session",
     "Games",
     "Lighting",
+    "DiscoveryHints",
 ];
 
 const APP_THEMES: [&str; 15] = [
@@ -248,6 +249,7 @@ pub fn generate_v5_json_schema() -> Value {
     props.insert("Session".to_owned(), ref_schema("SessionSection"));
     props.insert("Games".to_owned(), ref_schema("GamesSection"));
     props.insert("Lighting".to_owned(), ref_schema("LightingSection"));
+    props.insert("DiscoveryHints".to_owned(), nullable_ref("EcDiscoveryCache"));
     props.insert(
         "AdvancedCpuTuning".to_owned(),
         nullable_ref("AdvancedCpuTuningSettings"),
@@ -422,7 +424,7 @@ fn build_general_preferences_schema() -> Value {
     );
     props.insert(
         "Theme".to_owned(),
-        enum_str_schema(&APP_THEMES, Some("Graphite")),
+        enum_str_schema(&APP_THEMES, Some("Glass")),
     );
     props.insert(
         "AccentMode".to_owned(),

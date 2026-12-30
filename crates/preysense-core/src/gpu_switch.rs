@@ -338,9 +338,9 @@ pub fn switch_dds_tile<H: GpuSwitchHw>(
         match hw.read_firmware_mux() {
             Ok(Some(live)) => Some(live),
             _ if firmware_mux == Some(GpuMuxMode::Discrete) => firmware_mux,
-            _ if hw.firmware_mux_supported() == Some(true) =>
-                return GpuSwitchReport::failed(tile, "Could not verify the BIOS GPU MUX."),
-            _ => None,
+            _ => {
+                return GpuSwitchReport::failed(tile, "Could not verify the BIOS GPU MUX.");
+            }
         }
     };
     if firmware_mux == Some(GpuMuxMode::Discrete) || hw.bios_discrete_display() {
@@ -353,6 +353,7 @@ pub fn switch_dds_tile<H: GpuSwitchHw>(
         );
     }
 
+    let mut dds_installed_cached: Option<bool> = None;
     let restoring = hw.nvidia_display_disabled() == Some(true);
     let mut report = GpuSwitchReport::new(tile, GpuSwitchOutcome::Applied);
     if restoring {
@@ -377,7 +378,9 @@ pub fn switch_dds_tile<H: GpuSwitchHw>(
                 return report;
             }
         }
-        if !hw.dds_installed() {
+        let installed = hw.dds_installed();
+        dds_installed_cached = Some(installed);
+        if !installed {
             report.outcome = if tile == GpuModeTile::Auto {
                 GpuSwitchOutcome::Applied
             } else {
@@ -390,7 +393,7 @@ pub fn switch_dds_tile<H: GpuSwitchHw>(
         }
     }
 
-    let dds_installed = hw.dds_installed();
+    let dds_installed = dds_installed_cached.unwrap_or_else(|| hw.dds_installed());
     let known = |s: &Option<DdsStatus>| s.is_some_and(|s| s.has_known_selection());
     let mut current = if dds_installed {
         hw.dds_status(true)
@@ -650,7 +653,7 @@ pub fn validate_igpu_only<H: GpuSwitchHw>(hw: &mut H) -> Result<DdsStatus, GpuSw
 pub fn stage_bios_mux<H: GpuSwitchHw>(
     hw: &mut H,
     tile: GpuModeTile,
-    firmware_mux: Option<GpuMuxMode>,
+    _firmware_mux: Option<GpuMuxMode>,
 ) -> GpuSwitchReport {
     let mux = match tile {
         GpuModeTile::DgpuOnly => GpuMuxMode::Discrete,
@@ -683,7 +686,7 @@ pub fn stage_bios_mux<H: GpuSwitchHw>(
         }
         Err(e) => return GpuSwitchReport::failed(tile, e),
     };
-    if live.or(firmware_mux) == Some(mux) {
+    if live == Some(mux) {
         // Already staged: skip the redundant write. A restart is still needed unless the
         // booted routing already matches it.
         let booted = (mux == GpuMuxMode::Discrete) == hw.bios_discrete_display();

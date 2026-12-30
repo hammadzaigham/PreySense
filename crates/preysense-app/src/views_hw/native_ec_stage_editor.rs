@@ -823,11 +823,15 @@ impl HwViewSurface for NativeEcStageEditorView {
     fn cancel_pointer(&mut self) {
         self.edit = None;
         self.hover = None;
-        self.motion.clear_all();
         if self.pressed.take() == Some(StageHit::Delay) {
             self.transition_delay_slider.cancel_drag();
             self.select_stage(self.selected_index);
         }
+    }
+
+    fn on_hidden(&mut self) {
+        self.cancel_pointer();
+        self.motion.clear_all();
     }
 
     fn set_motion_allowed(&mut self, allowed: bool) {

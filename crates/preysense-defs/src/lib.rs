@@ -5,9 +5,9 @@
 include!(concat!(env!("OUT_DIR"), "/generated_hardware_defs.rs"));
 
 /// Current native Rust application version.
-pub const APP_VERSION: &str = "4.0.3.3";
+pub const APP_VERSION: &str = "4.0.3.4";
 /// 4-part numeric Win32 `FileVersion` / manifest `assemblyIdentity` matching [`APP_VERSION`].
-pub const APP_FILE_VERSION: &str = "4.0.3.3";
+pub const APP_FILE_VERSION: &str = "4.0.3.4";
 /// Release version metadata matching the PreySense v3.4.8.5 C# baseline.
 pub const BASELINE_VERSION: &str = "3.4.8.5";
 pub const BASELINE_COMMIT: &str = "f6ddc88be338c9af3998cd7cb30c0b65926d4cbd";
@@ -26,6 +26,54 @@ pub const USER_POWER_LIMIT_MAX_WATTS: u32 = 250;
 /// Single bounded log file parameters.
 pub const LOG_MAX_BYTES: u64 = 20 * 1024 * 1024;
 pub const LOG_TRIM_TARGET_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Zero-allocation ASCII case-insensitive substring check.
+#[inline]
+pub fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(n.len())
+        .any(|w| w.eq_ignore_ascii_case(n))
+}
+
+/// Parses a `#RRGGBB` or `RRGGBB` hex color string into `(r, g, b)`.
+#[inline]
+pub fn parse_hex_color(raw: &str) -> Option<(u8, u8, u8)> {
+    let s = raw.trim();
+    let hex = s.strip_prefix('#').unwrap_or(s);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+/// Returns a lazily initialized sRGB-to-linear lookup table for all 256 byte intensities.
+pub fn srgb_linear_lut() -> &'static [f64; 256] {
+    static LUT: std::sync::OnceLock<[f64; 256]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let v = i as f64 / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    })
+}
+
+/// WCAG relative luminance for an 8-bit sRGB triplet.
+pub fn relative_luminance_rgb(r: u8, g: u8, b: u8) -> f64 {
+    let lut = srgb_linear_lut();
+    0.2126 * lut[r as usize] + 0.7152 * lut[g as usize] + 0.0722 * lut[b as usize]
+}
 
 #[cfg(test)]
 mod tests {

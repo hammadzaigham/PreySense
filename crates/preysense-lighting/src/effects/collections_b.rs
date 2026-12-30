@@ -125,11 +125,20 @@ impl Effect for ScanBeamEffect {
     fn category(&self) -> &str {
         EffectCategory::SCI_FI
     }
+    fn direction_flags(&self) -> u32 {
+        crate::effects::DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
+        let reverse = ctx.settings.direction == 0;
         let t = Shaping::fract(ctx.time / 2.8) * 2.0;
         let eased = 0.5 - 0.5 * (PI * if t < 1.0 { t } else { 2.0 - t }).cos();
-        let pos = eased * KeyGeometry::width();
-        let dir = if t < 1.0 { 1.0 } else { -1.0 };
+        let raw_pos = eased * KeyGeometry::width();
+        let pos = if reverse {
+            KeyGeometry::width() - raw_pos
+        } else {
+            raw_pos
+        };
+        let dir = if (t < 1.0) ^ reverse { 1.0 } else { -1.0 };
         for &cell in KeyGeometry::cells() {
             let behind = (pos - KeyGeometry::x(cell)) * dir;
             let lvl = if behind < 0.0 {
@@ -869,10 +878,14 @@ impl Effect for CandyCaneEffect {
     fn category(&self) -> &str {
         EffectCategory::CELEBRATIONS
     }
+    fn direction_flags(&self) -> u32 {
+        crate::effects::DIRECTION_LEFT_RIGHT
+    }
     fn render(&mut self, frame: &mut Frame, ctx: &mut EffectContext<'_>) {
+        let dir_sign = if ctx.settings.direction == 0 { -1.0 } else { 1.0 };
         for &cell in KeyGeometry::cells() {
-            let s =
-                (KeyGeometry::x(cell) * 0.55 - KeyGeometry::y(cell) * 0.9) * 0.4 - ctx.time * 0.5;
+            let s = (KeyGeometry::x(cell) * 0.55 - KeyGeometry::y(cell) * 0.9) * 0.4
+                - dir_sign * ctx.time * 0.5;
             let stripe = Shaping::smooth(0.42, 0.58, Shaping::wave(TAU * s));
             let u = KeyGeometry::u(cell);
             frame.set(cell, rgb_lerp(ctx.primary(u), ctx.secondary(u), stripe));

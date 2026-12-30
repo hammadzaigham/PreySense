@@ -93,6 +93,10 @@ pub(super) struct LimitWrites {
 }
 
 impl LimitWrites {
+    pub(super) fn is_empty(self) -> bool {
+        self.msr == [0; 3] && self.mmio == [0; 3]
+    }
+
     fn since(
         self,
         then: Self,

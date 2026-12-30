@@ -101,8 +101,9 @@ impl GameProfileMatcher {
         }
 
         let normalized = normalize_executable_path(raw);
-        if !normalized.is_empty()
-            && let Some(full_match) = self.by_full_path.get(&normalized.to_lowercase())
+        let lower_norm = (!normalized.is_empty()).then(|| normalized.to_lowercase());
+        if let Some(ref lower) = lower_norm
+            && let Some(full_match) = self.by_full_path.get(lower)
         {
             return Some(full_match);
         }
@@ -114,12 +115,13 @@ impl GameProfileMatcher {
             return Some(name_match);
         }
 
-        if !self.by_install_dir.is_empty() && !normalized.is_empty() {
+        if !self.by_install_dir.is_empty()
+            && let Some(ref lower) = lower_norm
+        {
             let stem = file_stem_any_sep(raw);
             if is_ignored_executable(stem) {
                 return None;
             }
-            let lower = normalized.to_lowercase();
             for entry in &self.by_install_dir {
                 if lower.starts_with(&entry.prefix_with_sep_lower) {
                     return Some(&entry.profile);

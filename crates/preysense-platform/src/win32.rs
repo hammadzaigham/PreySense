@@ -39,6 +39,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetShellWindow, GetWindowThreadProcessId,
     MONITORINFOF_PRIMARY, WINEVENT_OUTOFCONTEXT,
 };
+use windows::Win32::Security::Cryptography::{
+    BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
+    BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash,
+    BCryptFinishHash, BCryptHashData, BCryptOpenAlgorithmProvider,
+};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
+    RegOpenKeyExW, RegQueryValueExW,
+};
 use windows_core::{BOOL, PCSTR, PCWSTR, PWSTR};
 
 /// Error type shared across `preysense-platform` Win32/HID/power helpers.
@@ -187,6 +196,217 @@ impl Drop for OwnedLibrary {
             }
         }
     }
+}
+
+/// Extracts the Win32 error code from an HRESULT, preserving non-`0x8007xxxx` codes verbatim.
+pub fn win32_error_code(err: &windows_core::Error) -> u32 {
+    let raw = err.code().0 as u32;
+    if (raw & 0xFFFF_0000) == 0x8007_0000 {
+        raw & 0xFFFF
+    } else {
+        raw
+    }
+}
+
+/// Strips a leading Windows NT `\??\` prefix case-insensitively.
+pub fn strip_nt_path_prefix(path: &str) -> &str {
+    if path.len() >= 4 && path.as_bytes()[..4].eq_ignore_ascii_case(br"\??\") {
+        &path[4..]
+    } else {
+        path
+    }
+}
+
+/// Expands Windows environment variables (`%SystemRoot%`, etc.) using `ExpandEnvironmentStringsW`.
+pub fn expand_env_strings(raw: &str) -> Option<String> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ExpandEnvironmentStringsW(src: PCWSTR, dst: *mut u16, size: u32) -> u32;
+    }
+    let src = to_wide_null(raw);
+    // SAFETY: Queries required buffer length for expanding `src`.
+    let needed = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), std::ptr::null_mut(), 0) };
+    if needed == 0 || needed > 32_768 {
+        return None;
+    }
+    let mut dst = vec![0u16; needed as usize];
+    // SAFETY: `dst` holds `needed` UTF-16 code units matching the query above.
+    let written = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), dst.as_mut_ptr(), needed) };
+    if written == 0 || written as usize > dst.len() {
+        return None;
+    }
+    Some(from_wide_null(&dst))
+}
+
+/// Reads and expands `HKLM\SYSTEM\CurrentControlSet\Services\<service_name>\ImagePath`.
+pub fn query_service_image_path(service_name: &str) -> Option<String> {
+    let subkey = format!(r"SYSTEM\CurrentControlSet\Services\{service_name}");
+    let wide_subkey = to_wide_null(&subkey);
+    let wide_val = to_wide_null("ImagePath");
+    let mut hkey = HKEY::default();
+
+    // SAFETY: Reading a standard HKLM service subkey with KEY_READ.
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(wide_subkey.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+    }
+    .is_err()
+    {
+        return None;
+    }
+
+    let result = (|| {
+        let mut val_type = REG_VALUE_TYPE::default();
+        let mut byte_len = 0u32;
+        // SAFETY: Querying required buffer size for ImagePath.
+        let q1 = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(wide_val.as_ptr()),
+                None,
+                Some(&mut val_type),
+                None,
+                Some(&mut byte_len),
+            )
+        };
+        if q1.is_err()
+            || byte_len == 0
+            || (val_type != REG_SZ && val_type != REG_EXPAND_SZ)
+            || byte_len > 65_536
+        {
+            return None;
+        }
+
+        let mut buf = vec![0u8; byte_len as usize];
+        // SAFETY: `buf` is allocated with `byte_len` bytes and owned exclusively here.
+        let q2 = unsafe {
+            RegQueryValueExW(
+                hkey,
+                PCWSTR(wide_val.as_ptr()),
+                None,
+                Some(&mut val_type),
+                Some(buf.as_mut_ptr()),
+                Some(&mut byte_len),
+            )
+        };
+        if q2.is_err() || (byte_len as usize) > buf.len() {
+            return None;
+        }
+
+        let s = from_utf16_bytes_lossy(&buf[..(byte_len as usize)]);
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let expanded = if val_type == REG_EXPAND_SZ {
+            expand_env_strings(trimmed).unwrap_or_else(|| trimmed.to_string())
+        } else {
+            trimmed.to_string()
+        };
+        (!expanded.trim().is_empty()).then_some(expanded)
+    })();
+
+    // SAFETY: `hkey` was opened successfully by RegOpenKeyExW above.
+    let _ = unsafe { RegCloseKey(hkey) };
+    result
+}
+
+/// Process-wide cached CNG SHA-256 algorithm provider handle.
+/// Per Windows CNG documentation, a hash `BCRYPT_ALG_HANDLE` is thread-safe for concurrent
+/// `BCryptCreateHash` calls once opened.
+struct CachedSha256Alg(BCRYPT_ALG_HANDLE);
+// SAFETY: `BCRYPT_ALG_HANDLE` is safe to transfer across threads for `BCryptCreateHash`.
+unsafe impl Send for CachedSha256Alg {}
+// SAFETY: `BCRYPT_ALG_HANDLE` is safe to share concurrently across threads for `BCryptCreateHash`.
+unsafe impl Sync for CachedSha256Alg {}
+
+impl Drop for CachedSha256Alg {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: Opened by `BCryptOpenAlgorithmProvider`.
+            let _ = unsafe { BCryptCloseAlgorithmProvider(self.0, 0) };
+        }
+    }
+}
+
+fn cached_sha256_alg() -> Result<BCRYPT_ALG_HANDLE, String> {
+    static ALG: std::sync::OnceLock<Result<CachedSha256Alg, String>> = std::sync::OnceLock::new();
+    match ALG.get_or_init(|| {
+        let mut alg = BCRYPT_ALG_HANDLE::default();
+        // SAFETY: Opening OS-provided SHA-256 CNG provider with default flags.
+        let status = unsafe {
+            BCryptOpenAlgorithmProvider(
+                &mut alg,
+                BCRYPT_SHA256_ALGORITHM,
+                PCWSTR::null(),
+                BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
+            )
+        };
+        if status.is_err() {
+            return Err(format!(
+                "BCryptOpenAlgorithmProvider(SHA256) failed: {status:?}"
+            ));
+        }
+        Ok(CachedSha256Alg(alg))
+    }) {
+        Ok(cached) => Ok(cached.0),
+        Err(msg) => Err(msg.clone()),
+    }
+}
+
+/// Computes a hexadecimal SHA-256 digest via Windows CNG (`BCrypt`) using a cached
+/// algorithm provider handle (OS FIPS 140-3 validated provider).
+pub fn sha256_hex_fips(data: &[u8], uppercase: bool) -> Result<String, String> {
+    struct HashGuard(BCRYPT_HASH_HANDLE);
+    impl Drop for HashGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                // SAFETY: Created by `BCryptCreateHash`.
+                let _ = unsafe { BCryptDestroyHash(self.0) };
+            }
+        }
+    }
+
+    let alg = cached_sha256_alg()?;
+    let mut hash = BCRYPT_HASH_HANDLE::default();
+    // SAFETY: `alg` is valid and CNG allocates the hash object internally.
+    let status = unsafe { BCryptCreateHash(alg, &mut hash, None, None, 0) };
+    if status.is_err() {
+        return Err(format!("BCryptCreateHash failed: {status:?}"));
+    }
+    let hash = HashGuard(hash);
+
+    if !data.is_empty() {
+        // SAFETY: Valid hash handle and readable input slice.
+        let status = unsafe { BCryptHashData(hash.0, data, 0) };
+        if status.is_err() {
+            return Err(format!("BCryptHashData failed: {status:?}"));
+        }
+    }
+
+    let mut digest = [0u8; 32];
+    // SAFETY: Valid hash handle and 32-byte digest buffer.
+    let status = unsafe { BCryptFinishHash(hash.0, &mut digest, 0) };
+    if status.is_err() {
+        return Err(format!("BCryptFinishHash failed: {status:?}"));
+    }
+
+    let lut: &[u8; 16] = if uppercase {
+        b"0123456789ABCDEF"
+    } else {
+        b"0123456789abcdef"
+    };
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        hex.push(lut[(b >> 4) as usize] as char);
+        hex.push(lut[(b & 0x0F) as usize] as char);
+    }
+    Ok(hex)
 }
 
 /// Converts a Rust UTF-8 string slice into a null-terminated UTF-16 buffer.

@@ -577,7 +577,10 @@ impl BoundedFileLogger {
             return Some(suppressed);
         }
         if map.len() >= MAX_RATE_LIMIT_KEYS {
-            map.clear();
+            map.retain(|_, v| now.duration_since(v.last_logged) < self.rate_limit_window);
+            if map.len() >= MAX_RATE_LIMIT_KEYS {
+                map.clear();
+            }
         }
         map.insert(
             prefix.to_owned(),

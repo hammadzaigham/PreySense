@@ -232,9 +232,15 @@ fn check_write_gates(service: &AdapterPowerLimitService, address: u64, presets: 
     }
     reg.value = Some(factory);
     assert_eq!(service.read_preset(&reg).watts, Some(135));
-    assert!(!service.apply_preset(&mut reg, usb, 230, true).success);
     assert!(!service.apply_preset(&mut reg, barrel, 330, true).success);
     assert!(reg.writes.is_empty());
+
+    // Applying a valid preset on USB-C PD is allowed and restores cleanly.
+    let usb_result = service.apply_preset(&mut reg, usb, 230, true);
+    assert!(usb_result.success, "{}", usb_result.status);
+    assert!(service.apply_preset(&mut reg, usb, 135, true).success);
+    assert_eq!(reg.value, Some(factory));
+    reg.writes.clear();
 
     // Static qualification permits the same checked sequence in the reference
     // service. It does not imply that the physical transition was measured.

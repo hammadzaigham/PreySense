@@ -786,14 +786,7 @@ struct Layout {
     input: DipRect,
     clear: DipRect,
 }
-fn title_bar_rect(bounds: DipRect) -> DipRect {
-    DipRect::new(
-        bounds.x,
-        bounds.y,
-        bounds.width,
-        SpacingTokens::TITLE_BAR_HEIGHT,
-    )
-}
+use super::common::title_bar_rect;
 
 fn settings_gear_hit_rect(bar: DipRect) -> DipRect {
     super::common::title_bar_settings_gear_rect(bar)

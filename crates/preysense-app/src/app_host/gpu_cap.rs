@@ -39,9 +39,6 @@ fn attempt(rt: &mut HardwareRuntime, target: PendingCap, request_id: RequestId) 
         return CommandOutcome::TemporarilyUnavailable;
     }
     if target.watts.is_some() {
-        if backend.power_source() != PowerSourceKind::Ac {
-            return CommandOutcome::Rejected;
-        }
         match backend.read_power_mode() {
             Err(_) => return CommandOutcome::TemporarilyUnavailable,
             Ok(mode) if mode != target.mode => return CommandOutcome::Rejected,

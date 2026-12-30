@@ -470,9 +470,10 @@ impl RgbKeyboardCanvas {
     }
 
     pub fn hit_test_key(&self, canvas_rect: DipRect, pt: DipPoint) -> Option<usize> {
+        let tf = self.fit_transform(canvas_rect);
         self.placements
             .iter()
-            .position(|p| self.key_screen_rect(canvas_rect, p).contains(pt))
+            .position(|p| Self::key_screen_rect_with(tf, p).contains(pt))
     }
 
     pub fn update_hover(&mut self, canvas_rect: DipRect, pt: DipPoint) {
@@ -503,6 +504,16 @@ impl RgbKeyboardCanvas {
         const PAD: f32 = 8.0;
         let inner_w = (available_width - PAD * 2.0).max(1.0);
         (inner_w * (self.layout_height / self.layout_width) + PAD * 2.0).ceil()
+    }
+
+    #[inline]
+    fn key_screen_rect_with((scale, ox, oy): (f32, f32, f32), p: &KeyCapPlacement) -> DipRect {
+        DipRect::new(
+            ox + p.bounds.x * scale,
+            oy + p.bounds.y * scale,
+            p.bounds.width * scale,
+            p.bounds.height * scale,
+        )
     }
 
     fn fit_transform(&self, canvas_rect: DipRect) -> (f32, f32, f32) {
@@ -589,7 +600,7 @@ impl RgbKeyboardCanvas {
             theme.button_main
         };
         for p in &self.placements {
-            let kr = self.key_screen_rect(rect, p);
+            let kr = Self::key_screen_rect_with((scale, ox, oy), p);
             let rgb = self.cell_color(p.cell);
             let peak = f64::from(rgb.r.max(rgb.g).max(rgb.b)) / 255.0;
             let lit = peak > 0.0;

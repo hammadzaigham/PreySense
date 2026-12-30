@@ -169,6 +169,10 @@ impl HwViewSurface for FanSettingsView {
     fn cancel_pointer(&mut self) {
         self.hovered = false;
         self.pressed = false;
+    }
+
+    fn on_hidden(&mut self) {
+        self.cancel_pointer();
         self.motion.clear_all();
     }
 
