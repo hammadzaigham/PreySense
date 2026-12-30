@@ -23,7 +23,7 @@
 
   <!-- Header -->
   <text class="heading" x="28" y="42">Memory Footprint</text>
-  <text class="ver" x="492" y="42" text-anchor="end">v4.0.3.5 &#183; MiB (avg)</text>
+  <text class="ver" x="492" y="42" text-anchor="end">v4.0.3.5 · MiB (avg)</text>
 
   <!-- Shared Linear Axis & Grid -->
   <line class="grid" x1="128" y1="64" x2="128" y2="236"/>
@@ -72,5 +72,5 @@
   <text class="legend" x="282" y="286">Min&#x2013;max range</text>
 
   <!-- Footer -->
-  <text class="footer" x="28" y="314">Simulated PHN16S-71 &#183; Release &#183; Shared 0&#x2013;40 MiB linear scale (n=15 / n=12)</text>
+  <text class="footer" x="28" y="314">Simulated PHN16S-71 · Release · Shared 0&#x2013;40 MiB linear scale (n=15 / n=12)</text>
 </svg>

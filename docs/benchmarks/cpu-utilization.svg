@@ -112,5 +112,5 @@
   <text class="val" x="492" y="385" text-anchor="end">290</text>
 
   <!-- Footer -->
-  <text class="footer" x="28" y="438">Simulated PHN16S-71 &#183; Release &#183; 0% CPU reflects sampling resolution</text>
+  <text class="footer" x="28" y="438">Simulated PHN16S-71 · Release · 0% CPU reflects sampling resolution</text>
 </svg>

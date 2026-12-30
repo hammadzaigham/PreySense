@@ -204,8 +204,9 @@ function New-EfficiencyOverviewSvg($Tray, $Dash) {
     $dashThr = Format-Number $Dash.threads.avg '0.0'
     $dashHdl = Format-Number $Dash.handles.avg '0'
 
-    $footerLine1 = "Simulated $model &#183; Release build"
-    $footerLine2 = "Averages &#183; $($Tray.sampleCount) tray and $($Dash.sampleCount) dashboard samples"
+    $middot = [char]0x00B7
+    $footerLine1 = "Simulated $model $middot Release build"
+    $footerLine2 = "Averages $middot $($Tray.sampleCount) tray and $($Dash.sampleCount) dashboard samples"
 
     $desc = "Measured resource consumption for PreySense $ver Release on Windows in simulated $model mode: $trayPriv idle private memory (tray average, range $(Format-Number $Tray.private.min '0.00') to $(Format-Number $Tray.private.max '0.00') MiB), $trayCpu observed idle CPU, $exeMiBStr ($exeBytesStr) portable executable, $trayIo observed idle disk writes. Comparison table: private memory $trayPriv tray vs $dashPriv dashboard; working set $trayWork vs $dashWork; CPU $trayCpu vs $(Format-CpuExact $Dash.avgCpuPct); threads $trayThr vs $(Format-Number $Dash.threads.avg '0.##'); handles $trayHdl vs $dashHdl. Averages from $($Tray.sampleCount) tray samples over $(Format-Number $Tray.sampleSeconds '0.00') s and $($Dash.sampleCount) dashboard samples over $(Format-Number $Dash.sampleSeconds '0.00') s."
 
@@ -404,7 +405,7 @@ function New-MemoryFootprintSvg($Tray, $Dash) {
 
   <!-- Header -->
   <text class="heading" x="28" y="42">Memory Footprint</text>
-  <text class="ver" x="492" y="42" text-anchor="end">$(Escape-Xml $ver) &#183; MiB (avg)</text>
+  <text class="ver" x="492" y="42" text-anchor="end">$(Escape-Xml $ver) $([char]0x00B7) MiB (avg)</text>
 
   <!-- Shared Linear Axis & Grid -->
 $grid
@@ -423,7 +424,7 @@ $($barSb.ToString().TrimEnd("`n"))
   <text class="legend" x="282" y="286">Min&#x2013;max range</text>
 
   <!-- Footer -->
-  <text class="footer" x="28" y="314">Simulated $model &#183; Release &#183; Shared 0&#x2013;$(Format-Number $scaleMax '0') MiB linear scale (n=$($Tray.sampleCount) / n=$($Dash.sampleCount))</text>
+  <text class="footer" x="28" y="314">Simulated $model $([char]0x00B7) Release $([char]0x00B7) Shared 0&#x2013;$(Format-Number $scaleMax '0') MiB linear scale (n=$($Tray.sampleCount) / n=$($Dash.sampleCount))</text>
 </svg>
 "@
     return ($svg -replace "`r`n", "`n") + "`n"
@@ -484,9 +485,9 @@ function New-CpuUtilizationSvg($Tray, $Dash) {
     }
 
     $cpuFooter = if ($Tray.avgCpuPct -eq 0 -or $Dash.avgCpuPct -eq 0) {
-        "Simulated $model &#183; Release &#183; 0% CPU reflects sampling resolution"
+        "Simulated $model $([char]0x00B7) Release $([char]0x00B7) 0% CPU reflects sampling resolution"
     } else {
-        "Simulated $model &#183; Release &#183; Average process resource use"
+        "Simulated $model $([char]0x00B7) Release $([char]0x00B7) Average process resource use"
     }
 
     $desc = "CPU and runtime overhead for PreySense $ver Release in simulated $model mode. Observed process CPU (no bar scaling): tray idle $trayCpuExact, dashboard $dashCpuExact (average percent of total logical CPU). Observed disk writes: tray idle $trayIo, dashboard $dashIo across all sampled intervals. Threads on a separate 0 to $(Format-Number $thrScaleMax '0') linear scale: tray $(Format-Number $Tray.threads.avg '0.0') (range $(Format-Number $Tray.threads.min '0') to $(Format-Number $Tray.threads.max '0')), dashboard $(Format-Number $Dash.threads.avg '0.0') (range $(Format-Number $Dash.threads.min '0') to $(Format-Number $Dash.threads.max '0')). Handles on a separate 0 to $(Format-Number $hdlScaleMax '0') linear scale: tray $(Format-Number $Tray.handles.avg '0'), dashboard $(Format-Number $Dash.handles.avg '0')."

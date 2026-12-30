@@ -117,6 +117,6 @@
   <text class="td-dash" x="492" y="673" text-anchor="end">290</text>
 
   <!-- Methodology Footer -->
-  <text class="footer" x="28" y="722">Simulated PHN16S-71 &#183; Release build</text>
-  <text class="footer" x="28" y="749">Averages &#183; 15 tray and 12 dashboard samples</text>
+  <text class="footer" x="28" y="722">Simulated PHN16S-71 · Release build</text>
+  <text class="footer" x="28" y="749">Averages · 15 tray and 12 dashboard samples</text>
 </svg>
