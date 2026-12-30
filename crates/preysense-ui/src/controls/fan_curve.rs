@@ -220,13 +220,16 @@ impl FanCurveCanvas {
     pub fn plot_rect(&self, bounds: DipRect) -> DipRect {
         let left_gutter = match self.mode {
             FanCurveMode::Software { use_rpm: false, .. } => 34.0,
-            _ => 46.0,
+            _ => 31.0,
         };
+        let right_gutter = 16.0;
+        let top_gutter = 10.0;
+        let bottom_gutter = 24.0;
         DipRect::new(
             bounds.x + left_gutter,
-            bounds.y + 12.0,
-            (bounds.width - left_gutter).max(1.0),
-            (bounds.height - 38.0).max(1.0),
+            bounds.y + top_gutter,
+            (bounds.width - left_gutter - right_gutter).max(1.0),
+            (bounds.height - top_gutter - bottom_gutter).max(1.0),
         )
     }
 
@@ -822,7 +825,7 @@ impl FanCurveCanvas {
             )?;
             canvas.draw_text_spec(
                 temp_label,
-                DipRect::new(x - 18.0, plot.bottom() + 6.0, 36.0, 14.0),
+                DipRect::new(x - 18.0, plot.bottom() + 8.0, 36.0, 14.0),
                 x_fmt,
                 theme.text_secondary,
                 None,
@@ -1361,7 +1364,33 @@ mod tests {
             },
             100,
         );
-        assert_eq!(rpm_canvas.plot_rect(bounds).x - bounds.x, 46.0);
+        assert_eq!(rpm_canvas.plot_rect(bounds).x - bounds.x, 31.0);
         assert_eq!(pct_canvas.plot_rect(bounds).x - bounds.x, 34.0);
+        let plot = rpm_canvas.plot_rect(bounds);
+        assert_eq!(bounds.right() - plot.right(), 16.0);
+        assert_eq!(plot.y - bounds.y, 10.0);
+        assert_eq!(bounds.bottom() - plot.bottom(), 24.0);
+
+        // Boundary control points at 0°C/0 RPM and 100°C/max RPM remain hit-testable.
+        let mut boundary = FanCurveCanvas::new(
+            FanCurveMode::Software {
+                use_rpm: true,
+                linear: true,
+            },
+            6800,
+        );
+        boundary.points = vec![
+            FanGraphPoint::software(0, 0, 0),
+            FanGraphPoint::software(1, 100, 6800),
+        ];
+        let bplot = boundary.plot_rect(bounds);
+        assert_eq!(
+            boundary.hit_test_handle(bounds, DipPoint::new(bplot.x, bplot.bottom())),
+            Some(0)
+        );
+        assert_eq!(
+            boundary.hit_test_handle(bounds, DipPoint::new(bplot.right(), bplot.y)),
+            Some(1)
+        );
     }
 }

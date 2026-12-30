@@ -211,6 +211,22 @@ fn confirmed_adapter(cfg: &PreySenseConfigV5, source: PowerSourceKind) -> Option
     (source == PowerSourceKind::Ac && adapter_authorized(cfg, watts)).then_some(watts)
 }
 
+fn confirmed_adapter_for_runtime(
+    cfg: &PreySenseConfigV5,
+    rt: &HardwareRuntime,
+    source: PowerSourceKind,
+) -> Option<u32> {
+    confirmed_adapter(cfg, source).or_else(|| {
+        let watts = *cfg.profiles.adapter_power_limit_watts.as_option()?;
+        let factory_default = preysense_core::diagnostics::actp_profiles::try_get_profile(
+            &rt.coordinator().backend().config().product_name,
+        )
+        .map(|p| p.factory_default_watts.max(0) as u32);
+        (source == PowerSourceKind::Ac && factory_default.is_some_and(|d| watts <= d))
+            .then_some(watts)
+    })
+}
+
 fn restore(
     rt: &mut HardwareRuntime,
     cfg: &PreySenseConfigV5,
@@ -287,6 +303,8 @@ fn restore(
         );
         mode = rt.coordinator_mut().backend_mut().read_power_mode().ok();
         rt.coordinator_mut().sync_power_mode(mode);
+        // Allow Acer EC firmware to finish its async mode transition before writing PL1/PL2/Tau.
+        std::thread::sleep(std::time::Duration::from_millis(250));
     }
     let mut prochot_restored = false;
     let mut prochot_clear_pending = false;
@@ -302,7 +320,28 @@ fn restore(
             }
         });
         rt.set_persisted_cpu_thermal_limit_baseline(baseline.clone());
-        if thermal.restore_pending {
+        if thermal.enabled
+            && let Some(target) = thermal.target_celsius.and_then(|v| u8::try_from(v).ok())
+        {
+            if thermal.restore_pending {
+                // Clear stale v4.0.2 restore_pending flags without reverting an enabled limit.
+                prochot_clear_pending = true;
+            }
+            let res = command(
+                rt,
+                HardwareCommand::SetCpuThermalLimit {
+                    enabled: true,
+                    target_celsius: Some(target),
+                },
+            );
+            record_command_result(
+                "CPU thermal limit",
+                res.outcome,
+                res.detail.as_deref(),
+                &mut failures,
+                &mut skipped,
+            );
+        } else if thermal.restore_pending {
             if let Some(baseline) = baseline.as_ref() {
                 let next = id.get().wrapping_add(1);
                 id.set(next);
@@ -327,23 +366,6 @@ fn restore(
                 skipped.push("CPU thermal limit recovery (no saved factory baseline)".to_owned());
                 prochot_clear_pending = true;
             }
-        } else if thermal.enabled
-            && let Some(target) = thermal.target_celsius.and_then(|v| u8::try_from(v).ok())
-        {
-            let res = command(
-                rt,
-                HardwareCommand::SetCpuThermalLimit {
-                    enabled: true,
-                    target_celsius: Some(target),
-                },
-            );
-            record_command_result(
-                "CPU thermal limit",
-                res.outcome,
-                res.detail.as_deref(),
-                &mut failures,
-                &mut skipped,
-            );
         }
     }
     let calibration = match rt.coordinator().backend().reconcile_battery_settings(
@@ -363,8 +385,10 @@ fn restore(
         ) {
             record_backend_error("USB charging", err, &mut failures, &mut skipped);
         }
-        if let Some(watts) = confirmed_adapter(cfg, source) {
+        if let Some(watts) = confirmed_adapter_for_runtime(cfg, rt, source) {
+            let prev_confirmed = rt.set_rated_adapter_confirmed(true);
             let res = command(rt, HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)));
+            rt.set_rated_adapter_confirmed(prev_confirmed);
             record_command_result(
                 "adapter power",
                 res.outcome,
@@ -445,13 +469,8 @@ impl AppRuntimeCore {
     pub(super) fn apply_cool_boost_support(&mut self, supported: bool) {
         let changed = self.cool_boost_supported != Some(supported);
         self.cool_boost_supported = Some(supported);
-        if changed {
-            if self.windows.is_visible(WindowSurfaceId::ModeSettings) {
-                self.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
-            }
-            if self.windows.is_visible(WindowSurfaceId::FanSettings) {
-                self.sync_open_window_snapshots(WindowSurfaceId::FanSettings);
-            }
+        if changed && self.windows.is_visible(WindowSurfaceId::ModeSettings) {
+            self.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
         }
     }
 
@@ -466,6 +485,9 @@ impl AppRuntimeCore {
     }
 
     pub(super) fn apply_lcd_overdrive_restore(&mut self, state: OverdriveRestore) {
+        if self.pending_lcd_overdrive.is_some() {
+            return;
+        }
         let needs_write = self.store.read(|cfg| match state {
             OverdriveRestore::Supported(enabled) => {
                 !matches!(cfg.display.lcd_overdrive_supported, SparseField::Value(true))
@@ -534,7 +556,9 @@ impl AppRuntimeCore {
         if let Some(message) = info {
             self.log.logger().info(&message);
         }
-        if let Some(active) = report.calibration {
+        if let Some(active) = report.calibration
+            && self.pending_battery_calibration.is_none()
+        {
             self.battery_calibration_active = active;
         }
         if (report.prochot_restored || report.prochot_clear_pending)
@@ -567,9 +591,8 @@ impl AppRuntimeCore {
         // Keep the last known list if a transient WMI failure returned no modes.
         if !report.modes.is_empty() {
             self.supported_modes = report.modes;
-            if let Some(win) = self.windows.settings.as_ref() {
-                win.with_view_mut(|view| self.sync_mode_defaults(&mut view.snapshot));
-                win.invalidate();
+            if self.windows.is_visible(WindowSurfaceId::Battery) {
+                self.sync_open_window_snapshots(WindowSurfaceId::Battery);
             }
         }
         self.refresh_available_modes(report.source);
@@ -601,9 +624,6 @@ impl AppRuntimeCore {
             self.apply_saved_mode_tuning(mode);
             self.apply_active_fan_profile();
         }
-        if report.saved && !self.game_session.is_active() {
-            self.apply_auto_refresh_rate_for_source(report.source);
-        }
         if self.store.read(|cfg| cfg.overlay.enabled) {
             self.overlay.sync_running_state();
         }
@@ -623,6 +643,10 @@ impl AppRuntimeCore {
                 self.request_epo_probe();
             }
         } else {
+            self.request_display_summary();
+            if report.saved && report.source == PowerSourceKind::Battery {
+                self.apply_auto_refresh_rate_for_source(report.source);
+            }
             self.sync_startup_mode_lighting(report.mode, report.mode_written, now);
             self.begin_startup_lighting_restore(now);
         }
@@ -971,7 +995,7 @@ mod tests {
         let mut cfg = PreySenseConfigV5::default();
         cfg.display.lcd_overdrive_supported = SparseField::Value(true);
         cfg.profiles.cpu_thermal_limit = Some(preysense_config::schema::CpuThermalLimitSettings {
-            enabled: true,
+            enabled: false,
             target_celsius: Some(90),
             restore_pending: true,
             baseline: None,
@@ -983,6 +1007,23 @@ mod tests {
         assert_eq!(report.overdrive, Some(OverdriveRestore::Unsupported));
         assert!(
             report
+                .skipped
+                .iter()
+                .any(|s| s.contains("no saved factory baseline"))
+        );
+
+        // Set-and-forget PROCHOT: enabled + stale restore_pending clears the flag without reverting.
+        cfg.profiles.cpu_thermal_limit = Some(preysense_config::schema::CpuThermalLimitSettings {
+            enabled: true,
+            target_celsius: Some(90),
+            restore_pending: true,
+            baseline: None,
+        });
+        let enabled_report = restore(&mut rt, &cfg, true, false, None, false, 5);
+        assert!(enabled_report.prochot_clear_pending);
+        assert!(!enabled_report.prochot_restored);
+        assert!(
+            !enabled_report
                 .skipped
                 .iter()
                 .any(|s| s.contains("no saved factory baseline"))

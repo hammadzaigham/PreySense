@@ -15,6 +15,7 @@ pub const PERF_BOOST_MODE_MAX: u8 = 6;
 pub const PROCESSOR_SUBGROUP_GUID: u128 = 0x54533251_82be_4824_96c1_47b60b740d00;
 pub const MAX_FREQUENCY_GUID: u128 = 0x75b0ae3f_bce0_45a7_8c89_c9611c25e100;
 pub const MAX_FREQUENCY_CLASS1_GUID: u128 = 0x75b0ae3f_bce0_45a7_8c89_c9611c25e101;
+pub const MAX_FREQUENCY_CLASS2_GUID: u128 = 0x75b0ae3f_bce0_45a7_8c89_c9611c25e102;
 pub const BOOST_MODE_GUID: u128 = 0xbe337238_0d82_4146_a960_4f3749d470c7;
 pub const BALANCED_SCHEME_GUID: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
 pub const HIGH_PERFORMANCE_SCHEME_GUID: u128 = 0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c;
@@ -325,10 +326,13 @@ impl WindowsProcessorPolicy {
         }
 
         let mut settings = BTreeMap::<u128, u32>::new();
-        let p_guid = if topology.is_hybrid() {
-            MAX_FREQUENCY_CLASS1_GUID
+        let (p_guid, e_guid) = if topology.has_class2() {
+            // 3-class hybrid (LP-E=0, E=1, P=2): P-core targets Class 2, E-core targets Class 1.
+            (MAX_FREQUENCY_CLASS2_GUID, MAX_FREQUENCY_CLASS1_GUID)
+        } else if topology.is_hybrid() {
+            (MAX_FREQUENCY_CLASS1_GUID, MAX_FREQUENCY_GUID)
         } else {
-            MAX_FREQUENCY_GUID
+            (MAX_FREQUENCY_GUID, MAX_FREQUENCY_GUID)
         };
         if let Some(mhz) = request.p_core_max_frequency_mhz {
             if mhz > 10_000 {
@@ -348,7 +352,7 @@ impl WindowsProcessorPolicy {
             if mhz > 10_000 {
                 return rejected("E-core max frequency exceeds 10000 MHz.");
             }
-            settings.insert(MAX_FREQUENCY_GUID, mhz);
+            settings.insert(e_guid, mhz);
         }
 
         let mut state = snapshot.take().unwrap_or_default();

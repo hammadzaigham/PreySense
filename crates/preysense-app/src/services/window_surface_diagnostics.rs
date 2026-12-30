@@ -144,8 +144,6 @@ pub fn format_window_surface_diagnostic_with_context(
     let backdrop_mode = match snapshot.backdrop_mode {
         BackdropMode::Solid => "Solid",
         BackdropMode::GlassAcrylic => "GlassAcrylic",
-        BackdropMode::Mica => "Mica",
-        BackdropMode::MicaAlt => "MicaAlt",
     };
     let material = match snapshot.backdrop_report {
         Some(r) if r.material_applied => "applied",

@@ -2,8 +2,8 @@
 use super::*;
 use crate::views_hw::mode_settings::frequency::{EpoFrequencyReference, FrequencyBaseline};
 use preysense_core::cpu::windows_policy::{
-    MAX_FREQUENCY_CLASS1_GUID, MAX_FREQUENCY_GUID, OVERLAY_EFFICIENCY_GUID,
-    OVERLAY_PERFORMANCE_GUID, PowerSchemeStore, PowrProfSchemeStore,
+    MAX_FREQUENCY_CLASS1_GUID, MAX_FREQUENCY_CLASS2_GUID, MAX_FREQUENCY_GUID,
+    OVERLAY_EFFICIENCY_GUID, OVERLAY_PERFORMANCE_GUID, PowerSchemeStore, PowrProfSchemeStore,
 };
 use preysense_driver::epo::{IntelDttConfigCodec, IntelEpoOverrideService};
 
@@ -18,6 +18,7 @@ fn read_policy(
     store: &dyn PowerSchemeStore,
     snapshot: Option<&ProcessorPolicySnapshot>,
     hybrid: bool,
+    has_class2: bool,
     limits: CpuTurboFrequencyLimits,
     epo: impl FnOnce() -> [Option<EpoFrequencyReference>; 2],
 ) -> [FrequencyBaseline; 2] {
@@ -44,7 +45,13 @@ fn read_policy(
         if i == 1 && !hybrid {
             break;
         }
-        let setting = if hybrid && i == 0 {
+        let setting = if has_class2 {
+            if i == 0 {
+                MAX_FREQUENCY_CLASS2_GUID
+            } else {
+                MAX_FREQUENCY_CLASS1_GUID
+            }
+        } else if hybrid && i == 0 {
             MAX_FREQUENCY_CLASS1_GUID
         } else {
             MAX_FREQUENCY_GUID
@@ -127,11 +134,14 @@ impl AppRuntimeCore {
                             .map(|d| d as &dyn preysense_driver::driver_abi::CpuDriverBackend),
                     )
                 });
-                let hybrid = processor_snapshot::cpu_topology().is_hybrid();
+                let topo = processor_snapshot::cpu_topology();
+                let hybrid = topo.is_hybrid();
+                let has_class2 = topo.has_class2();
                 let baselines = read_policy(
                     &PowrProfSchemeStore::new(),
                     snapshot.as_ref(),
                     hybrid,
+                    has_class2,
                     limits,
                     || epo_refs(&service, hybrid).unwrap_or_default(),
                 );
@@ -151,8 +161,31 @@ impl AppRuntimeCore {
             .unwrap_or_default();
         if let Some(win) = self.windows.game_config.as_ref().filter(|w| w.is_visible()) {
             let modes = self.store.read(|cfg| {
-                PowerMode::ALL
-                    .map(|mode| Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode))))
+                PowerMode::ALL.map(|mode| {
+                    let key = mode_config_key(mode);
+                    let mut ov = Overrides::from_mode(cfg.profiles.mode(key));
+                    if let Some(factory) = self.cached_factory_limits.as_ref() {
+                        if (ov.pl1.is_none() || ov.pl2.is_none())
+                            && let Some(fl) = factory
+                                .factory_mode_limits
+                                .iter()
+                                .find(|e| e.mode.eq_ignore_ascii_case(key))
+                        {
+                            ov.pl1 = ov.pl1.or(fl.pl1_watts.filter(|&w| w > 0).map(|w| w as u32));
+                            ov.pl2 = ov.pl2.or(fl.pl2_watts.filter(|&w| w > 0).map(|w| w as u32));
+                        }
+                        if ov.tau.is_none()
+                            && let Some((_, Some(t))) = factory
+                                .factory_mode_tau_seconds
+                                .iter()
+                                .find(|(m, _)| m.eq_ignore_ascii_case(key))
+                                .filter(|(_, t)| t.is_some_and(|v| v > 0))
+                        {
+                            ov.tau = Some(*t as u32);
+                        }
+                    }
+                    ov
+                })
             });
             win.with_view_mut(|v| {
                 v.set_cpu_frequency_baselines(

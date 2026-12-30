@@ -27,12 +27,12 @@ use preysense_platform::windows::Win32::UI::Accessibility::{
     HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent,
 };
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GetForegroundWindow,
-    GetWindow, GetWindowThreadProcessId, HWND_TOPMOST, PostMessageW, RegisterClassExW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_NCDESTROY, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GWL_EXSTYLE,
+    GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST,
+    PostMessageW, RegisterClassExW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, ShowWindow, ULW_ALPHA, UpdateLayeredWindow,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_NCDESTROY, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use preysense_platform::windows_core::{PCWSTR, w};
 
@@ -435,10 +435,30 @@ impl OsdWindow {
         if !self.has_handle() {
             return;
         }
-        // SAFETY: Only calls `SetWindowPos(HWND_TOPMOST)` when another window sits above us.
+        // SAFETY: Only calls `SetWindowPos(HWND_TOPMOST)` when the window lost `WS_EX_TOPMOST`
+        // or the active foreground window sits directly above it in Z-order. Checking only
+        // `GW_HWNDPREV != null` fails on Win11 because system/Shell topmost bands always sit
+        // above regular `HWND_TOPMOST` windows, causing expensive DWM restacks every second.
         unsafe {
-            let prev = GetWindow(self.hwnd, GW_HWNDPREV).unwrap_or_default();
-            if !prev.0.is_null() {
+            let ex_style = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let lost_topmost = (ex_style & WS_EX_TOPMOST.0 as isize) == 0;
+            let mut fg_above = false;
+            if !lost_topmost {
+                let fg = GetForegroundWindow();
+                if !fg.0.is_null() && fg != self.hwnd {
+                    let mut cur = GetWindow(self.hwnd, GW_HWNDPREV).unwrap_or_default();
+                    let mut hops = 0u8;
+                    while !cur.0.is_null() && hops < 16 {
+                        if cur == fg {
+                            fg_above = true;
+                            break;
+                        }
+                        cur = GetWindow(cur, GW_HWNDPREV).unwrap_or_default();
+                        hops += 1;
+                    }
+                }
+            }
+            if lost_topmost || fg_above {
                 let _ = SetWindowPos(
                     self.hwnd,
                     Some(HWND_TOPMOST),

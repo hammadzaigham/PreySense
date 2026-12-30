@@ -1,5 +1,5 @@
-//! Single-owner lazy window host manager covering all 23 native PreySense windows
-//! (10 `NativeViewWindow` Group-1 views + 13 `HwViewWindow` Group-2 views).
+//! Single-owner lazy window host manager covering all 20 standalone PreySense windows
+//! (9 `NativeViewWindow` Group-1 views + 11 `HwViewWindow` Group-2 views).
 //!
 //! Guarantees:
 //! - Starts completely empty: ZERO HWNDs, Direct2D/DirectWrite factories, WIC caches,
@@ -11,27 +11,26 @@
 
 use crate::views::common::{NativeViewWindow, ViewAction, ViewContext, append_actions};
 use crate::views::{
-    BatteryWindowView, CustomModalView, CustomThemeView, DashboardView, DiagnosticsWindowView,
-    HotkeysView, ModeToastView, PersonalizationView, SettingsWindowView, UpdateWindowView,
+    BatteryWindowView, CustomModalView, DashboardView, DiagnosticsWindowView, HotkeysView,
+    ModeToastView, PersonalizationView, SettingsWindowView, UpdateWindowView,
 };
 use crate::views_hw::common::{HwViewAction, HwViewContext};
 use crate::views_hw::host::HwViewWindow;
 use crate::views_hw::{
-    FanSettingsView, GameConfigView, GameDiscoveryView, GamesLibraryView, KeyboardLightingView,
-    LightingSettingsView, MetricsView, NativeEcStageEditorView, OverlaySettingsView,
-    QuickGamingView, TuningSettingsView, TuningWorkspace,
+    GameConfigView, GameDiscoveryView, GamesLibraryView, KeyboardLightingView,
+    LightingSettingsView, MetricsView, NativeEcStageEditorView, QuickGamingView,
+    TuningSettingsView, TuningWorkspace,
 };
 use crate::window_coordinator::{OpenPrimaryOutcome, WindowCoordinator};
 use crate::window_specs::{WindowSurfaceId, spec_for};
 
-/// All 23 lazy native window slots.
+/// All 20 lazy native window slots.
 #[derive(Default)]
 pub struct WindowHostManager {
     // Group 1 (`NativeViewWindow`)
     pub dashboard: Option<NativeViewWindow<DashboardView>>,
     pub settings: Option<NativeViewWindow<SettingsWindowView>>,
     pub personalization: Option<NativeViewWindow<PersonalizationView>>,
-    pub custom_theme: Option<NativeViewWindow<CustomThemeView>>,
     pub hotkeys: Option<NativeViewWindow<HotkeysView>>,
     pub custom_modal: Option<NativeViewWindow<CustomModalView>>,
     pub mode_toast: Option<NativeViewWindow<ModeToastView>>,
@@ -42,7 +41,6 @@ pub struct WindowHostManager {
     // Group 2 (`HwViewWindow`)
     pub mode_settings: Option<HwViewWindow<TuningWorkspace>>,
     pub tuning_settings: Option<HwViewWindow<TuningSettingsView>>,
-    pub fan_settings: Option<HwViewWindow<FanSettingsView>>,
     pub native_ec_stage_editor: Option<HwViewWindow<NativeEcStageEditorView>>,
     pub keyboard: Option<HwViewWindow<KeyboardLightingView>>,
     pub lighting_settings: Option<HwViewWindow<LightingSettingsView>>,
@@ -51,7 +49,6 @@ pub struct WindowHostManager {
     pub game_discovery: Option<HwViewWindow<GameDiscoveryView>>,
     pub quick_gaming: Option<HwViewWindow<QuickGamingView>>,
     pub metrics: Option<HwViewWindow<MetricsView>>,
-    pub overlay_settings: Option<HwViewWindow<OverlaySettingsView>>,
 
     /// Child dialogs paired with Dashboard visibility when hidden via `QuickGaming`
     /// or when `active_primary` is `None` (so `WindowCoordinator` does not drop them).
@@ -77,7 +74,6 @@ impl WindowHostManager {
             self.dashboard.is_some(),
             self.settings.is_some(),
             self.personalization.is_some(),
-            self.custom_theme.is_some(),
             self.hotkeys.is_some(),
             self.custom_modal.is_some(),
             self.mode_toast.is_some(),
@@ -88,7 +84,6 @@ impl WindowHostManager {
         let g2 = [
             self.mode_settings.is_some(),
             self.tuning_settings.is_some(),
-            self.fan_settings.is_some(),
             self.native_ec_stage_editor.is_some(),
             self.keyboard.is_some(),
             self.lighting_settings.is_some(),
@@ -97,7 +92,6 @@ impl WindowHostManager {
             self.game_discovery.is_some(),
             self.quick_gaming.is_some(),
             self.metrics.is_some(),
-            self.overlay_settings.is_some(),
         ];
         g1.into_iter().filter(|&b| b).count() + g2.into_iter().filter(|&b| b).count()
     }
@@ -112,7 +106,6 @@ impl WindowHostManager {
             dashboard,
             settings,
             personalization,
-            custom_theme,
             hotkeys,
             custom_modal,
             mode_toast,
@@ -121,7 +114,6 @@ impl WindowHostManager {
             diagnostics,
             mode_settings,
             tuning_settings,
-            fan_settings,
             native_ec_stage_editor,
             keyboard,
             lighting_settings,
@@ -130,7 +122,6 @@ impl WindowHostManager {
             game_discovery,
             quick_gaming,
             metrics,
-            overlay_settings,
         )
     }
 
@@ -142,9 +133,6 @@ impl WindowHostManager {
                 .personalization
                 .as_ref()
                 .is_some_and(|w| w.is_visible()),
-            WindowSurfaceId::CustomTheme => {
-                self.custom_theme.as_ref().is_some_and(|w| w.is_visible())
-            }
             WindowSurfaceId::Hotkeys => self.hotkeys.as_ref().is_some_and(|w| w.is_visible()),
             WindowSurfaceId::CustomModalDialog => {
                 self.custom_modal.as_ref().is_some_and(|w| w.is_visible())
@@ -155,19 +143,13 @@ impl WindowHostManager {
             WindowSurfaceId::Diagnostics => {
                 self.diagnostics.as_ref().is_some_and(|w| w.is_visible())
             }
-            WindowSurfaceId::ModeSettings => {
+            WindowSurfaceId::ModeSettings | WindowSurfaceId::FanCurve => {
                 self.mode_settings.as_ref().is_some_and(|w| w.is_visible())
             }
             WindowSurfaceId::TuningSettings => self
                 .tuning_settings
                 .as_ref()
                 .is_some_and(|w| w.is_visible()),
-            WindowSurfaceId::FanCurve => {
-                self.mode_settings.as_ref().is_some_and(|w| w.is_visible())
-            }
-            WindowSurfaceId::FanSettings => {
-                self.fan_settings.as_ref().is_some_and(|w| w.is_visible())
-            }
             WindowSurfaceId::NativeEcStageEditor => self
                 .native_ec_stage_editor
                 .as_ref()
@@ -188,10 +170,6 @@ impl WindowHostManager {
                 self.quick_gaming.as_ref().is_some_and(|w| w.is_visible())
             }
             WindowSurfaceId::Metrics => self.metrics.as_ref().is_some_and(|w| w.is_visible()),
-            WindowSurfaceId::OverlaySettings => self
-                .overlay_settings
-                .as_ref()
-                .is_some_and(|w| w.is_visible()),
         }
     }
 
@@ -199,17 +177,14 @@ impl WindowHostManager {
     pub fn visible_owned_children(&self) -> Vec<WindowSurfaceId> {
         const OWNED_CHILDREN: &[WindowSurfaceId] = &[
             WindowSurfaceId::Personalization,
-            WindowSurfaceId::CustomTheme,
             WindowSurfaceId::Hotkeys,
             WindowSurfaceId::Diagnostics,
             WindowSurfaceId::Update,
             WindowSurfaceId::TuningSettings,
-            WindowSurfaceId::FanSettings,
             WindowSurfaceId::NativeEcStageEditor,
             WindowSurfaceId::LightingSettings,
             WindowSurfaceId::GameConfig,
             WindowSurfaceId::GameDiscovery,
-            WindowSurfaceId::OverlaySettings,
             WindowSurfaceId::CustomModalDialog,
         ];
         OWNED_CHILDREN
@@ -223,17 +198,14 @@ impl WindowHostManager {
     fn primary_owner_of(child: WindowSurfaceId) -> Option<WindowSurfaceId> {
         match child {
             WindowSurfaceId::Personalization
-            | WindowSurfaceId::CustomTheme
             | WindowSurfaceId::Hotkeys
             | WindowSurfaceId::Diagnostics => Some(WindowSurfaceId::Settings),
             WindowSurfaceId::TuningSettings
-            | WindowSurfaceId::FanSettings
             | WindowSurfaceId::NativeEcStageEditor => Some(WindowSurfaceId::ModeSettings),
             WindowSurfaceId::LightingSettings => Some(WindowSurfaceId::Keyboard),
             WindowSurfaceId::GameConfig | WindowSurfaceId::GameDiscovery => {
                 Some(WindowSurfaceId::Games)
             }
-            WindowSurfaceId::OverlaySettings => Some(WindowSurfaceId::Metrics),
             _ => None,
         }
     }
@@ -418,7 +390,6 @@ impl WindowHostManager {
             WindowSurfaceId::Personalization => {
                 show_g1!(personalization, PersonalizationView::default())
             }
-            WindowSurfaceId::CustomTheme => show_g1!(custom_theme, CustomThemeView::default()),
             WindowSurfaceId::Hotkeys => show_g1!(hotkeys, HotkeysView::default()),
             WindowSurfaceId::CustomModalDialog => {
                 show_g1!(custom_modal, CustomModalView::default())
@@ -429,12 +400,12 @@ impl WindowHostManager {
             WindowSurfaceId::Diagnostics => {
                 show_g1!(diagnostics, DiagnosticsWindowView::default())
             }
-            WindowSurfaceId::ModeSettings => show_g2!(mode_settings, TuningWorkspace::new()),
+            WindowSurfaceId::ModeSettings | WindowSurfaceId::FanCurve => {
+                show_g2!(mode_settings, TuningWorkspace::new())
+            }
             WindowSurfaceId::TuningSettings => {
                 show_g2!(tuning_settings, TuningSettingsView::new())
             }
-            WindowSurfaceId::FanCurve => show_g2!(mode_settings, TuningWorkspace::new()),
-            WindowSurfaceId::FanSettings => show_g2!(fan_settings, FanSettingsView::new()),
             WindowSurfaceId::NativeEcStageEditor => show_g2!(
                 native_ec_stage_editor,
                 NativeEcStageEditorView::unavailable()
@@ -455,9 +426,6 @@ impl WindowHostManager {
             }
             WindowSurfaceId::QuickGaming => show_g2!(quick_gaming, QuickGamingView::new()),
             WindowSurfaceId::Metrics => show_g2!(metrics, MetricsView::new()),
-            WindowSurfaceId::OverlaySettings => {
-                show_g2!(overlay_settings, OverlaySettingsView::new())
-            }
         }
     }
 
@@ -486,6 +454,50 @@ impl WindowHostManager {
         }
     }
 
+    /// Focuses an already-visible, non-exiting window without rebuilding or repainting it.
+    pub fn focus_surface(&self, id: WindowSurfaceId) -> bool {
+        let id = if id == WindowSurfaceId::FanCurve {
+            WindowSurfaceId::ModeSettings
+        } else {
+            id
+        };
+        macro_rules! focus_win {
+            ($field:ident) => {
+                if let Some(w) = self.$field.as_ref()
+                    && w.is_visible()
+                    && !w.is_exiting()
+                    && let Some(hwnd) = w.hwnd()
+                {
+                    preysense_ui::window::bring_window_to_foreground(hwnd);
+                    true
+                } else {
+                    false
+                }
+            };
+        }
+        match id {
+            WindowSurfaceId::Dashboard => focus_win!(dashboard),
+            WindowSurfaceId::Settings => focus_win!(settings),
+            WindowSurfaceId::Personalization => focus_win!(personalization),
+            WindowSurfaceId::Hotkeys => focus_win!(hotkeys),
+            WindowSurfaceId::CustomModalDialog => focus_win!(custom_modal),
+            WindowSurfaceId::ModeToast => false,
+            WindowSurfaceId::Update => focus_win!(update),
+            WindowSurfaceId::Battery => focus_win!(battery),
+            WindowSurfaceId::Diagnostics => focus_win!(diagnostics),
+            WindowSurfaceId::ModeSettings | WindowSurfaceId::FanCurve => focus_win!(mode_settings),
+            WindowSurfaceId::TuningSettings => focus_win!(tuning_settings),
+            WindowSurfaceId::NativeEcStageEditor => focus_win!(native_ec_stage_editor),
+            WindowSurfaceId::Keyboard => focus_win!(keyboard),
+            WindowSurfaceId::LightingSettings => focus_win!(lighting_settings),
+            WindowSurfaceId::Games => focus_win!(games),
+            WindowSurfaceId::GameConfig => focus_win!(game_config),
+            WindowSurfaceId::GameDiscovery => focus_win!(game_discovery),
+            WindowSurfaceId::QuickGaming => focus_win!(quick_gaming),
+            WindowSurfaceId::Metrics => focus_win!(metrics),
+        }
+    }
+
     /// Hides a single window and releases its graphics surface without destroying its view state.
     pub fn hide_surface(&mut self, id: WindowSurfaceId) {
         let id = if id == WindowSurfaceId::FanCurve {
@@ -504,17 +516,14 @@ impl WindowHostManager {
             WindowSurfaceId::Dashboard => hide!(dashboard),
             WindowSurfaceId::Settings => hide!(settings),
             WindowSurfaceId::Personalization => hide!(personalization),
-            WindowSurfaceId::CustomTheme => hide!(custom_theme),
             WindowSurfaceId::Hotkeys => hide!(hotkeys),
             WindowSurfaceId::CustomModalDialog => hide!(custom_modal),
             WindowSurfaceId::ModeToast => hide!(mode_toast),
             WindowSurfaceId::Update => hide!(update),
             WindowSurfaceId::Battery => hide!(battery),
             WindowSurfaceId::Diagnostics => hide!(diagnostics),
-            WindowSurfaceId::ModeSettings => hide!(mode_settings),
+            WindowSurfaceId::ModeSettings | WindowSurfaceId::FanCurve => hide!(mode_settings),
             WindowSurfaceId::TuningSettings => hide!(tuning_settings),
-            WindowSurfaceId::FanCurve => hide!(mode_settings),
-            WindowSurfaceId::FanSettings => hide!(fan_settings),
             WindowSurfaceId::NativeEcStageEditor => hide!(native_ec_stage_editor),
             WindowSurfaceId::Keyboard => hide!(keyboard),
             WindowSurfaceId::LightingSettings => hide!(lighting_settings),
@@ -523,7 +532,6 @@ impl WindowHostManager {
             WindowSurfaceId::GameDiscovery => hide!(game_discovery),
             WindowSurfaceId::QuickGaming => hide!(quick_gaming),
             WindowSurfaceId::Metrics => hide!(metrics),
-            WindowSurfaceId::OverlaySettings => hide!(overlay_settings),
         }
     }
 
@@ -566,17 +574,14 @@ impl WindowHostManager {
             WindowSurfaceId::Dashboard => close!(dashboard),
             WindowSurfaceId::Settings => close!(settings),
             WindowSurfaceId::Personalization => close!(personalization),
-            WindowSurfaceId::CustomTheme => close!(custom_theme),
             WindowSurfaceId::Hotkeys => close!(hotkeys),
             WindowSurfaceId::CustomModalDialog => close!(custom_modal),
             WindowSurfaceId::ModeToast => close!(mode_toast),
             WindowSurfaceId::Update => close!(update),
             WindowSurfaceId::Battery => close!(battery),
             WindowSurfaceId::Diagnostics => close!(diagnostics),
-            WindowSurfaceId::ModeSettings => close!(mode_settings),
+            WindowSurfaceId::ModeSettings | WindowSurfaceId::FanCurve => close!(mode_settings),
             WindowSurfaceId::TuningSettings => close!(tuning_settings),
-            WindowSurfaceId::FanCurve => close!(mode_settings),
-            WindowSurfaceId::FanSettings => close!(fan_settings),
             WindowSurfaceId::NativeEcStageEditor => close!(native_ec_stage_editor),
             WindowSurfaceId::Keyboard => close!(keyboard),
             WindowSurfaceId::LightingSettings => close!(lighting_settings),
@@ -585,7 +590,6 @@ impl WindowHostManager {
             WindowSurfaceId::GameDiscovery => close!(game_discovery),
             WindowSurfaceId::QuickGaming => close!(quick_gaming),
             WindowSurfaceId::Metrics => close!(metrics),
-            WindowSurfaceId::OverlaySettings => close!(overlay_settings),
         }
     }
 
@@ -612,7 +616,6 @@ impl WindowHostManager {
         sync_g1!(dashboard, WindowSurfaceId::Dashboard);
         sync_g1!(settings, WindowSurfaceId::Settings);
         sync_g1!(personalization, WindowSurfaceId::Personalization);
-        sync_g1!(custom_theme, WindowSurfaceId::CustomTheme);
         sync_g1!(hotkeys, WindowSurfaceId::Hotkeys);
         sync_g1!(custom_modal, WindowSurfaceId::CustomModalDialog);
         sync_g1!(mode_toast, WindowSurfaceId::ModeToast);
@@ -621,7 +624,6 @@ impl WindowHostManager {
         sync_g1!(diagnostics, WindowSurfaceId::Diagnostics);
         sync_g2!(mode_settings, WindowSurfaceId::ModeSettings);
         sync_g2!(tuning_settings, WindowSurfaceId::TuningSettings);
-        sync_g2!(fan_settings, WindowSurfaceId::FanSettings);
         sync_g2!(native_ec_stage_editor, WindowSurfaceId::NativeEcStageEditor);
         sync_g2!(keyboard, WindowSurfaceId::Keyboard);
         sync_g2!(lighting_settings, WindowSurfaceId::LightingSettings);
@@ -630,7 +632,6 @@ impl WindowHostManager {
         sync_g2!(game_discovery, WindowSurfaceId::GameDiscovery);
         sync_g2!(quick_gaming, WindowSurfaceId::QuickGaming);
         sync_g2!(metrics, WindowSurfaceId::Metrics);
-        sync_g2!(overlay_settings, WindowSurfaceId::OverlaySettings);
     }
 
     /// Propagates the user's Reduced Motion setting to all currently instantiated Group-2 windows
@@ -644,7 +645,6 @@ impl WindowHostManager {
         rm_g2!(
             mode_settings,
             tuning_settings,
-            fan_settings,
             native_ec_stage_editor,
             keyboard,
             lighting_settings,
@@ -653,7 +653,6 @@ impl WindowHostManager {
             game_discovery,
             quick_gaming,
             metrics,
-            overlay_settings,
         );
     }
 
@@ -671,7 +670,6 @@ impl WindowHostManager {
             dashboard,
             settings,
             personalization,
-            custom_theme,
             hotkeys,
             custom_modal,
             mode_toast,
@@ -683,7 +681,6 @@ impl WindowHostManager {
             g2,
             mode_settings,
             tuning_settings,
-            fan_settings,
             native_ec_stage_editor,
             keyboard,
             lighting_settings,
@@ -692,7 +689,6 @@ impl WindowHostManager {
             game_discovery,
             quick_gaming,
             metrics,
-            overlay_settings,
         );
         (g1, g2)
     }
@@ -709,7 +705,6 @@ impl WindowHostManager {
             dashboard,
             settings,
             personalization,
-            custom_theme,
             hotkeys,
             custom_modal,
             mode_toast,
@@ -718,7 +713,6 @@ impl WindowHostManager {
             diagnostics,
             mode_settings,
             tuning_settings,
-            fan_settings,
             native_ec_stage_editor,
             keyboard,
             lighting_settings,
@@ -727,7 +721,6 @@ impl WindowHostManager {
             game_discovery,
             quick_gaming,
             metrics,
-            overlay_settings,
         );
     }
 }
@@ -749,10 +742,8 @@ mod tests {
         metrics.overlay_enabled = false;
         metrics.set_overlay_enabled(true);
         metrics.set_overlay_enabled(false);
-        let mut settings = OverlaySettingsView::new();
-        settings.set_show_fps(true);
+        metrics.settings.set_show_fps(true);
         mgr.metrics = Some(HwViewWindow::new(metrics, HwViewContext::default()));
-        mgr.overlay_settings = Some(HwViewWindow::new(settings, HwViewContext::default()));
 
         assert_eq!(
             mgr.drain_actions().1,

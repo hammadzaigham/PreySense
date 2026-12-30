@@ -243,7 +243,7 @@ impl AppRuntimeCore {
                     skipped_reason: Some("live power mode changed before apply"),
                 };
             }
-            let limits_issue = mode_tuning::limit_command(saved).and_then(|command| {
+            let limits_issue = if let Some(command) = mode_tuning::limit_command(saved) {
                 let res = rt.handle_command(CommandEnvelope {
                     request_id: id,
                     expected_generation: Some(rt.coordinator().state().generation),
@@ -253,12 +253,40 @@ impl AppRuntimeCore {
                 if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
                     None
                 } else {
-                    Some(match res.detail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                        Some(detail) => format!("{:?}: {}", res.outcome, sanitize_local_text(detail)),
-                        None => format!("{:?}", res.outcome),
-                    })
+                    Some(
+                        match res
+                            .detail
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            Some(detail) => {
+                                format!("{:?}: {}", res.outcome, sanitize_local_text(detail))
+                            }
+                            None => format!("{:?}", res.outcome),
+                        },
+                    )
                 }
-            });
+            } else {
+                let res = rt.restore_cpu_power_limits(id);
+                if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                    None
+                } else {
+                    Some(
+                        match res
+                            .detail
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                        {
+                            Some(detail) => {
+                                format!("{:?}: {}", res.outcome, sanitize_local_text(detail))
+                            }
+                            None => format!("{:?}", res.outcome),
+                        },
+                    )
+                }
+            };
             if limits_only {
                 return PolicyReport {
                     mode,

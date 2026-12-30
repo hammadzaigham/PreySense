@@ -240,6 +240,9 @@ struct GalleryLayout {
     content_height: f32,
 }
 
+const NODE_LIGHTING_DEVICE_TABS: u64 = 0x3601;
+const NODE_LIGHTING_WORKSPACE_TABS: u64 = 0x3602;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveDrag {
     KeyboardCanvas,
@@ -643,12 +646,7 @@ fn title_bar_rect(bounds: DipRect) -> DipRect {
 }
 
 fn settings_gear_hit_rect(bar: DipRect) -> DipRect {
-    DipRect::new(
-        bar.right() - SpacingTokens::CLOSE_BUTTON_WIDTH * 2.0,
-        bar.y,
-        SpacingTokens::CLOSE_BUTTON_WIDTH,
-        SpacingTokens::TITLE_BAR_HEIGHT,
-    )
+    super::common::title_bar_settings_gear_rect(bar)
 }
 
 fn entry_matches_query(entry: &GalleryEntry, query_lower: &str, locale: Locale) -> bool {
@@ -823,6 +821,8 @@ pub struct KeyboardLightingView {
     estimated_pill_rows_cache: std::cell::Cell<Option<f32>>,
     pub animation_documents: Vec<AnimationDocumentEntry>,
     pub selected_animation_index: usize,
+    pub anim_rename_index: Option<usize>,
+    pub anim_rename_box: TextBox,
     pub anim_hold_box: TextBox,
     pub anim_fade_box: TextBox,
     pub anim_music_sync_index: usize,
@@ -967,6 +967,9 @@ impl KeyboardLightingView {
         overlay_hex_input.text_align = TextAlign::Center;
         overlay_hex_input.automation_id = "Lighting.OverlayHexInput".to_string();
 
+        let mut anim_rename_box = TextBox::new("Animation name");
+        anim_rename_box.automation_id = "Lighting.AnimRenameBox".to_string();
+
         let mut anim_hold_box = TextBox::new("250");
         anim_hold_box.set_text("250");
         anim_hold_box.text_align = TextAlign::Trailing;
@@ -1065,6 +1068,8 @@ impl KeyboardLightingView {
             estimated_pill_rows_cache: std::cell::Cell::new(None),
             animation_documents: Vec::new(),
             selected_animation_index: 0,
+            anim_rename_index: None,
+            anim_rename_box,
             anim_hold_box,
             anim_fade_box,
             anim_music_sync_index: 0,
@@ -1514,8 +1519,9 @@ impl KeyboardLightingView {
     }
 
     fn sync_gallery_scroll_bounds(&mut self) {
+        let locale = self.last_locale.get();
         let ctx = HwViewContext {
-            locale: self.last_locale.get(),
+            locale,
             ..Default::default()
         };
         let bounds = self.effective_bounds(&ctx);
@@ -1524,6 +1530,9 @@ impl KeyboardLightingView {
         self.gallery_scroll.viewport_height = gl.viewport.height;
         self.gallery_scroll.content_height = gl.content_height;
         self.gallery_scroll.scroll_by(0.0);
+        if self.filtered_gallery_indices(locale).is_empty() {
+            self.release_gallery_thumbnails();
+        }
     }
 
     fn effective_bounds(&self, ctx: &HwViewContext) -> DipRect {
@@ -1543,6 +1552,27 @@ impl KeyboardLightingView {
                 entry.thumbnail.release();
             }
         }
+    }
+
+    fn effect_popup(
+        &self,
+        layout: &LightingCardLayout,
+        bounds: DipRect,
+        items: &[String],
+    ) -> preysense_ui::controls::DropdownPopup {
+        let min_w = preysense_ui::controls::DropdownPopup::estimate_width(
+            items,
+            layout.effect_combo.width.max(180.0),
+            (bounds.width - 24.0).clamp(180.0, 280.0),
+        );
+        preysense_ui::controls::DropdownPopup::compute(
+            layout.effect_combo,
+            bounds,
+            SpacingTokens::TITLE_BAR_HEIGHT,
+            min_w,
+            items.len(),
+            self.effect_popup_scroll_y,
+        )
     }
 
     fn gallery_effect_settings(&self) -> EffectSettings {
@@ -1957,6 +1987,10 @@ impl KeyboardLightingView {
     }
 
     /// Only local previews need a simulation clock. The Lighting tab consumes actual deliveries.
+    pub fn has_uninitialized_animation(&self) -> bool {
+        self.last_anim_now_ms.is_none()
+    }
+
     pub fn needs_animation_tick(&self) -> bool {
         if !self.preview_active {
             return false;
@@ -2089,15 +2123,6 @@ impl KeyboardLightingView {
             return false;
         }
         match vk {
-            0x1B => {
-                if !self.gallery_search.inner.text().is_empty() {
-                    self.gallery_search.inner.clear();
-                    self.reset_gallery_scroll_to_top();
-                } else {
-                    self.gallery_search.inner.focused = false;
-                }
-                true
-            }
             0x08 if ctrl_held => {
                 self.gallery_search.inner.clear();
                 self.reset_gallery_scroll_to_top();
@@ -4203,19 +4228,41 @@ impl KeyboardLightingView {
             return;
         }
         self.editor.device_tab = tab;
+        if let Some(bounds) = self.last_bounds.get() {
+            let (_, dt_rect_opt, _, _) = self.nav_geometry(bounds);
+            if let Some(dt_rect) = dt_rect_opt {
+                let mut dt = SegmentedTabs::lighting_device_tabs(vec![
+                    String::new();
+                    self.available_devices.len()
+                ]);
+                dt.selected_index = self
+                    .available_devices
+                    .iter()
+                    .position(|&t| t == tab)
+                    .unwrap_or(0);
+                if let Some(target_x) = dt.underline_x_for(dt_rect, dt.selected_index) {
+                    self.popup_motion.sync_tab_selection(
+                        NODE_LIGHTING_DEVICE_TABS,
+                        dt.selected_index,
+                        target_x,
+                        Instant::now(),
+                    );
+                }
+            }
+        }
+        self.close_all_popups();
         self.hex_input.focused = false;
+        self.anim_rename_index = None;
+        self.anim_rename_box.focused = false;
+        self.anim_hold_box.focused = false;
+        self.anim_fade_box.focused = false;
+        self.active_drag = None;
         self.hovered_swatch_index = None;
         self.hovered_add_swatch = false;
         if tab == LightingDeviceTab::Keyboard {
             self.hex_input
                 .set_text(self.color_wheel.selected.to_rgb_hex());
         }
-        self.secondary_mode_popup_open = false;
-        self.secondary_mode_popup_scroll_y = 0.0;
-        self.secondary_direction_popup_open = false;
-        self.secondary_direction_popup_scroll_y = 0.0;
-        self.direction_popup_open = false;
-        self.direction_popup_scroll_y = 0.0;
         self.last_anim_now_ms = None;
         self.anim_origin_ms = None;
         if let Some(idx) = Self::secondary_device_index(tab) {
@@ -4268,20 +4315,52 @@ impl KeyboardLightingView {
         self.restore_keyboard_preview();
         self.close_all_popups();
         self.hex_input.focused = false;
+        self.anim_rename_index = None;
+        self.anim_rename_box.focused = false;
         self.anim_hold_box.focused = false;
         self.anim_fade_box.focused = false;
         self.anim_playhead_frame = None;
         self.last_anim_now_ms = None;
         self.anim_origin_ms = None;
         self.sync_canvas_interactivity();
+        if leaving_gallery {
+            self.gallery_search.inner.focused = false;
+            self.release_gallery_thumbnails();
+        }
+        if let Some(bounds) = self.last_bounds.get()
+            && self.editor.device_tab == LightingDeviceTab::Keyboard
+        {
+            let (_, _, ws_rect_opt, _) = self.nav_geometry(bounds);
+            if let Some(ws_rect) = ws_rect_opt {
+                let show_anim = self.supports_animations();
+                let count = if show_anim { 3 } else { 2 };
+                let selected_index = match self.editor.workspace_tab {
+                    LightingWorkspaceTab::Lighting => 0,
+                    LightingWorkspaceTab::EffectGallery => 1,
+                    LightingWorkspaceTab::Animations if show_anim => 2,
+                    LightingWorkspaceTab::Animations => 0,
+                };
+                let ws_tabs = SegmentedTabs {
+                    labels: vec![String::new(); count],
+                    selected_index,
+                    gap_dip: 0.0,
+                    states: vec![Default::default(); count],
+                };
+                if let Some(target_x) = ws_tabs.underline_x_for(ws_rect, selected_index) {
+                    self.popup_motion.sync_tab_selection(
+                        NODE_LIGHTING_WORKSPACE_TABS,
+                        selected_index,
+                        target_x,
+                        Instant::now(),
+                    );
+                }
+            }
+        }
         if tab == LightingWorkspaceTab::EffectGallery {
             self.ensure_gallery_initialized();
             self.next_sample_press_ms = 0;
         } else if tab == LightingWorkspaceTab::Animations {
             self.sync_selected_frame_to_canvas_and_boxes();
-        } else if leaving_gallery {
-            self.gallery_search.inner.focused = false;
-            self.release_gallery_thumbnails();
         }
     }
 
@@ -5197,6 +5276,31 @@ impl KeyboardLightingView {
         true
     }
 
+    pub fn begin_inline_rename_animation(&mut self) -> bool {
+        let Some(doc) = self.animation_documents.get(self.selected_animation_index) else {
+            return false;
+        };
+        let current = doc.name.clone();
+        self.anim_rename_index = Some(self.selected_animation_index);
+        self.anim_rename_box.set_text(current);
+        self.anim_rename_box.focused = true;
+        self.anim_rename_box.select_all();
+        true
+    }
+
+    pub fn commit_inline_rename_animation(&mut self) -> bool {
+        let Some(index) = self.anim_rename_index.take() else {
+            self.anim_rename_box.focused = false;
+            return false;
+        };
+        self.anim_rename_box.focused = false;
+        let next_name = self.anim_rename_box.text().trim().to_owned();
+        if next_name.is_empty() {
+            return false;
+        }
+        self.rename_animation_document(index, &next_name)
+    }
+
     pub fn rename_animation_document(&mut self, index: usize, new_name: &str) -> bool {
         let normalized = normalize_lighting_display_name(new_name);
         if normalized.is_empty() {
@@ -5318,6 +5422,70 @@ impl KeyboardLightingView {
             vis.show_speed_slider = self.hardware_effect_supports_speed(&self.selected_effect_id);
         }
         vis
+    }
+
+    fn sync_tab_motions(&mut self, bounds: DipRect, ctx: &HwViewContext) {
+        let now = Instant::now();
+        let (_, dt_rect_opt, ws_rect_opt, _) = self.nav_geometry(bounds);
+        if let Some(dt_rect) = dt_rect_opt {
+            let mut dt =
+                SegmentedTabs::lighting_device_tabs(vec![String::new(); self.available_devices.len()]);
+            dt.selected_index = self
+                .available_devices
+                .iter()
+                .position(|&tab| tab == self.editor.device_tab)
+                .unwrap_or(0);
+            for (i, &tab) in self.available_devices.iter().enumerate() {
+                let id = device_tab_id(tab);
+                dt.states[i].hovered = self.hovered_id == Some(id);
+                dt.states[i].pressed = self.pressed_id == Some(id);
+            }
+            dt.sync_motion(
+                &mut self.popup_motion,
+                dt_rect,
+                NODE_LIGHTING_DEVICE_TABS,
+                ctx.theme.button_main,
+                &ctx.theme,
+                now,
+            );
+        }
+        if self.editor.device_tab == LightingDeviceTab::Keyboard
+            && let Some(ws_rect) = ws_rect_opt
+        {
+            let show_anim = self.supports_animations();
+            let ws_ids: &[&'static str] = if show_anim {
+                &[
+                    "Lighting.TabLighting",
+                    "Lighting.TabGallery",
+                    "Lighting.TabAnimations",
+                ]
+            } else {
+                &["Lighting.TabLighting", "Lighting.TabGallery"]
+            };
+            let mut ws_tabs = SegmentedTabs {
+                labels: vec![String::new(); ws_ids.len()],
+                selected_index: match self.editor.workspace_tab {
+                    LightingWorkspaceTab::Lighting => 0,
+                    LightingWorkspaceTab::EffectGallery => 1,
+                    LightingWorkspaceTab::Animations if show_anim => 2,
+                    LightingWorkspaceTab::Animations => 0,
+                },
+                gap_dip: 0.0,
+                states: vec![Default::default(); ws_ids.len()],
+            };
+            for (i, id) in ws_ids.iter().enumerate() {
+                ws_tabs.states[i].hovered = self.hovered_id == Some(id);
+                ws_tabs.states[i].pressed = self.pressed_id == Some(id);
+            }
+            ws_tabs.sync_motion(
+                &mut self.popup_motion,
+                ws_rect,
+                NODE_LIGHTING_WORKSPACE_TABS,
+                Rgba::TRANSPARENT,
+                &ctx.theme,
+                now,
+            );
+        }
     }
 }
 
@@ -5477,6 +5645,8 @@ impl HwViewSurface for KeyboardLightingView {
         self.gallery_search.inner.focused = false;
         self.gallery_search.clear_hovered = false;
         self.hex_input.focused = false;
+        self.anim_rename_index = None;
+        self.anim_rename_box.focused = false;
         self.anim_hold_box.focused = false;
         self.anim_fade_box.focused = false;
         self.hovered_swatch_index = None;
@@ -5832,6 +6002,26 @@ impl HwViewSurface for KeyboardLightingView {
             }
         }
         if self.editor.device_tab == LightingDeviceTab::Keyboard
+            && self.editor.workspace_tab == LightingWorkspaceTab::EffectGallery
+        {
+            let gl = self.gallery_layout(bounds, content_y, ctx);
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1550,
+                "Lighting.GallerySearchBox",
+                ctx.tr(StringKey::Lighting_Search_Effects),
+                UiaControlKind::Edit,
+                to_px(gl.search_rect),
+                true,
+                Some(self.gallery_search.inner.text().to_owned()),
+                None,
+                None,
+                None,
+            );
+        }
+        if self.editor.device_tab == LightingDeviceTab::Keyboard
             && self.editor.workspace_tab == LightingWorkspaceTab::Animations
         {
             let al = self.animations_layout(bounds, content_y);
@@ -6057,25 +6247,12 @@ impl HwViewSurface for KeyboardLightingView {
             ctx.tr(StringKey::Lighting),
         )?;
         // Compact Lighting Settings gear button matching WindowTitleBar close button geometry.
-        let gear_hit = settings_gear_hit_rect(bar);
-        let gear_hovered = self.hovered_id == Some("Lighting.BtnSettings");
-        if gear_hovered {
-            canvas.fill_rect(gear_hit, theme.button_hover)?;
-        }
-        let gear_rect = DipRect::new(
-            gear_hit.center_x() - 8.0,
-            gear_hit.center_y() - 8.0,
-            16.0,
-            16.0,
-        );
-        ThemedIcon::stroke("Lucide.Settings").draw(
+        let _ = super::common::draw_title_bar_settings_gear(
             canvas,
-            gear_rect,
-            if gear_hovered {
-                theme.text_primary
-            } else {
-                theme.text_secondary
-            },
+            bar,
+            self.hovered_id == Some("Lighting.BtnSettings"),
+            false,
+            theme,
         )?;
 
         // Primary device tabs (6 DIP gap) — hidden when only one device is available.
@@ -6096,7 +6273,14 @@ impl HwViewSurface for KeyboardLightingView {
                 dt.states[i].hovered = self.hovered_id == Some(id);
                 dt.states[i].pressed = self.pressed_id == Some(id);
             }
-            dt.draw(canvas, dt_rect, theme, loc)?;
+            dt.draw_with_motion(
+                canvas,
+                dt_rect,
+                theme,
+                loc,
+                &self.popup_motion,
+                NODE_LIGHTING_DEVICE_TABS,
+            )?;
         }
 
         if self.editor.device_tab == LightingDeviceTab::Keyboard {
@@ -6129,7 +6313,15 @@ impl HwViewSurface for KeyboardLightingView {
                 ws_tabs.states[i].pressed = self.pressed_id == Some(id);
             }
             if let Some(ws_rect) = ws_rect_opt {
-                ws_tabs.draw_track_with_icons(canvas, ws_rect, theme, loc, &ws_icons)?;
+                ws_tabs.draw_track_with_icons_with_motion(
+                    canvas,
+                    ws_rect,
+                    theme,
+                    loc,
+                    &ws_icons,
+                    &self.popup_motion,
+                    NODE_LIGHTING_WORKSPACE_TABS,
+                )?;
             }
 
             match self.editor.workspace_tab {
@@ -6194,8 +6386,8 @@ impl HwViewSurface for KeyboardLightingView {
                         badge_w,
                         20.0,
                     );
-                    canvas.fill_rounded_rect(badge_rect, 4.0, theme.elevated_card_bg)?;
-                    canvas.stroke_rounded_rect(badge_rect, 4.0, theme.border_subtle, 1.0)?;
+                    canvas.fill_rounded_rect(badge_rect, RadiiTokens::TELEMETRY_PILL, theme.elevated_card_bg)?;
+                    canvas.stroke_rounded_rect(badge_rect, RadiiTokens::TELEMETRY_PILL, theme.border_subtle, 1.0)?;
                     canvas.draw_text(
                         badge_text,
                         badge_rect,
@@ -6436,6 +6628,21 @@ impl HwViewSurface for KeyboardLightingView {
                                 0x4500,
                             )?;
                         }
+                        let controls_disabled = self.manual_colors_disabled();
+                        let controls_layer = if controls_disabled
+                            && let Some(toggle) = layout.auto_color_row
+                        {
+                            let y = toggle.bottom();
+                            let dim_rect = DipRect::new(
+                                right_card.x,
+                                y,
+                                right_card.width,
+                                (right_card.bottom() - y).max(0.0),
+                            );
+                            canvas.push_opacity_layer(dim_rect, 0.36)
+                        } else {
+                            false
+                        };
                         if let Some(wr) = layout.wheel_rect {
                             self.color_wheel.draw(canvas, wr, theme)?;
                         }
@@ -6470,39 +6677,14 @@ impl HwViewSurface for KeyboardLightingView {
                                 &self.color_wheel,
                             )?;
                         }
-                    }
-
-                    if self.manual_colors_disabled()
-                        && let (Some(card), Some(toggle)) =
-                            (layout.right_card, layout.auto_color_row)
-                    {
-                        let y = toggle.bottom();
-                        canvas.fill_rect(
-                            DipRect::new(card.x, y, card.width, card.bottom() - y - RadiiTokens::CARD),
-                            theme.card_bg.with_alpha(164),
-                        )?;
-                        canvas.fill_rounded_rect(
-                            DipRect::new(
-                                card.x,
-                                card.bottom() - RadiiTokens::CARD * 2.0,
-                                card.width,
-                                RadiiTokens::CARD * 2.0,
-                            ),
-                            RadiiTokens::CARD,
-                            theme.card_bg.with_alpha(164),
-                        )?;
+                        if controls_layer {
+                            canvas.pop_opacity_layer();
+                        }
                     }
 
                     // Draw open dropdown popups LAST so they layer cleanly above all cards.
                     if self.effect_popup_open {
-                        let popup = preysense_ui::controls::DropdownPopup::compute(
-                            layout.effect_combo,
-                            bounds,
-                            SpacingTokens::TITLE_BAR_HEIGHT,
-                            layout.effect_combo.width.max(180.0),
-                            effect_items.len(),
-                            self.effect_popup_scroll_y,
-                        );
+                        let popup = self.effect_popup(&layout, bounds, &effect_items);
                         let progress = self.popup_motion.popup_progress(0x3300, true);
                         popup.draw_animated(
                             canvas,
@@ -6574,12 +6756,14 @@ impl HwViewSurface for KeyboardLightingView {
                     } else if self.overlay_settings_popup_open
                         && let Some(pop) = layout.overlay_settings_popup
                     {
-                        canvas.fill_rounded_rect(pop, RadiiTokens::POPUP, theme.popup_bg)?;
-                        canvas.stroke_rounded_rect(
+                        preysense_ui::controls::DropdownPopup::draw_shadow(
+                            canvas, pop, theme, 1.0,
+                        )?;
+                        preysense_ui::controls::DropdownPopup::draw_surface(
+                            canvas,
                             pop,
-                            RadiiTokens::POPUP,
+                            theme.popup_bg,
                             theme.popup_border,
-                            1.0,
                         )?;
                         if let Some(auto_r) = layout.overlay_auto_row {
                             let ov_auto_only = self.active_overlay_color_caps().auto_only;
@@ -6672,7 +6856,7 @@ impl HwViewSurface for KeyboardLightingView {
                                 );
                                 canvas.fill_rounded_rect(
                                     veil,
-                                    RadiiTokens::CONTROL,
+                                    (RadiiTokens::POPUP - 4.0).max(2.0),
                                     theme.popup_bg.with_alpha(0x96),
                                 )?;
                             }
@@ -6979,39 +7163,62 @@ impl HwViewSurface for KeyboardLightingView {
                             menu.apply_btn.width,
                             menu.apply_btn.height,
                         );
-                        let alpha = (progress * 255.0).round().clamp(0.0, 255.0) as u8;
-                        canvas.fill_rounded_rect(
-                            panel,
-                            RadiiTokens::POPUP,
-                            theme.popup_bg.with_alpha(((theme.popup_bg.a as u16 * alpha as u16) / 255) as u8),
-                        )?;
-                        canvas.stroke_rounded_rect(
-                            panel,
-                            RadiiTokens::POPUP,
-                            theme.popup_border.with_alpha(((theme.popup_border.a as u16 * alpha as u16) / 255) as u8),
-                            1.0,
-                        )?;
-                        let cap_fmt = TextFormatKey::new(
-                            TypographyTokens::FONT_FAMILY,
-                            TypographyTokens::FONT_SIZE_CAPTION,
-                            TextWeight::Medium,
-                            loc,
-                        )
-                        .with_align(TextAlign::Leading, VerticalAlign::Center)
-                        .with_ellipsis(true);
-                        self.gallery_anim_custom_ms_box.draw(
-                            canvas,
-                            custom_box,
-                            theme,
-                            loc,
-                        )?;
-                        canvas.draw_text("ms", unit_rect, &cap_fmt, theme.text_muted.with_alpha(alpha), None)?;
-                        let mut apply_btn = Button::primary("");
-                        apply_btn.icon_key = Some("Lucide.Check");
-                        apply_btn.automation_id = "Lighting.GalleryAnimApply".to_string();
-                        apply_btn.state.hovered = self.hovered_id == Some("Lighting.GalleryAnimApply");
-                        apply_btn.state.pressed = self.pressed_id == Some("Lighting.GalleryAnimApply");
-                        apply_btn.draw(canvas, apply_btn_rect, theme, loc)?;
+                        let animated = progress < 0.999;
+                        let layered = if animated {
+                            let layer_r = DipRect::new(
+                                panel.x - 8.0,
+                                panel.y - 6.0,
+                                panel.width + 16.0,
+                                panel.height + 18.0,
+                            );
+                            canvas.push_opacity_layer(layer_r, progress)
+                        } else {
+                            false
+                        };
+                        let alpha = if layered || !animated {
+                            255
+                        } else {
+                            (progress * 255.0).round().clamp(0.0, 255.0) as u8
+                        };
+                        let res = (|| -> Result<(), RenderError> {
+                            preysense_ui::controls::DropdownPopup::draw_shadow(
+                                canvas,
+                                panel,
+                                theme,
+                                if layered || !animated { 1.0 } else { progress },
+                            )?;
+                            preysense_ui::controls::DropdownPopup::draw_surface(
+                                canvas,
+                                panel,
+                                theme.popup_bg.with_alpha(((theme.popup_bg.a as u16 * alpha as u16) / 255) as u8),
+                                theme.popup_border.with_alpha(((theme.popup_border.a as u16 * alpha as u16) / 255) as u8),
+                            )?;
+                            let cap_fmt = TextFormatKey::new(
+                                TypographyTokens::FONT_FAMILY,
+                                TypographyTokens::FONT_SIZE_CAPTION,
+                                TextWeight::Medium,
+                                loc,
+                            )
+                            .with_align(TextAlign::Leading, VerticalAlign::Center)
+                            .with_ellipsis(true);
+                            self.gallery_anim_custom_ms_box.draw(
+                                canvas,
+                                custom_box,
+                                theme,
+                                loc,
+                            )?;
+                            canvas.draw_text("ms", unit_rect, &cap_fmt, theme.text_muted.with_alpha(alpha), None)?;
+                            let mut apply_btn = Button::primary("");
+                            apply_btn.icon_key = Some("Lucide.Check");
+                            apply_btn.automation_id = "Lighting.GalleryAnimApply".to_string();
+                            apply_btn.state.hovered = self.hovered_id == Some("Lighting.GalleryAnimApply");
+                            apply_btn.state.pressed = self.pressed_id == Some("Lighting.GalleryAnimApply");
+                            apply_btn.draw(canvas, apply_btn_rect, theme, loc)
+                        })();
+                        if layered {
+                            canvas.pop_opacity_layer();
+                        }
+                        res?;
                     }
                 }
                 LightingWorkspaceTab::Animations => {
@@ -7019,58 +7226,29 @@ impl HwViewSurface for KeyboardLightingView {
 
                     // (1) Document toolbar card (Document selector, + New, ...)
                     canvas.fill_rounded_rect(al.doc_card, RadiiTokens::CARD, theme.card_bg)?;
-                    let doc_bg = if self.hovered_id == Some("Lighting.AnimPicker") {
-                        theme.button_hover
+                    if self.anim_rename_index.is_some() {
+                        self.anim_rename_box.draw(canvas, al.doc_combo, theme, loc)?;
                     } else {
-                        theme.input_bg
-                    };
-                    canvas.fill_rounded_rect(al.doc_combo, RadiiTokens::CONTROL, doc_bg)?;
-                    canvas.stroke_rounded_rect(
-                        al.doc_combo,
-                        RadiiTokens::CONTROL,
-                        if self.anim_picker_open {
-                            theme.accent
-                        } else {
-                            theme.border_subtle
-                        },
-                        1.0,
-                    )?;
-                    let doc_fmt = TextFormatKey::new(
-                        TypographyTokens::FONT_FAMILY,
-                        TypographyTokens::FONT_SIZE_CONTROL,
-                        TextWeight::Medium,
-                        loc,
-                    )
-                    .with_align(TextAlign::Leading, VerticalAlign::Center)
-                    .with_ellipsis(true);
-                    let doc_label =
-                        if self.editor.frames.is_empty() && self.animation_documents.is_empty() {
-                            "Custom Animation"
-                        } else {
-                            self.active_animation_name()
-                        };
-                    canvas.draw_text(
-                        doc_label,
-                        DipRect::new(
-                            al.doc_combo.x + 10.0,
-                            al.doc_combo.y,
-                            (al.doc_combo.width - 32.0).max(0.0),
-                            al.doc_combo.height,
-                        ),
-                        &doc_fmt,
-                        theme.text_primary,
-                        None,
-                    )?;
-                    ThemedIcon::stroke("Lucide.ChevronDown").draw(
-                        canvas,
-                        DipRect::new(
-                            al.doc_combo.right() - 20.0,
-                            al.doc_combo.center_y() - 6.0,
-                            12.0,
-                            12.0,
-                        ),
-                        theme.text_secondary,
-                    )?;
+                        let doc_label =
+                            if self.editor.frames.is_empty() && self.animation_documents.is_empty() {
+                                "Custom Animation"
+                            } else {
+                                self.active_animation_name()
+                            };
+                        preysense_ui::controls::draw_dropdown_trigger(
+                            canvas,
+                            al.doc_combo,
+                            doc_label,
+                            self.anim_picker_open,
+                            InteractionState {
+                                hovered: self.hovered_id == Some("Lighting.AnimPicker"),
+                                ..Default::default()
+                            },
+                            theme,
+                            loc,
+                            None,
+                        )?;
+                    }
 
                     let mut doc_new = Button::primary(ctx.tr(StringKey::Lighting_Anim_New));
                     doc_new.icon_key = Some("Lucide.Plus");
@@ -7583,7 +7761,7 @@ impl HwViewSurface for KeyboardLightingView {
                         )?;
                     } else if self.anim_doc_menu_open {
                         let items = vec![
-                            "Rename".to_string(),
+                            ctx.tr(StringKey::Lighting_Anim_Rename).to_string(),
                             ctx.tr(StringKey::Lighting_Anim_Duplicate).to_string(),
                             ctx.tr(StringKey::Import).to_string(),
                             ctx.tr(StringKey::Export).to_string(),
@@ -8008,11 +8186,14 @@ impl HwViewSurface for KeyboardLightingView {
                 .gallery_layout(bounds, content_top, ctx)
                 .search_rect
                 .contains(pt),
-            LightingWorkspaceTab::Animations if !self.editor.frames.is_empty() => {
+            LightingWorkspaceTab::Animations => {
                 let al = self.animations_layout(bounds, content_top);
-                al.hold_box.contains(pt) || al.fade_box.contains(pt) || al.brush_hex.contains(pt)
+                (self.anim_rename_index.is_some() && al.doc_combo.contains(pt))
+                    || (!self.editor.frames.is_empty()
+                        && (al.hold_box.contains(pt)
+                            || al.fade_box.contains(pt)
+                            || al.brush_hex.contains(pt)))
             }
-            _ => false,
         }
     }
 
@@ -8244,15 +8425,12 @@ impl HwViewSurface for KeyboardLightingView {
         // Open dropdown popup hover takes precedence.
         if self.effect_popup_open {
             let layout = self.lighting_card_layout(bounds, content_top);
-            let count = self.effect_choices().len();
-            let popup = preysense_ui::controls::DropdownPopup::compute(
-                layout.effect_combo,
-                bounds,
-                SpacingTokens::TITLE_BAR_HEIGHT,
-                layout.effect_combo.width.max(180.0),
-                count,
-                self.effect_popup_scroll_y,
-            );
+            let labels: Vec<String> = self
+                .effect_choices()
+                .iter()
+                .map(|(_, label, _)| label.clone())
+                .collect();
+            let popup = self.effect_popup(&layout, bounds, &labels);
             let next_idx = popup.hit(pt);
             if next_idx != self.hovered_popup_index {
                 self.hovered_popup_index = next_idx;
@@ -8519,7 +8697,7 @@ impl HwViewSurface for KeyboardLightingView {
                     let ws_tabs = SegmentedTabs {
                         labels: vec![String::new(); ws_ids.len()],
                         selected_index: 0,
-                        gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
+                        gap_dip: 0.0,
                         states: vec![Default::default(); ws_ids.len()],
                     };
                     for (rect, &id) in ws_tabs.segment_rects(ws_rect).into_iter().zip(ws_ids) {
@@ -8773,6 +8951,7 @@ impl HwViewSurface for KeyboardLightingView {
             || prev_add_sw_hover != self.hovered_add_swatch
             || sec_preview_changed;
         self.hovered_id = next_hover;
+        self.sync_tab_motions(bounds, ctx);
         changed
     }
 
@@ -8910,6 +9089,16 @@ impl HwViewSurface for KeyboardLightingView {
                 self.overlay_hex_input.focused = false;
             }
         }
+        if self.anim_rename_index.is_some() {
+            let al = self.animations_layout(bounds, content_top);
+            if al.doc_combo.contains(pt) {
+                self.anim_rename_box.focused = true;
+                self.anim_rename_box
+                    .handle_pointer_down(al.doc_combo, pt, is_shift_held());
+                return true;
+            }
+            let _ = self.commit_inline_rename_animation();
+        }
         if self.anim_hold_box.focused || self.anim_fade_box.focused {
             let al = self.animations_layout(bounds, content_top);
             let same_hold = self.anim_hold_box.focused && al.hold_box.contains(pt);
@@ -8924,15 +9113,12 @@ impl HwViewSurface for KeyboardLightingView {
         // 1. Handle open dropdown popups first so clicks layer cleanly above cards.
         if self.effect_popup_open {
             let layout = self.lighting_card_layout(bounds, content_top);
-            let count = self.effect_choices().len();
-            let popup = preysense_ui::controls::DropdownPopup::compute(
-                layout.effect_combo,
-                bounds,
-                SpacingTokens::TITLE_BAR_HEIGHT,
-                layout.effect_combo.width.max(180.0),
-                count,
-                self.effect_popup_scroll_y,
-            );
+            let labels: Vec<String> = self
+                .effect_choices()
+                .iter()
+                .map(|(_, label, _)| label.clone())
+                .collect();
+            let popup = self.effect_popup(&layout, bounds, &labels);
             if let Some(idx) = popup.hit(pt) {
                 self.select_effect_by_index(idx);
             } else {
@@ -9192,11 +9378,7 @@ impl HwViewSurface for KeyboardLightingView {
                 } else if was_doc_menu {
                     match idx {
                         0 if !self.animation_documents.is_empty() => {
-                            self.pending_actions
-                                .push(HwViewAction::RequestRenameAnimation {
-                                    index: self.selected_animation_index,
-                                    current_name: self.active_animation_name().to_string(),
-                                });
+                            self.begin_inline_rename_animation();
                         }
                         1 if !self.editor.frames.is_empty() => {
                             let base_name = format!("{} Copy", self.active_animation_name());
@@ -9302,6 +9484,7 @@ impl HwViewSurface for KeyboardLightingView {
             {
                 if rect.contains(pt) {
                     self.select_device_tab(tab);
+                    self.sync_tab_motions(bounds, ctx);
                     return true;
                 }
             }
@@ -9416,12 +9599,13 @@ impl HwViewSurface for KeyboardLightingView {
             let ws_tabs = SegmentedTabs {
                 labels: vec![String::new(); ws_targets.len()],
                 selected_index: 0,
-                gap_dip: SpacingTokens::SEGMENTED_TAB_GAP,
+                gap_dip: 0.0,
                 states: vec![Default::default(); ws_targets.len()],
             };
             for (rect, &tab) in ws_tabs.segment_rects(ws_rect).into_iter().zip(ws_targets) {
                 if rect.contains(pt) {
                     self.select_workspace_tab(tab);
+                    self.sync_tab_motions(bounds, ctx);
                     return true;
                 }
             }
@@ -10075,14 +10259,12 @@ impl HwViewSurface for KeyboardLightingView {
         if self.effect_popup_open {
             let (_, _, _, content_top) = self.nav_geometry(bounds);
             let layout = self.lighting_card_layout(bounds, content_top);
-            let popup = preysense_ui::controls::DropdownPopup::compute(
-                layout.effect_combo,
-                bounds,
-                SpacingTokens::TITLE_BAR_HEIGHT,
-                layout.effect_combo.width.max(180.0),
-                self.effect_choices().len(),
-                self.effect_popup_scroll_y,
-            );
+            let labels: Vec<String> = self
+                .effect_choices()
+                .iter()
+                .map(|(_, label, _)| label.clone())
+                .collect();
+            let popup = self.effect_popup(&layout, bounds, &labels);
             if popup.rect.contains(pt) && popup.max_scroll() > 0.5 {
                 let next = (self.effect_popup_scroll_y - delta_notches * popup.item_height * 2.0)
                     .clamp(0.0, popup.max_scroll());
@@ -10253,12 +10435,6 @@ impl HwViewSurface for KeyboardLightingView {
                     self.overlay_hex_input.focused = false;
                     true
                 }
-                0x1B => {
-                    self.overlay_hex_input
-                        .set_text(self.overlay_color.to_rgb_hex());
-                    self.overlay_hex_input.focused = false;
-                    true
-                }
                 _ => self.overlay_hex_input.handle_hex_key_down(vk, ctrl, shift),
             };
         }
@@ -10268,32 +10444,10 @@ impl HwViewSurface for KeyboardLightingView {
                     let _ = self.commit_gallery_anim_custom_ms();
                     true
                 }
-                0x1B => {
-                    self.close_all_popups();
-                    true
-                }
                 _ => self
                     .gallery_anim_custom_ms_box
                     .handle_key_down(vk, ctrl, shift),
             };
-        }
-        if vk == 0x1B
-            && (self.effect_popup_open
-                || self.preset_popup_open
-                || self.direction_popup_open
-                || self.typing_overlay_popup_open
-                || self.overlay_settings_popup_open
-                || self.gallery_anim_menu_open
-                || self.secondary_mode_popup_open
-                || self.secondary_direction_popup_open
-                || self.anim_picker_open
-                || self.anim_doc_menu_open
-                || self.anim_frame_menu_open
-                || self.anim_music_popup_open
-                || self.anim_typing_popup_open)
-        {
-            self.close_all_popups();
-            return true;
         }
         if self.hex_input.focused {
             return match vk {
@@ -10302,14 +10456,22 @@ impl HwViewSurface for KeyboardLightingView {
                     self.hex_input.focused = false;
                     true
                 }
-                0x1B => {
-                    self.hex_input
-                        .set_text(self.current_wheel_color().to_rgb_hex());
-                    self.hex_input.focused = false;
-                    true
-                }
                 _ => self.hex_input.handle_hex_key_down(vk, ctrl, shift),
             };
+        }
+        if self.anim_rename_index.is_some() && self.anim_rename_box.focused {
+            return match vk {
+                0x0D => {
+                    let _ = self.commit_inline_rename_animation();
+                    true
+                }
+                _ => self.anim_rename_box.handle_key_down(vk, ctrl, shift),
+            };
+        }
+        if self.anim_rename_index.is_some() && vk == 0x1b {
+            self.anim_rename_index = None;
+            self.anim_rename_box.focused = false;
+            return true;
         }
         if self.anim_hold_box.focused || self.anim_fade_box.focused {
             return match vk {
@@ -10317,12 +10479,6 @@ impl HwViewSurface for KeyboardLightingView {
                     let _ = self.commit_anim_timing_boxes();
                     self.anim_hold_box.focused = false;
                     self.anim_fade_box.focused = false;
-                    true
-                }
-                0x1B => {
-                    self.anim_hold_box.focused = false;
-                    self.anim_fade_box.focused = false;
-                    self.sync_selected_frame_to_canvas_and_boxes();
                     true
                 }
                 _ => {
@@ -10343,15 +10499,6 @@ impl HwViewSurface for KeyboardLightingView {
                 return true;
             }
             if self.gallery_search.inner.focused {
-                if vk == 0x1B {
-                    if !self.gallery_search.inner.text().is_empty() {
-                        self.gallery_search.inner.clear();
-                        self.reset_gallery_scroll_to_top();
-                    } else {
-                        self.gallery_search.inner.focused = false;
-                    }
-                    return true;
-                }
                 if vk == 0x08 && ctrl {
                     self.gallery_search.inner.clear();
                     self.reset_gallery_scroll_to_top();
@@ -10414,6 +10561,10 @@ impl HwViewSurface for KeyboardLightingView {
         }
         if self.hex_input.focused {
             return self.hex_input.handle_hex_char(ch);
+        }
+        if self.anim_rename_index.is_some() && self.anim_rename_box.focused {
+            self.anim_rename_box.insert_char(ch);
+            return true;
         }
         if self.anim_hold_box.focused || self.anim_fade_box.focused {
             let bx = if self.anim_hold_box.focused {
@@ -10821,10 +10972,10 @@ fn draw_dropdown_popup_with_disabled(
             popup, p, false,
         ));
         let layer_rect = DipRect::new(
-            popup.x - 4.0,
-            popup.y - 4.0,
-            popup.width + 8.0,
-            popup.height + 8.0,
+            popup.x - 8.0,
+            popup.y - 6.0,
+            popup.width + 16.0,
+            popup.height + 18.0,
         );
         canvas.push_opacity_layer(layer_rect, p)
     } else {
@@ -11985,9 +12136,15 @@ mod tests {
         assert_eq!(frame_count, 5);
         assert!(frame_popup.width >= 260.0);
 
-        // Undo/redo follows real editor history across canvas strokes and timing edits, and rename updates the doc.
+        // Undo/redo follows real editor history across canvas strokes and timing edits, and inline rename updates the doc.
         view.add_animation_frame();
         let sel = view.editor.selected_frame;
+        assert!(view.begin_inline_rename_animation());
+        assert_eq!(view.anim_rename_index, Some(0));
+        assert!(view.handle_char('X'));
+        assert!(view.handle_key_down(0x0D, &HwViewContext::default()));
+        assert_eq!(view.anim_rename_index, None);
+        assert_eq!(view.active_animation_name(), "X");
         assert!(view.rename_animation_document(0, "My Custom Loop"));
         assert_eq!(view.active_animation_name(), "My Custom Loop");
         view.anim_hold_box.set_text("1500");
@@ -12321,6 +12478,8 @@ mod tests {
         let hex = center(swatch_hex_rect(origin, width));
         assert!(view.wants_text_cursor(hex, bounds, &ctx));
         assert!(view.handle_pointer_down(hex, MouseButton::Left, bounds, &ctx));
+        assert!(view.hex_input.selected_range().is_none());
+        assert!(view.handle_pointer_down(hex, MouseButton::Left, bounds, &ctx));
         for ch in "#aB1234".chars() {
             assert!(view.handle_char(ch));
         }
@@ -12360,9 +12519,10 @@ mod tests {
             }]
         );
         assert!(view.handle_pointer_down(hex, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_down(hex, MouseButton::Left, bounds, &ctx));
         view.handle_char('F');
-        assert!(view.handle_key_down(0x1B, &ctx));
-        assert_eq!(view.hex_input.text(), "#AB1234");
+        assert!(!view.handle_key_down(0x1B, &ctx));
+        assert_eq!(view.hex_input.text(), "F");
         assert!(view.drain_actions().is_empty());
         assert!(view.handle_pointer_down(add, MouseButton::Right, bounds, &ctx));
         view.select_device_tab(bar);
@@ -12549,6 +12709,13 @@ mod tests {
             bounds,
             &ctx,
         ));
+        assert!(view.hex_input.selected_range().is_none());
+        assert!(view.handle_pointer_down(
+            DipPoint::new(hex_r.center_x(), hex_r.center_y()),
+            MouseButton::Left,
+            bounds,
+            &ctx,
+        ));
         for ch in "#123456".chars() {
             assert!(view.handle_char(ch));
         }
@@ -12620,6 +12787,13 @@ mod tests {
         }
 
         // Typing hex + Enter emits SetTypingOverlayColor.
+        assert!(view.handle_pointer_down(
+            DipPoint::new(hex_r.center_x(), hex_r.center_y()),
+            MouseButton::Left,
+            bounds,
+            &ctx,
+        ));
+        assert!(view.overlay_hex_input.selected_range().is_none());
         assert!(view.handle_pointer_down(
             DipPoint::new(hex_r.center_x(), hex_r.center_y()),
             MouseButton::Left,
@@ -13195,5 +13369,35 @@ mod tests {
                 enabled: true,
             }]
         );
+    }
+
+    #[test]
+    fn switching_workspace_tabs_uses_centralized_indicator_animation() {
+        let ctx = HwViewContext::default();
+        let mut view = KeyboardLightingView::new(4, true);
+        view.set_motion_allowed(true);
+        let bounds = DipRect::new(0.0, 0.0, 940.0, view.measure_height_dip(&ctx));
+        view.last_bounds.set(Some(bounds));
+        let (_, _, ws_rect_opt, _) = view.nav_geometry(bounds);
+        let ws_rect = ws_rect_opt.expect("workspace tabs rect");
+        let count = if view.supports_animations() { 3 } else { 2 };
+        let segs = SegmentedTabs {
+            labels: vec![String::new(); count],
+            selected_index: 0,
+            gap_dip: 0.0,
+            states: vec![Default::default(); count],
+        }
+        .segment_rects(ws_rect);
+
+        // First hover/move seeds centralized state without spurious entrance slide.
+        let p0 = DipPoint::new(segs[0].center_x(), segs[0].center_y());
+        view.handle_pointer_move(p0, bounds, &ctx);
+        assert!(view.popup_motion.indicator_x(NODE_LIGHTING_WORKSPACE_TABS).is_none());
+
+        // Switching to Effect Gallery slides indicator smoothly.
+        let p1 = DipPoint::new(segs[1].center_x(), segs[1].center_y());
+        assert!(view.handle_pointer_down(p1, MouseButton::Left, bounds, &ctx));
+        assert_eq!(view.editor.workspace_tab, LightingWorkspaceTab::EffectGallery);
+        assert!(view.popup_motion.indicator_x(NODE_LIGHTING_WORKSPACE_TABS).is_some());
     }
 }

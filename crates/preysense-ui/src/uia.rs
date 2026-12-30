@@ -254,6 +254,43 @@ impl UiaTreeStore {
         self.nodes.get(&id)
     }
 
+    /// Validates that the UIA tree reachable from `root_id` has no missing children,
+    /// no duplicate sibling IDs, no cycles, and consistent `parent_id` back-links.
+    pub fn validate_integrity(&self) -> Result<(), String> {
+        use std::collections::HashSet;
+        if !self.nodes.contains_key(&self.root_id) {
+            return Err(format!("missing root node {}", self.root_id));
+        }
+        let mut seen = HashSet::new();
+        let mut stack = vec![(self.root_id, None::<u64>)];
+        while let Some((id, expected_parent)) = stack.pop() {
+            if !seen.insert(id) {
+                return Err(format!("duplicate/cycle node id {id}"));
+            }
+            let node = self
+                .nodes
+                .get(&id)
+                .ok_or_else(|| format!("missing child node {id}"))?;
+            if node.parent_id != expected_parent {
+                return Err(format!(
+                    "node {id} ({}) parent_id {:?} != expected {:?}",
+                    node.automation_id, node.parent_id, expected_parent
+                ));
+            }
+            let mut local = HashSet::new();
+            for &cid in &node.child_ids {
+                if !local.insert(cid) {
+                    return Err(format!(
+                        "node {id} ({}) has duplicate child id {cid}",
+                        node.automation_id
+                    ));
+                }
+                stack.push((cid, Some(id)));
+            }
+        }
+        Ok(())
+    }
+
     pub fn hit_test_screen(&self, x: f64, y: f64) -> Option<u64> {
         if !x.is_finite() || !y.is_finite() {
             return None;

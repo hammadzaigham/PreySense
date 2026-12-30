@@ -99,7 +99,7 @@ impl AppRuntimeCore {
         }
     }
 
-    fn revert_game_edit(&mut self, previous: GameTuning) {
+    pub(super) fn revert_game_edit(&mut self, previous: GameTuning) {
         if let Some(win) = &self.windows.quick_gaming {
             win.with_view_mut(|v| {
                 if let Some(t) = &mut v.tuning {
@@ -118,7 +118,7 @@ impl AppRuntimeCore {
         self.apply_session_tuning(GameTuning::read(&core_profile_to_config(profile)), false)
     }
 
-    fn current_game_tuning(&self) -> Option<GameTuning> {
+    pub(super) fn current_game_tuning(&self) -> Option<GameTuning> {
         let profile = self.game_session.active_profile()?;
         Some(
             self.session_edit
@@ -133,7 +133,7 @@ impl AppRuntimeCore {
             .is_some_and(|tuning| self.apply_session_tuning(tuning, true))
     }
 
-    fn apply_session_tuning(&mut self, tuning: GameTuning, resume: bool) -> bool {
+    pub(super) fn apply_session_tuning(&mut self, tuning: GameTuning, resume: bool) -> bool {
         let Some(base) = self.game_session.captured_global_config() else {
             return false;
         };
@@ -207,6 +207,8 @@ impl AppRuntimeCore {
             next.pl1 = None;
             next.pl2 = None;
             next.tau = None;
+        } else {
+            next.tau = next.tau.filter(|&t| t > 0);
         }
         let dropped = preysense_core::hardware_runtime::game_limits::GameCpuLimitFields {
             pl1: prev.pl1.is_some() && next.pl1.is_none(),
@@ -622,7 +624,19 @@ impl AppRuntimeCore {
                 raw_mode
             };
             if !self.simulate_mode {
-                let _ = windows_power::apply(mode, None, self.live_mode_power_source());
+                let saved_windows = self.store.read(|cfg| {
+                    let t = &cfg.profiles.mode(mode_config_key(mode)).tuning;
+                    t.apply_windows_power_mode
+                        .then_some(t.windows_power_mode.as_option().copied())
+                        .flatten()
+                });
+                if let Some(win_mode) = saved_windows {
+                    let _ = windows_power::apply(
+                        mode,
+                        Some(win_mode),
+                        self.live_mode_power_source(),
+                    );
+                }
             }
             let request = policy(Overrides::default());
             if self.owns_processor_policy() {

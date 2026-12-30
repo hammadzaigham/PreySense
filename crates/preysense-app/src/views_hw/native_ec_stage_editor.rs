@@ -750,26 +750,10 @@ impl HwViewSurface for NativeEcStageEditorView {
     }
 
     fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
-        if vk == 0x1b {
-            if self.edit.is_none() && self.pressed.is_none() {
-                self.pending_actions
-                    .push(HwViewAction::CloseWindow(self.surface_id()));
-            }
-            self.on_hidden();
-            return true;
-        }
         if !self.has_qualified_table() || self.pressed.is_some() {
             return false;
         }
         let Some(edit) = self.edit.as_ref() else {
-            if matches!(vk, 0x26 | 0x28) {
-                self.select_stage(if vk == 0x26 {
-                    self.selected_index.saturating_sub(1)
-                } else {
-                    self.selected_index + 1
-                });
-                return true;
-            }
             return false;
         };
         if !ctx.can_write_hardware {
@@ -780,7 +764,11 @@ impl HwViewSurface for NativeEcStageEditorView {
         let edit = self.edit.as_mut().expect("focused stage field");
         match vk {
             0x08 => {
-                edit.text.get_or_insert_with(String::new).pop();
+                let text = edit.text.get_or_insert_with(|| edit.initial.to_string());
+                text.pop();
+            }
+            0x1b => {
+                self.edit = None;
             }
             0x26 | 0x28 => {
                 let value = edit
@@ -870,6 +858,21 @@ impl HwViewSurface for NativeEcStageEditorView {
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
         std::mem::take(&mut self.pending_actions)
+    }
+
+    fn cursor_hint(
+        &self,
+        pt: DipPoint,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> Option<preysense_ui::window::CursorKind> {
+        let l = self.layout(bounds);
+        match self.hit(pt, &l, ctx)? {
+            StageHit::Field(_) => Some(preysense_ui::window::CursorKind::IBeam),
+            StageHit::Row(_) | StageHit::Delay | StageHit::Reset | StageHit::Save => {
+                Some(preysense_ui::window::CursorKind::Hand)
+            }
+        }
     }
 
     fn handle_uia_edit(&mut self, id: &str, value: Option<&str>) -> bool {
@@ -1157,8 +1160,8 @@ impl HwViewSurface for NativeEcStageEditorView {
             cols[4].1 + cols[5].1 + cols[6].1 - 16.0,
             16.0,
         );
-        canvas.fill_rounded_rect(cpu_pill, 4.0, theme.card_bg)?;
-        canvas.fill_rounded_rect(gpu_pill, 4.0, theme.card_bg)?;
+        canvas.fill_rounded_rect(cpu_pill, RadiiTokens::TELEMETRY_PILL, theme.card_bg)?;
+        canvas.fill_rounded_rect(gpu_pill, RadiiTokens::TELEMETRY_PILL, theme.card_bg)?;
         canvas.draw_text("CPU", cpu_pill, &group_fmt, theme.text_primary, None)?;
         canvas.draw_text("GPU", gpu_pill, &group_fmt, theme.text_primary, None)?;
 
@@ -1280,10 +1283,15 @@ impl HwViewSurface for NativeEcStageEditorView {
             )?;
 
             let perms = self.stage_permissions(idx);
-            let rise_fg = if !perms.cpu_rise {
-                theme.text_secondary
-            } else {
+            let cpu_rise_fg = if perms.cpu_rise {
                 theme.text_primary
+            } else {
+                theme.text_secondary
+            };
+            let gpu_rise_fg = if perms.gpu_rise {
+                theme.text_primary
+            } else {
+                theme.text_secondary
             };
             let cpu_rpm_fg = if perms.cpu_rpm {
                 theme.text_primary
@@ -1296,7 +1304,7 @@ impl HwViewSurface for NativeEcStageEditorView {
                 theme.text_secondary
             };
             let delay_s = if is_selected && self.pressed == Some(StageHit::Delay) {
-                self.transition_delay_slider.draft_value as u8
+                self.transition_delay_slider.draft_value.round() as u8
             } else {
                 decode_delay_seconds(s.transition_counter_raw)
             };
@@ -1314,10 +1322,10 @@ impl HwViewSurface for NativeEcStageEditorView {
                 }
             };
             let cells: [(usize, String, _); 7] = [
-                (1, fmt_ec_temp(s.cpu_rise_c), rise_fg),
+                (1, fmt_ec_temp(s.cpu_rise_c), cpu_rise_fg),
                 (2, fmt_ec_temp(s.cpu_fall_c), theme.text_secondary),
                 (3, s.cpu_target_rpm.to_string(), cpu_rpm_fg),
-                (4, fmt_ec_temp(s.gpu_rise_c), rise_fg),
+                (4, fmt_ec_temp(s.gpu_rise_c), gpu_rise_fg),
                 (5, fmt_ec_temp(s.gpu_fall_c), theme.text_secondary),
                 (6, s.gpu_target_rpm.to_string(), gpu_rpm_fg),
                 (7, delay_text, theme.text_secondary),
@@ -1530,13 +1538,8 @@ mod tests {
         assert!(
             matches!(v.drain_actions().as_slice(),[HwViewAction::SaveNativeEcStages{custom_cpu_ceiling_rpm:None,custom_gpu_ceiling_rpm:Some(0),stages}] if stages.len()==11)
         );
-        v.handle_key_down(0x1b, &ctx);
-        assert_eq!(
-            v.drain_actions(),
-            [HwViewAction::CloseWindow(
-                WindowSurfaceId::NativeEcStageEditor
-            )]
-        );
+        assert!(!v.handle_key_down(0x1b, &ctx));
+        assert!(v.drain_actions().is_empty());
     }
 
     #[test]

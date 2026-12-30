@@ -272,7 +272,7 @@ fn software_fans_keep_only_the_native_temperature_during_grace() {
 }
 
 #[test]
-fn qualified_ec_temperature_serves_the_fan_loop_without_nvidia_calls() {
+fn ec_gpu_temperature_is_skipped_and_fan_loop_uses_native_nvidia_temperature() {
     let mut f = fixture(NVIDIA_SOURCE, Some(47));
     let guard = f.rt.coordinator().backend().display_return_guard();
     f.demand(DASHBOARD.union(TelemetryDemand::FAN_CONTROLLER));
@@ -280,8 +280,9 @@ fn qualified_ec_temperature_serves_the_fan_loop_without_nvidia_calls() {
 
     let snap = f.poll();
     assert_eq!(snap.gpu.supply, GpuSensorSupply::Available);
-    assert_eq!(snap.gpu.temp_celsius.value, Some(47));
-    assert_eq!(f.nvidia_calls(), (0, 0, 0));
+    assert_eq!(snap.gpu.temp_celsius.value, Some(61));
+    assert_eq!(snap.gpu.power_watts.value, None);
+    assert_eq!(f.nvapi.lock().unwrap().init_calls, 0);
     drop(transition);
     assert!(guard.is_engaged());
 }

@@ -120,7 +120,7 @@ impl AppState {
             next_request_id: 1,
             state_generation: StateGeneration(1),
             dirty: DirtySections::NONE,
-            theme: ApplicationTheme::Graphite,
+            theme: ApplicationTheme::Glass,
             temperature_unit: TemperatureUnit::Celsius,
             active_mode: PowerMode::Balanced,
             active_mux_mode: None,

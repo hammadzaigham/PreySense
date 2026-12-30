@@ -36,7 +36,7 @@ use preysense_overlay::{
 };
 use preysense_ui::controls::{
     Button, ButtonVariant, InteractionState, RectangularSwitch, SegmentedTabs, SettingDropdownRow,
-    SettingSliderRow, SettingSwitchRow, TextBox, ThemedIcon, WindowTitleBar,
+    SettingSliderRow, SettingSwitchRow, TextBox, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{
@@ -74,6 +74,18 @@ const fn to_ui_rgba(c: RgbaColor) -> Rgba {
 fn scale_ui_alpha(c: Rgba, opacity_pct: f32) -> Rgba {
     let pct = opacity_pct.clamp(0.0, 100.0) / 100.0;
     c.with_alpha((f32::from(c.a) * pct).round().clamp(0.0, 255.0) as u8)
+}
+
+#[inline]
+fn scale_bg_ui_alpha(c: Rgba, opacity_pct: f32) -> Rgba {
+    if c.a == 0 {
+        return c;
+    }
+    if opacity_pct >= 100.0 {
+        c.with_alpha(255)
+    } else {
+        scale_ui_alpha(c, opacity_pct)
+    }
 }
 
 /// All 12 canonical `OverlayTheme` values in selector order (used in Custom Grid mode).
@@ -129,14 +141,29 @@ pub(super) struct PopupLayout {
 }
 
 impl PopupLayout {
-    pub(super) fn new(bounds: DipRect, anchor: DipRect, count: usize) -> Self {
-        Self::new_with_scroll(bounds, anchor, count, 0.0)
-    }
-
     pub(super) fn new_with_scroll(
         bounds: DipRect,
         anchor: DipRect,
         count: usize,
+        scroll_y: f32,
+    ) -> Self {
+        Self::new_with_min_width_and_scroll(bounds, anchor, count, anchor.width.max(220.0), scroll_y)
+    }
+
+    pub(super) fn new_with_min_width(
+        bounds: DipRect,
+        anchor: DipRect,
+        count: usize,
+        min_width: f32,
+    ) -> Self {
+        Self::new_with_min_width_and_scroll(bounds, anchor, count, min_width, 0.0)
+    }
+
+    pub(super) fn new_with_min_width_and_scroll(
+        bounds: DipRect,
+        anchor: DipRect,
+        count: usize,
+        min_width: f32,
         scroll_y: f32,
     ) -> Self {
         Self {
@@ -144,7 +171,7 @@ impl PopupLayout {
                 anchor,
                 bounds,
                 SpacingTokens::TITLE_BAR_HEIGHT,
-                anchor.width.max(220.0),
+                min_width,
                 count,
                 scroll_y,
             ),
@@ -1026,11 +1053,9 @@ impl OverlaySettingsView {
         }
         match target {
             Target::Offset(axis) => {
-                let field = &mut self.offset_fields[axis];
-                if !field.focused {
+                if !self.offset_fields[axis].focused {
                     self.offset_before_edit = self.offsets[axis];
-                    field.focus_for_typing();
-                    field.select_all();
+                    self.offset_fields[axis].focus_for_typing();
                 }
             }
             Target::Tab(tab) => {
@@ -1496,7 +1521,7 @@ impl OverlaySettingsView {
 
 impl HwViewSurface for OverlaySettingsView {
     fn surface_id(&self) -> WindowSurfaceId {
-        WindowSurfaceId::OverlaySettings
+        WindowSurfaceId::Metrics
     }
 
     fn title(&self, ctx: &HwViewContext) -> String {
@@ -1544,12 +1569,18 @@ impl HwViewSurface for OverlaySettingsView {
         }
         self.pressed = self.hit(pt, bounds);
         if let Some(Target::Offset(axis)) = self.pressed {
-            if self.offset_fields[axis].focused {
-                let rect = Layout::new(self, bounds).offset_field(axis);
-                return self.offset_fields[axis].handle_pointer_down(rect, pt, super::common::is_shift_held());
+            let rect = Layout::new(self, bounds).offset_field(axis);
+            if self.focused_offset().is_some_and(|cur| cur != axis) {
+                self.finish_offset_edit();
             }
-            self.activate(Target::Offset(axis));
-            return true;
+            if !self.offset_fields[axis].focused {
+                self.offset_before_edit = self.offsets[axis];
+            }
+            return self.offset_fields[axis].handle_pointer_down(
+                rect,
+                pt,
+                super::common::is_shift_held(),
+            );
         }
         let was_editing = self.focused_offset().is_some();
         self.finish_offset_edit();
@@ -1584,7 +1615,9 @@ impl HwViewSurface for OverlaySettingsView {
             self.sync_switch_motions(ctx);
             return true;
         }
-        self.activate(target);
+        if !matches!(target, Target::Offset(_)) {
+            self.activate(target);
+        }
         self.sync_switch_motions(ctx);
         true
     }
@@ -1592,12 +1625,14 @@ impl HwViewSurface for OverlaySettingsView {
     fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
         if let Some(axis) = self.focused_offset() {
             match vk {
-                0x1B => {
-                    self.apply_offset(axis, self.offset_before_edit);
-                    self.finish_offset_edit();
-                }
                 0x0D => self.finish_offset_edit(),
-                0x09 => self.activate(Target::Offset(1 - axis)),
+                0x09 => {
+                    let next = 1 - axis;
+                    self.finish_offset_edit();
+                    self.offset_before_edit = self.offsets[next];
+                    self.offset_fields[next].focus_for_typing();
+                    self.offset_fields[next].select_all();
+                }
                 _ => {
                     let handled = self.offset_fields[axis].handle_key_down(
                         vk, super::common::is_ctrl_held(), super::common::is_shift_held(),
@@ -1608,22 +1643,6 @@ impl HwViewSurface for OverlaySettingsView {
                     return handled;
                 }
             }
-            return true;
-        }
-        if vk == 0x09 && self.tab == Tab::Appearance && self.popup.is_none() {
-            self.activate(Target::Offset(usize::from(super::common::is_shift_held())));
-            return true;
-        }
-        if vk == 0x1B && (self.popup.is_some() || self.pressed.is_some()) {
-            self.dismiss();
-            return true;
-        }
-        if (vk == 0x0D || vk == 0x20)
-            && let Some(target) = self.hover
-            && !matches!(target, Target::Slider(_))
-            && self.is_target_enabled(target)
-        {
-            self.activate(target);
             return true;
         }
         false
@@ -2026,13 +2045,6 @@ impl OverlaySettingsView {
             locale,
         )
         .with_ellipsis(true);
-        let semi_fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_CONTROL,
-            TextWeight::SemiBold,
-            locale,
-        )
-        .with_ellipsis(true);
         let caption = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CAPTION,
@@ -2059,9 +2071,15 @@ impl OverlaySettingsView {
         .with_ellipsis(true);
 
         // 1. Live Preview Well (draws real StudioPreset elements in Studio mode, or classic grid).
-        let well = theme
-            .elevated_card_bg
-            .mix(Rgba::BLACK, if theme.is_light { 0.65 } else { 0.35 });
+        // Use a recessed dark well instead of `.mix(...)` on translucent Glass white tokens, which
+        // previously discarded alpha and turned the well into opaque `#A6A6A6` light gray.
+        let well = if theme.is_glass_active {
+            Rgba::from_rgba(0x0B, 0x0D, 0x12, 0x6E)
+        } else if theme.is_light {
+            theme.window_shell_bg.mix(Rgba::BLACK, 0.72)
+        } else {
+            theme.window_shell_bg.mix(Rgba::BLACK, 0.25)
+        };
         canvas.fill_rounded_rect(layout.preview, RadiiTokens::CARD, well)?;
         canvas.stroke_rounded_rect(layout.preview, RadiiTokens::CARD, theme.border_subtle, 1.0)?;
 
@@ -2127,7 +2145,15 @@ impl OverlaySettingsView {
         for (idx, &tab) in visible_tabs.iter().enumerate() {
             tabs.states[idx] = self.interaction(Target::Tab(tab), true);
         }
-        tabs.draw_track_with_icons(canvas, layout.tabs, theme, locale, &tab_icons)?;
+        tabs.draw_track_with_icons_with_motion(
+            canvas,
+            layout.tabs,
+            theme,
+            locale,
+            &tab_icons,
+            &self.popup_motion,
+            0x3800,
+        )?;
 
         // 3. Scrollable Tab Body Card
         canvas.push_clip(layout.viewport.rect);
@@ -2135,12 +2161,12 @@ impl OverlaySettingsView {
 
         if self.tab == Tab::Appearance {
             if self.is_studio_mode() {
-                canvas.draw_text(
-                    "Studio Palette",
+                super::common::draw_section_heading(
+                    canvas,
                     layout.palette_header,
-                    &semi_fmt,
-                    theme.text_primary,
-                    None,
+                    "Studio Palette",
+                    theme,
+                    locale,
                 )?;
             }
             canvas.draw_text(
@@ -2170,12 +2196,12 @@ impl OverlaySettingsView {
                     (layout.add_slot_btn.x - layout.slots_header.x - graph_label_w - 8.0).max(0.0),
                     layout.slots_header.height,
                 );
-                canvas.draw_text(
-                    ctx.tr(StringKey::Overlay_Metric_Slots),
+                super::common::draw_section_heading(
+                    canvas,
                     title_rect,
-                    &semi_fmt,
-                    theme.text_primary,
-                    None,
+                    ctx.tr(StringKey::Overlay_Metric_Slots),
+                    theme,
+                    locale,
                 )?;
                 if supports_graphs {
                     let graph_label_rect = DipRect::new(
@@ -2423,20 +2449,7 @@ impl OverlaySettingsView {
                         combo.draw(canvas, row, theme, locale)
                     }
                     Dropdown::SlotMetric(index) => {
-                        let fg = if state.disabled {
-                            theme.text_muted
-                        } else {
-                            theme.text_primary
-                        };
-                        let bg = if state.disabled {
-                            theme.disabled_control
-                        } else if state.hovered {
-                            theme.button_hover
-                        } else {
-                            theme.button_main
-                        };
                         let popup_open = self.popup == Some(Dropdown::SlotMetric(index));
-                        canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
                         let selected_label = self
                             .slots
                             .get(index)
@@ -2447,28 +2460,16 @@ impl OverlaySettingsView {
                                 )
                             })
                             .unwrap_or_default();
-                        let text_rect = DipRect::new(
-                            rect.x + 10.0,
-                            rect.y,
-                            (rect.width - 36.0).max(0.0),
-                            rect.height,
-                        );
-                        canvas.draw_text(&selected_label, text_rect, &format, fg, None)?;
-                        let arrow_rect =
-                            DipRect::new(rect.right() - 22.0, rect.center_y() - 6.0, 12.0, 12.0);
-                        let arrow_key = if popup_open {
-                            "Lucide.ChevronUp"
-                        } else {
-                            "Lucide.ChevronDown"
-                        };
-                        let arrow_color = if state.disabled {
-                            theme.text_muted
-                        } else if popup_open {
-                            theme.accent
-                        } else {
-                            theme.text_secondary
-                        };
-                        ThemedIcon::stroke(arrow_key).draw(canvas, arrow_rect, arrow_color)
+                        preysense_ui::controls::draw_dropdown_trigger(
+                            canvas,
+                            rect,
+                            &selected_label,
+                            popup_open,
+                            state,
+                            theme,
+                            locale,
+                            None,
+                        )
                     }
                 },
                 Target::Offset(axis) => {
@@ -2664,14 +2665,16 @@ fn draw_studio_live_preview(
     // 1. Outer rounded HUD panel
     if preset.background && opacity_pct > 0.0 {
         let radius = (preset.corner_radius_dip * zoom).min(draw_w.min(draw_h) * 0.5);
-        let bg = scale_ui_alpha(to_ui_rgba(palette.bg), opacity_pct);
+        let bg = scale_bg_ui_alpha(to_ui_rgba(palette.bg), opacity_pct);
         canvas.fill_rounded_rect(canvas_rect, radius, bg)?;
     }
 
     let font_family: &str = if preset.font_family.eq_ignore_ascii_case("Cascadia Mono") {
         "Cascadia Mono"
+    } else if preset.font_family.eq_ignore_ascii_case("Bahnschrift") {
+        "Bahnschrift"
     } else {
-        TypographyTokens::FONT_FAMILY
+        "Segoe UI"
     };
     let locale = ctx.locale_code();
 
@@ -2691,7 +2694,7 @@ fn draw_studio_live_preview(
                 }
                 let r_rect = DipRect::new(px(*x), py(*y), *w * zoom, *h * zoom);
                 let r = (*radius * zoom).min(r_rect.width.min(r_rect.height) * 0.5);
-                let fill = scale_ui_alpha(to_ui_rgba(palette.color(*color)), opacity_pct);
+                let fill = scale_bg_ui_alpha(to_ui_rgba(palette.color(*color)), opacity_pct);
                 canvas.fill_rounded_rect(r_rect, r, fill)?;
             }
             StudioElement::Line {
@@ -2701,13 +2704,15 @@ fn draw_studio_live_preview(
                 x2,
                 y2,
             } => {
-                canvas.draw_line(
-                    DipPoint::new(px(*x), py(*y)),
-                    DipPoint::new(px(*x2), py(*y2)),
-                    to_ui_rgba(palette.color(*color)),
-                    1.0,
-                    false,
-                )?;
+                if text_opacity_pct > 0.0 {
+                    canvas.draw_line(
+                        DipPoint::new(px(*x), py(*y)),
+                        DipPoint::new(px(*x2), py(*y2)),
+                        scale_ui_alpha(to_ui_rgba(palette.color(*color)), text_opacity_pct),
+                        1.0,
+                        false,
+                    )?;
+                }
             }
             StudioElement::Bar {
                 x,
@@ -2722,7 +2727,8 @@ fn draw_studio_live_preview(
                 let radius = (b_rect.height * 0.5).max(1.0);
                 let track = to_ui_rgba(palette.line).with_alpha(120);
                 canvas.fill_rounded_rect(b_rect, radius, track)?;
-                if let Some(val) = telemetry.value_for(*metric)
+                if text_opacity_pct > 0.0
+                    && let Some(val) = telemetry.value_for(*metric)
                     && *max > 0.0
                 {
                     let frac = (val as f32 / *max).clamp(0.0, 1.0);
@@ -2731,7 +2737,7 @@ fn draw_studio_live_preview(
                         canvas.fill_rounded_rect(
                             DipRect::new(b_rect.x, b_rect.y, fill_w, b_rect.height),
                             radius.min(fill_w * 0.5),
-                            to_ui_rgba(palette.color(*color)),
+                            scale_ui_alpha(to_ui_rgba(palette.color(*color)), text_opacity_pct),
                         )?;
                     }
                 }
@@ -2752,7 +2758,7 @@ fn draw_studio_live_preview(
                     *radius * zoom,
                     (*thickness * zoom).max(1.2),
                     to_ui_rgba(palette.line).with_alpha(110),
-                    to_ui_rgba(palette.color(*color)),
+                    scale_ui_alpha(to_ui_rgba(palette.color(*color)), text_opacity_pct),
                     telemetry.value_for(*metric),
                     *max,
                 )?;
@@ -2771,12 +2777,12 @@ fn draw_studio_live_preview(
             } => {
                 let g_rect = DipRect::new(px(*x), py(*y), *w * zoom, *h * zoom);
                 let radius = (4.0 * zoom).min(g_rect.width.min(g_rect.height) * 0.5);
-                let series_col = to_ui_rgba(palette.color(*color));
+                let series_col = scale_ui_alpha(to_ui_rgba(palette.color(*color)), text_opacity_pct);
                 if *h > 16.0 && opacity_pct > 0.0 {
                     canvas.fill_rounded_rect(
                         g_rect,
                         radius,
-                        scale_ui_alpha(to_ui_rgba(palette.panel), opacity_pct),
+                        scale_bg_ui_alpha(to_ui_rgba(palette.panel), opacity_pct),
                     )?;
                 }
                 let max_pts = (*history_seconds as usize).clamp(2, STUDIO_HISTORY_CAPACITY);
@@ -2832,12 +2838,13 @@ fn draw_studio_live_preview(
                 if let Some(ref_val) = dash_value
                     && ref_val > g_min
                     && ref_val < g_max
+                    && text_opacity_pct > 0.0
                 {
                     let ty = map_y(ref_val);
                     canvas.draw_line(
                         DipPoint::new(g_rect.x, ty),
                         DipPoint::new(g_rect.right(), ty),
-                        to_ui_rgba(palette.muted).with_alpha(165),
+                        scale_ui_alpha(to_ui_rgba(palette.muted).with_alpha(165), text_opacity_pct),
                         1.0,
                         true,
                     )?;
@@ -2877,12 +2884,13 @@ fn draw_studio_live_preview(
                     canvas.fill_ellipse(tip, core_r, core_r, series_col)?;
                 }
                 let label_size = (8.0 * zoom).max(5.5);
-                if g_rect.height >= label_size * 2.4 && g_rect.width >= 100.0 * zoom {
+                if g_rect.height >= label_size * 2.4 && g_rect.width >= 100.0 * zoom && text_opacity_pct > 0.0 {
                     let max_label = match metric {
                         StudioMetricId::FrameMs => format!("{g_max:.0}ms"),
                         _ => format!("{g_max:.0}"),
                     };
-                    let label_color = to_ui_rgba(palette.muted).with_alpha(190);
+                    let label_color =
+                        scale_ui_alpha(to_ui_rgba(palette.muted).with_alpha(190), text_opacity_pct);
                     let right_x = g_rect.right() - (4.0 * zoom).max(2.0);
                     draw_preview_text_element(
                         canvas,
@@ -3576,14 +3584,9 @@ impl Preview {
             )
         };
         let format = |size| {
-            TextFormatKey::new(
-                TypographyTokens::FONT_FAMILY,
-                size,
-                TextWeight::SemiBold,
-                ctx.locale_code(),
-            )
-            .with_align(TextAlign::Center, VerticalAlign::Center)
-            .with_tabular(true)
+            TextFormatKey::new("Bahnschrift", size, TextWeight::Bold, ctx.locale_code())
+                .with_align(TextAlign::Center, VerticalAlign::Center)
+                .with_tabular(true)
         };
         let text = format(BASE_FONT_SIZE * scale * 0.82);
         let color = self.colors[1].with_alpha(self.text_alpha);
@@ -3868,6 +3871,8 @@ mod tests {
         let layout = Layout::new(&view, bounds);
         assert!(layout.offset_field(0).intersect(layout.position_cell(0)).is_none());
         click(&mut view, bounds, layout.offset_field(0));
+        assert!(view.offset_fields[0].selected_range().is_none());
+        click(&mut view, bounds, layout.offset_field(0));
         assert!(view.handle_char('-'));
         view.sync_presets(&prefs);
         assert_eq!(view.offset_fields[0].text(), "-");
@@ -3879,12 +3884,12 @@ mod tests {
         assert!(view.handle_key_down(0x09, &ctx));
         assert!(!view.handle_char('a'));
         assert!(view.handle_char('8'));
-        assert!(view.handle_key_down(0x1B, &ctx));
+        assert!(!view.handle_key_down(0x1B, &ctx));
         assert_eq!(view.drain_actions(), [
             HwViewAction::SetOverlayPositionOffset { x: -3, y: 8 },
-            HwViewAction::SetOverlayPositionOffset { x: -3, y: -7 },
         ]);
-        assert_eq!(view.offset_fields[1].text(), "-7");
+        assert_eq!(view.offset_fields[1].text(), "8");
+        assert!(view.handle_key_down(0x0D, &ctx));
         assert!(!view.handle_char('2'));
     }
 
@@ -4108,6 +4113,9 @@ mod tests {
         let layout = Layout::new(&v, b);
         let theme = layout.combo(&v, Dropdown::Theme);
         click(&mut v, b, theme);
+        let popup_rect = layout.popup(&v, b, Dropdown::Theme).inner().rect;
+        let popup_pt = DipPoint::new(popup_rect.center_x(), popup_rect.center_y());
+        assert!(v.handle_mouse_wheel(popup_pt, -4.0, b, &ctx));
         let item = layout.popup(&v, b, Dropdown::Theme).row(11);
         click(&mut v, b, item);
         let layout = Layout::new(&v, b);

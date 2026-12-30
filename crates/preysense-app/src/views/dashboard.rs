@@ -34,9 +34,8 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, draw_scrollbar_if_needed,
-    draw_section_header, draw_title_bar, draw_wrapped_text,
-    gpu_tile_icon, gpu_tile_label_key, power_mode_icon, power_mode_label_key,
-    title_bar_close_record, vk,
+    draw_section_header, draw_title_bar, draw_wrapped_text, gpu_tile_icon, gpu_tile_label_key,
+    power_mode_icon, power_mode_label_key, push_popup_item_controls, title_bar_close_record,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +93,7 @@ pub struct DashboardSnapshot {
     pub battery_percent: Option<u8>,
     pub battery_power_watts: Option<f64>,
     pub power_source: PowerSourceKind,
+    pub usb_c_pd_active: bool,
     pub battery_state: BatteryCardState,
     pub temperature_unit: TemperatureUnit,
     pub update_available: bool,
@@ -127,6 +127,7 @@ impl Default for DashboardSnapshot {
             battery_percent: None,
             battery_power_watts: None,
             power_source: PowerSourceKind::Unknown,
+            usb_c_pd_active: false,
             battery_state: BatteryCardState::Unavailable,
             temperature_unit: TemperatureUnit::Celsius,
             update_available: false,
@@ -243,6 +244,28 @@ struct DashboardLayout {
 const TRACK_MODE_INDICATOR: u64 = 0x1001;
 const TRACK_GPU_INDICATOR: u64 = 0x1002;
 const DASHBOARD_POPUP_NODE_BASE: u64 = 0x1010;
+const BATTERY_DETAILS_PILL_BG_KEY: &str = "Dashboard.BatteryDetailsPill";
+
+fn battery_card_target_colors(
+    state: InteractionState,
+    theme: &preysense_ui::theme::ThemeTokens,
+) -> (Rgba, Rgba, Rgba) {
+    if state.pressed {
+        (
+            Rgba::lerp_transition(theme.card_bg, theme.button_second, 0.50),
+            theme.button_second,
+            theme.text_primary,
+        )
+    } else if state.hovered {
+        (
+            Rgba::lerp_transition(theme.card_bg, theme.button_hover, 0.35),
+            theme.button_hover,
+            theme.text_primary,
+        )
+    } else {
+        (theme.card_bg, theme.button_main, theme.text_secondary)
+    }
+}
 const POPUP_KEY_REFRESH: usize = 0;
 const POPUP_KEY_DISPLAY: usize = 1;
 
@@ -295,6 +318,7 @@ impl Default for DashboardView {
 
 fn dropdown_popup(
     anchor: DipRect,
+    min_width: f32,
     item_count: usize,
     win_size: DipSize,
     scroll_y: f32,
@@ -303,13 +327,47 @@ fn dropdown_popup(
         anchor,
         DipRect::new(0.0, 0.0, win_size.width, win_size.height),
         SpacingTokens::TITLE_BAR_HEIGHT,
-        anchor.width,
+        min_width,
         item_count,
         scroll_y,
     )
 }
 
 impl DashboardView {
+    fn refresh_popup(&self, layout: &DashboardLayout, win_size: DipSize) -> DropdownPopup {
+        let labels: Vec<String> = self
+            .snapshot
+            .refresh_rates_hz
+            .iter()
+            .map(|hz| format!("{hz} Hz"))
+            .collect();
+        let min_w = layout.refresh_combo_rect.width;
+        let max_w = (win_size.width - 24.0).max(min_w);
+        let width = DropdownPopup::estimate_width(&labels, min_w, max_w);
+        dropdown_popup(
+            layout.refresh_combo_rect,
+            width,
+            labels.len(),
+            win_size,
+            self.popup.scroll_y,
+        )
+    }
+
+    fn display_popup(
+        &self,
+        anchor: DipRect,
+        win_size: DipSize,
+        ctx: &ViewContext,
+    ) -> DropdownPopup {
+        let labels: Vec<String> = (0..self.snapshot.displays.len())
+            .map(|i| self.snapshot.display_label(i, ctx).unwrap_or_default())
+            .collect();
+        let min_w = anchor.width.clamp(120.0, 200.0);
+        let max_w = (win_size.width - 24.0).max(min_w);
+        let width = DropdownPopup::estimate_width(&labels, min_w, max_w);
+        dropdown_popup(anchor, width, labels.len(), win_size, self.popup.scroll_y)
+    }
+
     fn draw_dropdown_popup(
         &self,
         canvas: &mut Canvas<'_>,
@@ -372,16 +430,21 @@ impl DashboardView {
         const ODOM_GPU_RPM: u64 = 4;
         const ODOM_BATT_PCT: u64 = 5;
         const ODOM_BATT_WATTS: u64 = 6;
+        const ODOM_CPU_POWER: u64 = 7;
+        const ODOM_GPU_POWER: u64 = 8;
         let cpu_temp = format_pill_temperature(
             self.snapshot.cpu_temp_c,
             self.snapshot.temperature_unit,
         );
+        let cpu_power_val = self.snapshot.cpu_power_watts.filter(|v| v.is_finite() && *v >= 0.0);
+        let cpu_power = preysense_i18n::format_watts(self.last_locale, cpu_power_val);
         let cpu_rpm = format_rpm(self.snapshot.cpu_rpm);
-        let gpu_temp = format_temperature(
+        let gpu_temp = format_pill_temperature(
             self.snapshot.gpu_temp_c,
             self.snapshot.temperature_unit,
-            false,
         );
+        let gpu_power_val = self.snapshot.gpu_power_watts.filter(|v| v.is_finite() && *v >= 0.0);
+        let gpu_power = preysense_i18n::format_watts(self.last_locale, gpu_power_val);
         let gpu_rpm = format_rpm(self.snapshot.gpu_rpm);
         let batt_pct = self
             .snapshot
@@ -391,6 +454,8 @@ impl DashboardView {
         let batt_watts = format_signed_watts(self.last_locale, self.snapshot.battery_power_watts);
         self.odometer
             .update(ODOM_CPU_TEMP, &cpu_temp, self.snapshot.cpu_temp_c, now);
+        self.odometer
+            .update(ODOM_CPU_POWER, &cpu_power, cpu_power_val, now);
         self.odometer.update(
             ODOM_CPU_RPM,
             &cpu_rpm,
@@ -399,6 +464,8 @@ impl DashboardView {
         );
         self.odometer
             .update(ODOM_GPU_TEMP, &gpu_temp, self.snapshot.gpu_temp_c, now);
+        self.odometer
+            .update(ODOM_GPU_POWER, &gpu_power, gpu_power_val, now);
         self.odometer.update(
             ODOM_GPU_RPM,
             &gpu_rpm,
@@ -519,109 +586,6 @@ impl DashboardView {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_odometer_split_pill(
-        &self,
-        canvas: &mut Canvas<'_>,
-        rect: DipRect,
-        prefix: &str,
-        first_text: &str,
-        first_slot: u64,
-        sep: &str,
-        second_text: &str,
-        second_slot: u64,
-        fg: Rgba,
-        bg: Rgba,
-        ctx: &ViewContext,
-        now: Instant,
-    ) -> Result<(), RenderError> {
-        canvas.fill_rounded_rect(rect, RadiiTokens::TELEMETRY_PILL, bg)?;
-        let fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_CONTROL,
-            TextWeight::Medium,
-            ctx.locale.code(),
-        )
-        .with_tabular(true)
-        .with_align(TextAlign::Leading, VerticalAlign::Center);
-        let inner_w = (rect.width - 12.0).max(0.0);
-        let full = format!("{prefix}{first_text}{sep}{second_text}");
-        let pipe_w = canvas
-            .text_cache_mut()
-            .measure_text("|", &fmt, 4096.0, rect.height, None)?
-            .width;
-        let seg_w = |c: &mut Canvas<'_>, s: &str| -> f32 {
-            if s.is_empty() {
-                return 0.0;
-            }
-            let marked = format!("{s}|");
-            c.text_cache_mut()
-                .measure_text(&marked, &fmt, 4096.0, rect.height, None)
-                .map(|m| (m.width - pipe_w).max(0.0))
-                .unwrap_or(0.0)
-        };
-        let total_w = seg_w(canvas, &full);
-        if total_w > inner_w + 1.0 {
-            let ell = fmt.with_ellipsis(true).with_align(TextAlign::Center, VerticalAlign::Center);
-            return canvas.draw_text(
-                &full,
-                DipRect::new(rect.x + 6.0, rect.y, inner_w, rect.height),
-                &ell,
-                fg,
-                None,
-            );
-        }
-        let mut x = rect.x + (rect.width - total_w) * 0.5;
-        let p_w = seg_w(canvas, prefix);
-        let f_w = seg_w(canvas, first_text);
-        let s_w = seg_w(canvas, sep);
-        let d_w = seg_w(canvas, second_text);
-        if !prefix.is_empty() {
-            canvas.draw_text(
-                prefix,
-                DipRect::new(x, rect.y, p_w + 4.0, rect.height),
-                &fmt,
-                fg,
-                None,
-            )?;
-            x += p_w;
-        }
-        if !first_text.is_empty() {
-            self.odometer.draw_text(
-                canvas,
-                DipRect::new(x, rect.y, f_w, rect.height),
-                first_text,
-                &fmt,
-                fg,
-                first_slot,
-                now,
-            )?;
-            x += f_w;
-        }
-        if !sep.is_empty() {
-            canvas.draw_text(
-                sep,
-                DipRect::new(x, rect.y, s_w + 4.0, rect.height),
-                &fmt,
-                fg,
-                None,
-            )?;
-            x += s_w;
-        }
-        if !second_text.is_empty() {
-            self.odometer.draw_text(
-                canvas,
-                DipRect::new(x, rect.y, d_w, rect.height),
-                second_text,
-                &fmt,
-                fg,
-                second_slot,
-                now,
-            )?;
-        }
-        Ok(())
-    }
-
     pub fn set_snapshot(&mut self, snapshot: DashboardSnapshot) {
         let mode_changed = snapshot.active_mode != self.last_mode;
         let gpu_changed = snapshot.active_gpu_tile != self.last_gpu_tile;
@@ -695,6 +659,37 @@ impl DashboardView {
         duration: std::time::Duration,
         now: Instant,
     ) {
+        if id == ids::BATTERY_DETAILS {
+            let (from_card, from_strip, from_chev) =
+                battery_card_target_colors(prev_state, &ctx.theme);
+            let (to_card, to_strip, to_chev) = battery_card_target_colors(next_state, &ctx.theme);
+            self.motion.start_color(
+                TrackKey::new(hash_control_id(id), AnimatedProperty::Background),
+                from_card,
+                to_card,
+                duration,
+                Easing::EaseOut,
+                now,
+            );
+            let pill_node = hash_control_id(BATTERY_DETAILS_PILL_BG_KEY);
+            self.motion.start_color(
+                TrackKey::new(pill_node, AnimatedProperty::Background),
+                from_strip,
+                to_strip,
+                duration,
+                Easing::EaseOut,
+                now,
+            );
+            self.motion.start_color(
+                TrackKey::new(pill_node, AnimatedProperty::Outline),
+                from_chev,
+                to_chev,
+                duration,
+                Easing::EaseOut,
+                now,
+            );
+            return;
+        }
         let from = tile_target_bg(prev_state, &ctx.theme);
         let to = tile_target_bg(next_state, &ctx.theme);
         self.motion.start_color(
@@ -1152,16 +1147,14 @@ impl NativeView for DashboardView {
         }
 
         if let Some(ar) = layout.auto_refresh_rect {
-            frame.controls.push(
-                ControlRecord::button(
-                    next_id,
-                    "Dashboard.AutoRefresh",
-                    ctx.tr(StringKey::Auto),
-                    ar,
-                    true,
-                )
-                .with_selected(self.snapshot.auto_refresh_enabled),
-            );
+            frame.controls.push(ControlRecord::toggle(
+                next_id,
+                "Dashboard.AutoRefresh",
+                ctx.tr(StringKey::Auto),
+                ar,
+                self.snapshot.auto_refresh_enabled,
+                true,
+            ));
             next_id += 1;
         }
 
@@ -1179,6 +1172,7 @@ impl NativeView for DashboardView {
             !self.snapshot.refresh_rates_hz.is_empty(),
         ));
         next_id += 1;
+        frame.clip_content_controls(layout.scroll_viewport);
 
         let power_text = format_signed_watts(ctx.locale, self.snapshot.battery_power_watts);
         frame.controls.push(ControlRecord::text(
@@ -1186,9 +1180,9 @@ impl NativeView for DashboardView {
             ids::BATTERY_POWER_VALUE,
             ctx.tr(StringKey::Battery_Power),
             DipRect::new(
-                layout.battery_rect.right() - 160.0,
+                layout.battery_rect.right() - 210.0,
                 layout.battery_rect.y + 10.0,
-                130.0,
+                120.0,
                 22.0,
             ),
             Some(power_text),
@@ -1233,48 +1227,35 @@ impl NativeView for DashboardView {
         }
 
         if self.refresh_dropdown_open && !self.snapshot.refresh_rates_hz.is_empty() {
-            let popup = dropdown_popup(
-                layout.refresh_combo_rect,
-                self.snapshot.refresh_rates_hz.len(),
-                win_size,
-                self.popup.scroll_y,
+            let popup = self.refresh_popup(&layout, win_size);
+            let labels: Vec<String> = self
+                .snapshot
+                .refresh_rates_hz
+                .iter()
+                .map(|hz| format!("{hz} Hz"))
+                .collect();
+            push_popup_item_controls(
+                &mut frame,
+                &mut next_id,
+                "Dashboard.RefreshRate",
+                &popup,
+                &labels,
             );
-            let inner = popup.inner_rect();
-            for (i, &hz) in self.snapshot.refresh_rates_hz.iter().enumerate() {
-                if let Some(clipped) = popup.row_rect(i).intersect(inner) {
-                    frame.controls.push(ControlRecord::button(
-                        next_id,
-                        format!("Dashboard.RefreshRate.Item.{i}"),
-                        format!("{hz} Hz"),
-                        clipped,
-                        true,
-                    ));
-                    next_id += 1;
-                }
-            }
         } else if self.display_dropdown_open
             && let Some(dsr) = layout.display_selector_rect
             && self.snapshot.displays.len() > 1
         {
-            let popup = dropdown_popup(
-                dsr,
-                self.snapshot.displays.len(),
-                win_size,
-                self.popup.scroll_y,
+            let popup = self.display_popup(dsr, win_size, ctx);
+            let labels: Vec<String> = (0..self.snapshot.displays.len())
+                .map(|i| self.snapshot.display_label(i, ctx).unwrap_or_default())
+                .collect();
+            push_popup_item_controls(
+                &mut frame,
+                &mut next_id,
+                "Dashboard.DisplaySelector",
+                &popup,
+                &labels,
             );
-            let inner = popup.inner_rect();
-            for i in 0..self.snapshot.displays.len() {
-                if let Some(clipped) = popup.row_rect(i).intersect(inner) {
-                    frame.controls.push(ControlRecord::button(
-                        next_id,
-                        format!("Dashboard.DisplaySelector.Item.{i}"),
-                        self.snapshot.display_label(i, ctx).unwrap_or_default(),
-                        clipped,
-                        true,
-                    ));
-                    next_id += 1;
-                }
-            }
         }
 
         if let Some(idx) = self.focused_index
@@ -1359,7 +1340,7 @@ impl NativeView for DashboardView {
                 canvas,
                 pill_rect,
                 "CPU: ",
-                [(&cpu_temp, 1), (&cpu_power, 5), (&cpu_rpm, 2)],
+                [(&cpu_temp, 1), (&cpu_power, 7), (&cpu_rpm, 2)],
                 " • ",
                 ctx.theme.text_primary,
                 ctx.theme.elevated_card_bg,
@@ -1450,7 +1431,7 @@ impl NativeView for DashboardView {
                     canvas,
                     pill_rect,
                     "GPU: ",
-                    [(&gpu_temp, 3), (&gpu_power, 6), (&gpu_rpm, 4)],
+                    [(&gpu_temp, 3), (&gpu_power, 8), (&gpu_rpm, 4)],
                     " • ",
                     ctx.theme.text_primary,
                     ctx.theme.elevated_card_bg,
@@ -1645,9 +1626,24 @@ impl NativeView for DashboardView {
         scroll_state.content_height = layout.content_height;
         draw_scrollbar_if_needed(canvas, layout.scroll_viewport, scroll_state, ctx)?;
 
-        // Pinned clickable Battery card (no hover tint per design preference)
+        // Pinned clickable Battery card with explicit "Details >" pill (Option 1)
         let br = layout.battery_rect;
-        canvas.fill_rounded_rect(br, RadiiTokens::CARD, ctx.theme.card_bg)?;
+        let batt_state = self.state_for(ids::BATTERY_DETAILS, true);
+        let (card_rest, pill_rest, chev_rest) = battery_card_target_colors(batt_state, &ctx.theme);
+        let card_bg = self
+            .current_bg_override(ids::BATTERY_DETAILS)
+            .unwrap_or(card_rest);
+        let details_pill_bg = self
+            .current_bg_override(BATTERY_DETAILS_PILL_BG_KEY)
+            .unwrap_or(pill_rest);
+        let chev_color = self
+            .motion
+            .current_color(TrackKey::new(
+                hash_control_id(BATTERY_DETAILS_PILL_BG_KEY),
+                AnimatedProperty::Outline,
+            ))
+            .unwrap_or(chev_rest);
+        canvas.fill_rounded_rect(br, RadiiTokens::CARD, card_bg)?;
         let (b_icon, b_color) = self.battery_icon_and_color(ctx);
         let top_y = br.y + SpacingTokens::CARD_PADDING;
         ThemedIcon::stroke(b_icon).draw(
@@ -1700,50 +1696,99 @@ impl NativeView for DashboardView {
             5,
             odom_now,
         )?;
-        let src_label = match self.snapshot.power_source {
-            PowerSourceKind::Ac => ctx.tr(StringKey::Battery_AC),
-            PowerSourceKind::Battery => ctx.tr(StringKey::Battery),
-            PowerSourceKind::Unknown => EM_DASH,
-        };
-        let watts_label = format_signed_watts(ctx.locale, self.snapshot.battery_power_watts);
-        let pill_text = format!("{src_label}  •  {watts_label}");
-        let pill_fmt = TextFormatKey::new(
+        let details_label = ctx.tr(StringKey::Details);
+        let details_fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CONTROL,
             TextWeight::Medium,
             ctx.locale.code(),
         )
-        .with_tabular(true);
-        let pill_text_w = canvas
-            .measure_text(&pill_text, &pill_fmt, 180.0, 22.0, None)
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let details_text_w = canvas
+            .measure_text(details_label, &details_fmt, 120.0, 22.0, None)
             .map(|m| m.width)
-            .unwrap_or(68.0);
-        let pill_w = (pill_text_w + 18.0).clamp(52.0, 180.0);
-        let pill_rect = DipRect::new(br.right() - 36.0 - pill_w, top_y, pill_w, 22.0);
-        let pill_bg = ctx.theme.elevated_card_bg;
-        self.draw_odometer_split_pill(
-            canvas,
-            pill_rect,
-            "",
-            src_label,
-            0,
-            "  •  ",
-            &watts_label,
-            6,
-            b_color,
-            pill_bg,
-            ctx,
-            odom_now,
+            .unwrap_or(38.0);
+        let details_pill_w = details_text_w + 10.0 + 4.0 + 12.0 + 7.0;
+        let details_pill_rect = DipRect::new(
+            br.right() - SpacingTokens::CARD_PADDING - details_pill_w,
+            top_y,
+            details_pill_w,
+            22.0,
+        );
+        canvas.fill_rounded_rect(details_pill_rect, RadiiTokens::CONTROL, details_pill_bg)?;
+        canvas.draw_text(
+            details_label,
+            DipRect::new(details_pill_rect.x + 10.0, top_y, details_text_w + 2.0, 22.0),
+            &details_fmt,
+            ctx.theme.text_primary,
+            None,
         )?;
         ThemedIcon::stroke("Lucide.ChevronRight").draw(
             canvas,
-            DipRect::new(br.right() - 26.0, top_y + 4.0, 14.0, 14.0),
-            ctx.theme.text_muted,
+            DipRect::new(
+                details_pill_rect.right() - 7.0 - 12.0,
+                details_pill_rect.center_y() - 6.0,
+                12.0,
+                12.0,
+            ),
+            chev_color,
+        )?;
+        let src_label = match self.snapshot.power_source {
+            PowerSourceKind::Ac if self.snapshot.usb_c_pd_active => {
+                ctx.tr(StringKey::Power_Source_UsbC)
+            }
+            PowerSourceKind::Ac => ctx.tr(StringKey::Battery_AC),
+            PowerSourceKind::Battery => ctx.tr(StringKey::Battery),
+            PowerSourceKind::Unknown => EM_DASH,
+        };
+        let watts_label = format_signed_watts(ctx.locale, self.snapshot.battery_power_watts);
+        let tel_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Medium,
+            ctx.locale.code(),
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let tel_pipe_w = canvas
+            .text_cache_mut()
+            .measure_text("|", &tel_fmt, 120.0, 22.0, None)?
+            .width;
+        let watts_w = (canvas
+            .text_cache_mut()
+            .measure_text(&format!("{watts_label}|"), &tel_fmt, 120.0, 22.0, None)?
+            .width
+            - tel_pipe_w)
+            .max(0.0);
+        let src_prefix = format!("{src_label} • ");
+        let src_w = (canvas
+            .text_cache_mut()
+            .measure_text(&format!("{src_prefix}|"), &tel_fmt, 160.0, 22.0, None)?
+            .width
+            - tel_pipe_w)
+            .max(0.0);
+        let tel_right = details_pill_rect.x - 10.0;
+        let watts_x = tel_right - watts_w;
+        canvas.draw_text(
+            &src_prefix,
+            DipRect::new(watts_x - src_w, top_y, src_w + 2.0, 22.0),
+            &tel_fmt,
+            ctx.theme.text_secondary,
+            None,
+        )?;
+        self.odometer.draw_text(
+            canvas,
+            DipRect::new(watts_x, top_y, watts_w + 2.0, 22.0),
+            &watts_label,
+            &tel_fmt,
+            ctx.theme.text_secondary,
+            6,
+            odom_now,
         )?;
         let meter_rect = DipRect::new(
             br.x + SpacingTokens::CARD_PADDING,
             br.bottom() - SpacingTokens::CARD_PADDING - 5.0,
-            br.width - SpacingTokens::CARD_PADDING * 2.0,
+            (br.width - SpacingTokens::CARD_PADDING * 2.0).max(0.0),
             5.0,
         );
         let meter_fill = match self.snapshot.battery_state {
@@ -1794,14 +1839,7 @@ impl NativeView for DashboardView {
             .render_target(&self.motion, DASHBOARD_POPUP_NODE_BASE)
         {
             if key == POPUP_KEY_REFRESH && !self.snapshot.refresh_rates_hz.is_empty() {
-                let popup = DropdownPopup::compute(
-                    layout.refresh_combo_rect,
-                    DipRect::new(0.0, 0.0, frame.window_size.width, frame.window_size.height),
-                    SpacingTokens::TITLE_BAR_HEIGHT,
-                    layout.refresh_combo_rect.width,
-                    self.snapshot.refresh_rates_hz.len(),
-                    self.popup.scroll_y,
-                );
+                let popup = self.refresh_popup(&layout, frame.window_size);
                 let items: Vec<(String, String, bool)> = self
                     .snapshot
                     .refresh_rates_hz
@@ -1820,14 +1858,7 @@ impl NativeView for DashboardView {
                 && let Some(dsr) = layout.display_selector_rect
                 && self.snapshot.displays.len() > 1
             {
-                let popup = DropdownPopup::compute(
-                    dsr,
-                    DipRect::new(0.0, 0.0, frame.window_size.width, frame.window_size.height),
-                    SpacingTokens::TITLE_BAR_HEIGHT,
-                    dsr.width,
-                    self.snapshot.displays.len(),
-                    self.popup.scroll_y,
-                );
+                let popup = self.display_popup(dsr, frame.window_size, ctx);
                 let items: Vec<(String, String, bool)> = (0..self.snapshot.displays.len())
                     .map(|i| {
                         (
@@ -1882,29 +1913,12 @@ impl NativeView for DashboardView {
         if self.has_open_popup() {
             let (_, layout) = self.compute_layout(ctx, ctx.max_work_height_dip);
             let hovered = if self.refresh_dropdown_open {
-                let count = self.snapshot.refresh_rates_hz.len();
-                let popup = DropdownPopup::compute(
-                    layout.refresh_combo_rect,
-                    DipRect::new(0.0, 0.0, frame.window_size.width, frame.window_size.height),
-                    SpacingTokens::TITLE_BAR_HEIGHT,
-                    layout.refresh_combo_rect.width,
-                    count,
-                    0.0,
-                );
-                popup.hit(pt)
+                self.refresh_popup(&layout, frame.window_size).hit(pt)
             } else if self.display_dropdown_open {
-                let count = self.snapshot.displays.len();
-                let popup = DropdownPopup::compute(
-                    layout
-                        .display_selector_rect
-                        .unwrap_or(layout.refresh_combo_rect),
-                    DipRect::new(0.0, 0.0, frame.window_size.width, frame.window_size.height),
-                    SpacingTokens::TITLE_BAR_HEIGHT,
-                    layout.display_selector_rect.map_or(160.0, |r| r.width),
-                    count,
-                    0.0,
-                );
-                popup.hit(pt)
+                let anchor = layout
+                    .display_selector_rect
+                    .unwrap_or(layout.refresh_combo_rect);
+                self.display_popup(anchor, frame.window_size, ctx).hit(pt)
             } else {
                 None
             };
@@ -1920,9 +1934,7 @@ impl NativeView for DashboardView {
             let now = Instant::now();
             let prev = self.hovered_id.clone();
             self.hovered_id = next.clone();
-            if let Some(ref prev_id) = prev
-                && prev_id != ids::BATTERY_DETAILS
-            {
+            if let Some(ref prev_id) = prev {
                 let prev_state = InteractionState {
                     hovered: true,
                     pressed: self.pressed_id.as_deref() == Some(prev_id.as_str()),
@@ -1931,9 +1943,7 @@ impl NativeView for DashboardView {
                 let next_state = self.state_for(prev_id, true);
                 self.animate_control_bg(prev_id, prev_state, next_state, ctx, DURATION_HOVER, now);
             }
-            if let Some(ref new_id) = next
-                && new_id != ids::BATTERY_DETAILS
-            {
+            if let Some(ref new_id) = next {
                 let prev_state = InteractionState {
                     hovered: false,
                     pressed: self.pressed_id.as_deref() == Some(new_id.as_str()),
@@ -1942,8 +1952,7 @@ impl NativeView for DashboardView {
                 let next_state = self.state_for(new_id, true);
                 self.animate_control_bg(new_id, prev_state, next_state, ctx, DURATION_HOVER, now);
             }
-            prev.as_deref() != Some(ids::BATTERY_DETAILS)
-                || next.as_deref() != Some(ids::BATTERY_DETAILS)
+            true
         } else {
             false
         }
@@ -1964,9 +1973,7 @@ impl NativeView for DashboardView {
             .hit_control(pt)
             .filter(|c| c.is_enabled)
             .map(|c| c.automation_id.clone());
-        if let Some(ref id) = hit_id
-            && id != ids::BATTERY_DETAILS
-        {
+        if let Some(ref id) = hit_id {
             let prev_state = self.state_for(id, true);
             let next_state = InteractionState {
                 pressed: true,
@@ -1993,9 +2000,7 @@ impl NativeView for DashboardView {
     ) -> Vec<ViewAction> {
         self.sync_motion_allowed(ctx);
         let pressed = self.pressed_id.take();
-        if let Some(ref id) = pressed
-            && id != ids::BATTERY_DETAILS
-        {
+        if let Some(ref id) = pressed {
             let prev_state = InteractionState {
                 pressed: true,
                 ..self.state_for(id, true)
@@ -2117,12 +2122,7 @@ impl NativeView for DashboardView {
     fn handle_mouse_wheel(&mut self, pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
         if self.refresh_dropdown_open && !self.snapshot.refresh_rates_hz.is_empty() {
             let (win_size, layout) = self.compute_layout(ctx, ctx.max_work_height_dip);
-            let popup = dropdown_popup(
-                layout.refresh_combo_rect,
-                self.snapshot.refresh_rates_hz.len(),
-                win_size,
-                self.popup.scroll_y,
-            );
+            let popup = self.refresh_popup(&layout, win_size);
             if popup.rect.contains(pt) && popup.max_scroll() > 0.5 {
                 return self.popup.scroll_by(&popup, delta_notches);
             }
@@ -2135,12 +2135,7 @@ impl NativeView for DashboardView {
         if self.display_dropdown_open && self.snapshot.displays.len() > 1 {
             let (win_size, layout) = self.compute_layout(ctx, ctx.max_work_height_dip);
             if let Some(dsr) = layout.display_selector_rect {
-                let popup = dropdown_popup(
-                    dsr,
-                    self.snapshot.displays.len(),
-                    win_size,
-                    self.popup.scroll_y,
-                );
+                let popup = self.display_popup(dsr, win_size, ctx);
                 if popup.rect.contains(pt) && popup.max_scroll() > 0.5 {
                     return self.popup.scroll_by(&popup, delta_notches);
                 }
@@ -2155,126 +2150,8 @@ impl NativeView for DashboardView {
         frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, key: u16, ctx: &ViewContext) -> Vec<ViewAction> {
-        self.sync_motion_allowed(ctx);
-        if self.refresh_dropdown_open && !self.snapshot.refresh_rates_hz.is_empty() {
-            let count = self.snapshot.refresh_rates_hz.len();
-            let sel = self
-                .snapshot
-                .selected_refresh_rate_hz
-                .and_then(|hz| self.snapshot.refresh_rates_hz.iter().position(|&r| r == hz))
-                .unwrap_or(0);
-            let cur = self.popup.hovered_index.unwrap_or(sel);
-            match key {
-                vk::ESCAPE => {
-                    self.refresh_dropdown_open = false;
-                    self.popup
-                        .dismiss(&mut self.motion, DASHBOARD_POPUP_NODE_BASE, Instant::now());
-                    return Vec::new();
-                }
-                vk::UP => {
-                    self.popup.hovered_index = Some(cur.saturating_sub(1));
-                    return Vec::new();
-                }
-                vk::DOWN => {
-                    self.popup.hovered_index = Some((cur + 1).min(count.saturating_sub(1)));
-                    return Vec::new();
-                }
-                vk::RETURN | vk::SPACE => {
-                    self.refresh_dropdown_open = false;
-                    self.popup
-                        .dismiss(&mut self.motion, DASHBOARD_POPUP_NODE_BASE, Instant::now());
-                    if let Some(&hz) = self.snapshot.refresh_rates_hz.get(cur)
-                        && self.snapshot.selected_refresh_rate_hz != Some(hz)
-                    {
-                        return vec![ViewAction::SelectRefreshRateHz(hz)];
-                    }
-                    return Vec::new();
-                }
-                _ => return Vec::new(),
-            }
-        }
-        if self.display_dropdown_open && self.snapshot.displays.len() > 1 {
-            let count = self.snapshot.displays.len();
-            let cur = self
-                .popup
-                .hovered_index
-                .unwrap_or(self.snapshot.selected_display_index);
-            match key {
-                vk::ESCAPE => {
-                    self.display_dropdown_open = false;
-                    self.popup
-                        .dismiss(&mut self.motion, DASHBOARD_POPUP_NODE_BASE, Instant::now());
-                    return Vec::new();
-                }
-                vk::UP => {
-                    self.popup.hovered_index = Some(cur.saturating_sub(1));
-                    return Vec::new();
-                }
-                vk::DOWN => {
-                    self.popup.hovered_index = Some((cur + 1).min(count.saturating_sub(1)));
-                    return Vec::new();
-                }
-                vk::RETURN | vk::SPACE => {
-                    self.display_dropdown_open = false;
-                    self.popup
-                        .dismiss(&mut self.motion, DASHBOARD_POPUP_NODE_BASE, Instant::now());
-                    return self.select_display(cur);
-                }
-                _ => return Vec::new(),
-            }
-        }
-        match key {
-            vk::ESCAPE => vec![ViewAction::CloseWindow(WindowSurfaceId::Dashboard)],
-            vk::TAB => {
-                let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-                let enabled_indices: Vec<usize> = frame
-                    .controls
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.is_enabled && c.is_keyboard_focusable && !c.is_offscreen)
-                    .map(|(i, _)| i)
-                    .collect();
-                if !enabled_indices.is_empty() {
-                    let reverse = crate::views_hw::common::is_shift_held();
-                    let next_pos = self
-                        .focused_index
-                        .and_then(|cur| enabled_indices.iter().position(|&idx| idx == cur))
-                        .map_or(
-                            if reverse {
-                                enabled_indices.len() - 1
-                            } else {
-                                0
-                            },
-                            |pos| {
-                                if reverse {
-                                    (pos + enabled_indices.len() - 1) % enabled_indices.len()
-                                } else {
-                                    (pos + 1) % enabled_indices.len()
-                                }
-                            },
-                        );
-                    self.focused_index = Some(enabled_indices[next_pos]);
-                }
-                Vec::new()
-            }
-            vk::RETURN | vk::SPACE => {
-                let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-                let Some(idx) = self.focused_index else {
-                    return Vec::new();
-                };
-                let Some(ctrl) = frame.controls.get(idx) else {
-                    return Vec::new();
-                };
-                if !ctrl.is_enabled || ctrl.is_offscreen {
-                    return Vec::new();
-                }
-                let pt = DipPoint::new(ctrl.rect.center_x(), ctrl.rect.center_y());
-                let _ = self.handle_pointer_down(pt, MouseButton::Left, ctx);
-                self.handle_pointer_up(pt, MouseButton::Left, ctx)
-            }
-            _ => Vec::new(),
-        }
+    fn handle_key_down(&mut self, _key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+        Vec::new()
     }
 
     fn poll_pending(&mut self, now: Instant) -> Vec<ViewAction> {
@@ -2302,6 +2179,7 @@ impl NativeView for DashboardView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::common::vk;
     use preysense_i18n::Locale;
     use preysense_ui::theme::ThemeTokens;
 
@@ -2435,30 +2313,35 @@ mod tests {
         assert!(view.refresh_dropdown_open);
 
         let (win_size, layout) = view.compute_layout(&ctx, 900.0);
-        let popup = dropdown_popup(
-            layout.refresh_combo_rect,
-            view.snapshot.refresh_rates_hz.len(),
-            win_size,
-            view.popup.scroll_y,
-        );
+        let popup = view.refresh_popup(&layout, win_size);
         assert!(
-            !popup.opens_above,
-            "Dashboard refresh dropdown must open downward over Battery/Nav grid"
+            popup.opens_above,
+            "Dashboard refresh dropdown flips upward when all rates fit above without clipping"
         );
-        assert!(popup.rect.y >= layout.refresh_combo_rect.bottom());
-        assert!(popup.max_scroll() > 0.5);
+        assert!(popup.rect.bottom() <= layout.refresh_combo_rect.y);
+        assert_eq!(popup.rect.right(), layout.refresh_combo_rect.right());
+        assert_eq!(popup.rect.width, layout.refresh_combo_rect.width);
+        assert!(popup.max_scroll() <= 0.5);
 
-        // Wheel inside popup scrolls popup items instead of dismissing or scrolling page.
+        // When all items fit cleanly with no scrollbar, wheel inside popup dismisses cleanly.
         assert!(view.handle_mouse_wheel(
             DipPoint::new(popup.rect.center_x(), popup.rect.center_y()),
             -1.0,
             &ctx,
         ));
-        assert!(view.refresh_dropdown_open);
-        assert!(view.popup.scroll_y > 0.0);
+        assert!(!view.refresh_dropdown_open);
 
-        // Escape dismisses the dropdown instead of closing the Dashboard.
+        // Re-open to verify Escape is a no-op and outside click dismisses.
+        let _ = view.handle_pointer_down(cp, MouseButton::Left, &ctx);
+        let _ = view.handle_pointer_up(cp, MouseButton::Left, &ctx);
+        assert!(view.refresh_dropdown_open);
+
+        // Escape is a no-op across the app; clicking outside dismisses the dropdown.
         assert!(view.handle_key_down(vk::ESCAPE, &ctx).is_empty());
+        assert!(view.refresh_dropdown_open);
+        let outside = DipPoint::new(10.0, 10.0);
+        let _ = view.handle_pointer_down(outside, MouseButton::Left, &ctx);
+        let _ = view.handle_pointer_up(outside, MouseButton::Left, &ctx);
         assert!(!view.refresh_dropdown_open);
 
         // Reopen and pick 60 Hz (index 0).
@@ -2560,11 +2443,10 @@ mod tests {
         assert!(!view.snapshot.show_auto_refresh);
 
         view.display_dropdown_open = true;
-        let _ = view.handle_key_down(vk::DOWN, &ctx);
-        assert_eq!(
-            view.handle_key_down(vk::RETURN, &ctx),
-            vec![ViewAction::SelectDisplay("internal".into())]
-        );
+        assert!(view.handle_key_down(vk::DOWN, &ctx).is_empty());
+        assert!(view.handle_key_down(vk::RETURN, &ctx).is_empty());
+        assert!(view.handle_key_down(vk::ESCAPE, &ctx).is_empty());
+        assert!(view.display_dropdown_open);
 
         assert_eq!(
             snapshot
@@ -2722,27 +2604,11 @@ mod tests {
             ids::NAV_OVERLAY,
             ids::NAV_SETTINGS,
         ];
-        let mut reached_combined = false;
-        for _ in 0..64 {
-            let _ = view.handle_key_down(vk::TAB, &ctx);
-            let focused = view.build_frame(&ctx, 900.0);
-            if focused
-                .find_control(ids::NAV_TUNING)
-                .is_some_and(|c| c.has_keyboard_focus)
-            {
-                reached_combined = true;
-                break;
-            }
-        }
-        assert!(
-            reached_combined,
-            "TAB never reached the combined Tuning button"
-        );
-        assert_eq!(
-            view.handle_key_down(vk::RETURN, &ctx),
-            vec![ViewAction::OpenWindow(WindowSurfaceId::ModeSettings)]
-        );
+        assert!(view.handle_key_down(vk::TAB, &ctx).is_empty());
+        assert!(view.handle_key_down(vk::RETURN, &ctx).is_empty());
+        assert!(view.handle_key_down(vk::ESCAPE, &ctx).is_empty());
         let after_tab = view.build_frame(&ctx, 900.0);
+        assert!(after_tab.find_control(ids::NAV_TUNING).is_some());
         for id in nav_ids {
             assert!(after_tab.find_control(id).is_some(), "missing {id}");
         }
@@ -2777,5 +2643,180 @@ mod tests {
                 .and_then(|c| c.value.as_deref()),
             Some("GPU: — • — • 1855 RPM")
         );
+    }
+
+    #[test]
+    fn battery_card_details_pill_is_whole_card_clickable_with_hand_cursor() {
+        let mut ctx = ViewContext::new(
+            WindowSurfaceId::Dashboard,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        ctx.reduced_motion = true;
+        let mut view = DashboardView::new(DashboardSnapshot {
+            battery_percent: Some(80),
+            battery_power_watts: Some(0.0),
+            power_source: PowerSourceKind::Ac,
+            ..Default::default()
+        });
+        let frame = view.build_frame(&ctx, 900.0);
+        let card = frame.find_control(ids::BATTERY_DETAILS).unwrap();
+        assert_eq!(card.kind, preysense_ui::uia::UiaControlKind::Button);
+        let bar = frame.find_control(ids::BATTERY_LEVEL_BAR).unwrap();
+        assert!(bar.rect.right() <= card.rect.right());
+        assert_eq!(
+            crate::views::common::cursor_for_control(card.kind, card.is_enabled),
+            preysense_ui::window::CursorKind::Hand
+        );
+
+        let main_pt = DipPoint::new(card.rect.x + 24.0, card.rect.center_y());
+        assert!(view.handle_pointer_move(main_pt, &ctx));
+        let (hov_card, hov_pill, _) =
+            battery_card_target_colors(view.state_for(ids::BATTERY_DETAILS, true), &ctx.theme);
+        assert_ne!(hov_card, ctx.theme.accent);
+        assert_ne!(hov_pill, ctx.theme.accent);
+        let pill_pt = DipPoint::new(card.rect.right() - 28.0, card.rect.y + 22.0);
+        let _ = view.handle_pointer_down(main_pt, MouseButton::Left, &ctx);
+        let (press_card, press_pill, _) =
+            battery_card_target_colors(view.state_for(ids::BATTERY_DETAILS, true), &ctx.theme);
+        assert_ne!(press_card, ctx.theme.accent);
+        assert_ne!(press_pill, ctx.theme.accent);
+        assert_eq!(press_pill, ctx.theme.button_second);
+        let glass_theme = ThemeTokens::resolve_with_backdrop(
+            preysense_contracts::ApplicationTheme::Glass,
+            None,
+            None,
+            true,
+            preysense_ui::window::BackdropMode::GlassAcrylic,
+        );
+        let (glass_hov_card, glass_hov_pill, _) = battery_card_target_colors(
+            InteractionState {
+                hovered: true,
+                ..Default::default()
+            },
+            &glass_theme,
+        );
+        let (glass_press_card, glass_press_pill, _) = battery_card_target_colors(
+            InteractionState {
+                pressed: true,
+                ..Default::default()
+            },
+            &glass_theme,
+        );
+        assert!(glass_hov_card.a < 64 && glass_hov_pill.a < 64);
+        assert!(glass_press_card.a < 64 && glass_press_pill.a < 64);
+        assert_eq!(
+            view.handle_pointer_up(main_pt, MouseButton::Left, &ctx),
+            vec![ViewAction::OpenWindow(WindowSurfaceId::Battery)]
+        );
+        let _ = view.handle_pointer_down(pill_pt, MouseButton::Left, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(pill_pt, MouseButton::Left, &ctx),
+            vec![ViewAction::OpenWindow(WindowSurfaceId::Battery)]
+        );
+    }
+
+    #[test]
+    #[ignore = "On-demand visual capture of Dashboard into .artifacts/dev/battery-audit"]
+    fn capture_dashboard_battery_card_preview() {
+        use crate::views::common::NativeViewWindow;
+        use preysense_platform::windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+        use preysense_platform::windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
+        };
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+            GetClientRect, SendMessageW, WM_PRINTCLIENT,
+        };
+        use preysense_ui::window::BackdropMode;
+
+        let out_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.artifacts/dev/battery-audit");
+        std::fs::create_dir_all(&out_dir).expect("audit dir");
+        let label = std::env::var("DASHBOARD_AUDIT_LABEL").unwrap_or_else(|_| "dashboard".to_string());
+        let hover_battery = std::env::var("DASHBOARD_AUDIT_HOVER").is_ok_and(|v| v == "1");
+        let theme = ThemeTokens::resolve_with_backdrop(
+            preysense_contracts::ApplicationTheme::Graphite,
+            None,
+            None,
+            false,
+            BackdropMode::Solid,
+        );
+        let mut ctx = ViewContext::new(WindowSurfaceId::Dashboard, theme, Locale::EnUs);
+        ctx.reduced_motion = true;
+        ctx.max_work_height_dip = 1100.0;
+        let mut view = DashboardView::new(DashboardSnapshot {
+            battery_percent: Some(80),
+            battery_power_watts: Some(0.0),
+            power_source: PowerSourceKind::Ac,
+            cpu_temp_c: Some(52.0),
+            cpu_power_watts: Some(18.4),
+            cpu_rpm: Some(1810),
+            gpu_temp_c: Some(45.0),
+            gpu_power_watts: Some(12.3),
+            gpu_rpm: Some(1855),
+            ..Default::default()
+        });
+        if hover_battery {
+            view.hovered_id = Some(ids::BATTERY_DETAILS.to_string());
+        }
+        let mut win = NativeViewWindow::new(view, ctx);
+        assert!(win.show());
+        let hwnd = win.hwnd().expect("dashboard hwnd");
+        let mut cr = RECT::default();
+        // SAFETY: Valid owned HWND and stack RECT.
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut cr);
+        }
+        let w = (cr.right - cr.left).max(1);
+        let h = (cr.bottom - cr.top).max(1);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = core::ptr::null_mut();
+        // SAFETY: Creates 32-bpp BGRA DIB, renders via WM_PRINTCLIENT, writes BMP, cleans up.
+        unsafe {
+            let hdc = CreateCompatibleDC(None);
+            let hbmp =
+                CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(hdc, hbmp.into());
+            let _ = SendMessageW(
+                hwnd,
+                WM_PRINTCLIENT,
+                Some(WPARAM(hdc.0 as usize)),
+                Some(LPARAM(4)),
+            );
+            let pixel_bytes = (w * h * 4) as usize;
+            let pixels = core::slice::from_raw_parts(bits as *const u8, pixel_bytes);
+            let file_size = (54 + pixel_bytes) as u32;
+            let mut bmp = Vec::with_capacity(file_size as usize);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&file_size.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&54u32.to_le_bytes());
+            bmp.extend_from_slice(&40u32.to_le_bytes());
+            bmp.extend_from_slice(&w.to_le_bytes());
+            bmp.extend_from_slice(&h.to_le_bytes());
+            bmp.extend_from_slice(&1u16.to_le_bytes());
+            bmp.extend_from_slice(&32u16.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+            bmp.extend_from_slice(&[0u8; 16]);
+            bmp.extend_from_slice(pixels);
+            std::fs::write(out_dir.join(format!("{label}.bmp")), &bmp).expect("write bmp");
+            let _ = SelectObject(hdc, old);
+            let _ = DeleteObject(hbmp.into());
+            let _ = DeleteDC(hdc);
+        }
+        win.close();
     }
 }

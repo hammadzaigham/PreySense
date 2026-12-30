@@ -339,6 +339,10 @@ pub fn generate_v5_json_schema() -> Value {
         build_calibration_section_schema(),
     );
     defs.insert(
+        "EcDiscoveryCache".to_owned(),
+        build_ec_discovery_cache_schema(),
+    );
+    defs.insert(
         "ProcessorPolicyOwnedValueState".to_owned(),
         build_policy_owned_value_schema(),
     );
@@ -1063,6 +1067,10 @@ fn build_calibration_section_schema() -> Value {
         ),
     );
     props.insert(
+        "DiscoveryCache".to_owned(),
+        nullable_ref("EcDiscoveryCache"),
+    );
+    props.insert(
         "FactoryDefaults".to_owned(),
         Value::Object(factory_defaults),
     );
@@ -1106,6 +1114,18 @@ fn build_calibration_section_schema() -> Value {
         ]),
     );
     Value::Object(schema)
+}
+
+fn build_ec_discovery_cache_schema() -> Value {
+    let mut props = Map::new();
+    props.insert("ProductName".to_owned(), nullable_string(None));
+    props.insert("BoardProduct".to_owned(), nullable_string(None));
+    props.insert("BiosVersion".to_owned(), nullable_string(None));
+    props.insert("EcVersion".to_owned(), nullable_string(None));
+    props.insert("EramBase".to_owned(), nullable_int_min(0));
+    props.insert("MchbarBase".to_owned(), nullable_int_min(0));
+    props.insert("FanVariantBit".to_owned(), nullable_int_range(0, 7));
+    obj_schema(props, None, false)
 }
 
 fn build_policy_owned_value_schema() -> Value {
@@ -3016,6 +3036,60 @@ fn validate_calibration(obj: &Map<String, Value>, errors: &mut Vec<String>) {
         "Calibration.FactoryStaticCpuPl2Watts",
         errors,
     );
+
+    if let Some(val) = obj.get("DiscoveryCache")
+        && !val.is_null()
+    {
+        match val.as_object() {
+            Some(dc) => {
+                reject_unknown_keys(
+                    dc,
+                    &[
+                        "ProductName",
+                        "BoardProduct",
+                        "BiosVersion",
+                        "EcVersion",
+                        "EramBase",
+                        "MchbarBase",
+                        "FanVariantBit",
+                    ],
+                    "Calibration.DiscoveryCache",
+                    errors,
+                );
+                for key in ["ProductName", "BoardProduct", "BiosVersion", "EcVersion"] {
+                    check_opt_nullable_string(
+                        dc,
+                        key,
+                        &format!("Calibration.DiscoveryCache.{key}"),
+                        errors,
+                    );
+                }
+                check_opt_nullable_int_min(
+                    dc,
+                    "EramBase",
+                    0,
+                    "Calibration.DiscoveryCache.EramBase",
+                    errors,
+                );
+                check_opt_nullable_int_min(
+                    dc,
+                    "MchbarBase",
+                    0,
+                    "Calibration.DiscoveryCache.MchbarBase",
+                    errors,
+                );
+                check_opt_nullable_int_range(
+                    dc,
+                    "FanVariantBit",
+                    0,
+                    7,
+                    "Calibration.DiscoveryCache.FanVariantBit",
+                    errors,
+                );
+            }
+            None => errors.push("Calibration.DiscoveryCache: must be an object or null".to_owned()),
+        }
+    }
 
     if let Some(val) = obj.get("FactoryDefaults") {
         match val.as_object() {

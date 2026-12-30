@@ -142,10 +142,9 @@ impl AppRuntimeCore {
                 target.due = Instant::now() + delay;
                 self.pending_gpu_cap = Some(target);
             }
-            _ => self
-                .log
-                .logger()
-                .warn("GPU power cap could not be confirmed. The previous ownership was retained."),
+            _ => self.log.logger().warn(&format!(
+                "GPU power cap could not be confirmed ({result:?}). The previous ownership was retained."
+            )),
         }
     }
 

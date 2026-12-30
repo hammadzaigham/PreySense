@@ -114,6 +114,9 @@ impl DisplayReturnGuard {
     /// Publishes the app-owned exit conditions read by every deferral check.
     pub fn set_context(&self, context: DisplayReturnContext) {
         self.context.store(context.bits(), Ordering::Release);
+        if context.ends_deferral() && !self.transition_in_progress() {
+            self.grace_started_ns.store(0, Ordering::Release);
+        }
     }
 
     pub fn context(&self) -> DisplayReturnContext {
@@ -396,6 +399,8 @@ mod tests {
             guard.begin().complete();
             guard.set_context(context);
             assert_eq!(guard.context(), context);
+            assert!(!guard.is_engaged());
+            assert_eq!(guard.remaining_grace(), None);
             assert!(!guard.should_defer(Some(POWER_DEVICE_D0), || panic!("panel read")));
         }
     }

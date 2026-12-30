@@ -713,10 +713,12 @@ impl FanHardwareAdapter for DiscoveryFanAdapter {
     }
 }
 
-/// Thin adapter for Etron (PH16-72 ZGWB-E EC 1.05): table writes strictly disabled;
-/// only EFN1/EFN2 headroom requests are writable when Custom ownership matches.
+/// Thin adapter for Etron (PH16-72 ZGWB-E EC 1.05): supports both native 12x10 EC XRAM
+/// (`0x0800..0x0877`) Software/Firmware tables and EFN1/EFN2 headroom boost requests.
 #[derive(Debug, Default)]
-pub struct EtronFanAdapter;
+pub struct EtronFanAdapter {
+    owned_table: Option<Vec<u8>>,
+}
 
 impl EtronFanAdapter {
     pub fn try_update_boost(
@@ -747,7 +749,7 @@ impl FanHardwareAdapter for EtronFanAdapter {
         FanFamilyId::Etron
     }
     fn has_owned_table(&self) -> bool {
-        false
+        self.owned_table.is_some()
     }
     fn requires_resume_ownership_proof(&self) -> bool {
         false
@@ -761,24 +763,57 @@ impl FanHardwareAdapter for EtronFanAdapter {
             .ok_or_else(|| "Etron factory reference unavailable.".into())
     }
     fn try_verify_factory_table(&mut self, wmi_mode: u8, variant_bit: i32) -> Result<(), String> {
+        if self.owned_table.is_some() {
+            return Err("Etron table currently owned.".into());
+        }
         let _ = self.try_read_live_factory_table(wmi_mode, variant_bit)?;
         Ok(())
     }
-    fn try_apply_table(&mut self, _wmi_mode: u8, _table132: &[u8]) -> Result<(), String> {
-        Err("ZGWB-E table writes are disabled.".into())
+    fn try_apply_table(&mut self, wmi_mode: u8, table132: &[u8]) -> Result<(), String> {
+        if QuantaFanSlotMapping::balanced_first()
+            .slot_for_mode(wmi_mode)
+            .is_none()
+        {
+            return Err(format!("Unsupported Etron mode 0x{wmi_mode:02X}."));
+        }
+        let body = if table132.len() == SNAPSHOT_SIZE_BYTES {
+            &table132[..EtronFanReference::TABLE_LENGTH]
+        } else {
+            table132
+        };
+        if !EtronFanReference::is_valid_candidate(body) {
+            return Err("Invalid Etron native table candidate.".into());
+        }
+        self.owned_table = Some(body.to_vec());
+        Ok(())
     }
-    fn try_restore_factory_table(&mut self, wmi_mode: u8, variant_bit: i32) -> Result<(), String> {
-        self.try_verify_factory_table(wmi_mode, variant_bit)
+    fn try_restore_factory_table(&mut self, _wmi_mode: u8, _variant_bit: i32) -> Result<(), String> {
+        self.owned_table = None;
+        Ok(())
     }
     fn try_encode_firmware_profile(
         &self,
-        _profile: &FanCurveProfile,
-        _factory: &FactoryFanTable,
+        profile: &FanCurveProfile,
+        factory: &FactoryFanTable,
     ) -> Result<Vec<u8>, String> {
-        Err("ZGWB-E table writes are disabled.".into())
+        EtronFanReference::try_compile(&profile.resolve_native_stages(factory))
     }
     fn verify_owned_table_after_resume(&mut self, _wmi_mode: u8, _v: i32, _exp: &[u8]) -> bool {
         false
+    }
+    fn supports_software_rpm_targets(&self) -> bool {
+        true
+    }
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        _wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        EtronFanReference::build_software_targets(factory, cpu_rpm, gpu_rpm).map(Some)
     }
 }
 
@@ -1572,9 +1607,18 @@ mod tests {
         ));
         assert_eq!(compal_mem.bytes.get(&0xFE0B_0837), Some(&20));
 
-        // Etron table writes strictly rejected; boost checks group/fanm/max/custom/mirror.
-        let mut etron = EtronFanAdapter;
+        // Etron supports validated 12x10 native tables, uniform software RPM targets, and restore.
+        let mut etron = EtronFanAdapter::default();
         assert!(etron.try_apply_table(0x01, &[0u8; 132]).is_err());
+        let etron_factory = EtronFanReference::get_factory_table(0x01, 0).unwrap();
+        let etron_sw = etron
+            .try_apply_software_rpm_targets(0x01, 2800, 2900, 2, false, &etron_factory)
+            .unwrap()
+            .unwrap();
+        assert!(etron.try_apply_table(0x01, &etron_sw).is_ok());
+        assert!(etron.has_owned_table());
+        assert!(etron.try_restore_factory_table(0x01, 0).is_ok());
+        assert!(!etron.has_owned_table());
 
         // ZGRJ closed-loop skips redundant writes and clears ownership on mode change.
         let mut zgrj = ZgrjSoftwareFanController::new(FakeZgrjTransport {

@@ -4295,6 +4295,9 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     // Enable sends 0x106 and confirms readback 1.
     assert!(matches!(rt.set_boot_animation_and_sound(true), Ok(true)));
     assert_eq!(*writes.lock().unwrap(), vec![0x006, 0x106]);
+    // Resync re-sends the current raw 0x06 byte unconditionally (used on boot logo reset).
+    assert!(matches!(rt.resync_boot_animation_and_sound(), Ok(true)));
+    assert_eq!(*writes.lock().unwrap(), vec![0x006, 0x106, 0x106]);
 
     // SMBIOS Type 172 >= 2.96 states 0x02 (ON+Muted) and 0x03 (OFF+SoundON) are valid
     // and preserve independent sound mute when toggled; >= 0x04 is Unsupported.
@@ -4320,6 +4323,8 @@ fn boot_animation_and_sound_protocol_validates_status_values_and_readback() {
     ));
     assert!(rt_muted.set_boot_animation_and_sound(true).unwrap());
     assert_eq!(*muted_writes.lock().unwrap(), vec![0x006, 0x206]);
+    assert!(rt_muted.resync_boot_animation_and_sound().unwrap());
+    assert_eq!(*muted_writes.lock().unwrap(), vec![0x006, 0x206, 0x206]);
 
     // On a cold start Type 172 disambiguates 0 and 1. Both directions preserve
     // sound, even when the result byte first appears to be a legacy state.
@@ -5204,7 +5209,7 @@ fn etron_direct_ec_boost_and_live_cooling_variant_sync() {
     cfg.ec_version = Some("1.05".into());
     cfg.epo_config_path = None;
 
-    // build_production_fan_adapter must still refuse table-write adapter for Etron.
+    // build_production_fan_adapter routes Etron through LiveEtronFanAdapter for native 12x10 XRAM curves.
     let etron_profile = FanHardwareProfileRegistry::try_resolve(Some(&cfg.fan_identity())).unwrap();
     assert!(
         build_production_fan_adapter(
@@ -5217,7 +5222,7 @@ fn etron_direct_ec_boost_and_live_cooling_variant_sync() {
                 power_source_reader: Arc::new(|| PowerSourceKind::Ac),
             },
         )
-        .is_none()
+        .is_some()
     );
 
     let mut inner = FakeDriverDeviceOps::new_running();

@@ -33,9 +33,10 @@ pub struct DropdownPopup {
 }
 
 impl DropdownPopup {
-    pub const PAD: f32 = 4.0;
-    pub const DEFAULT_ITEM_HEIGHT: f32 = 30.0;
-    pub const MIN_ITEM_HEIGHT: f32 = 26.0;
+    pub const PAD: f32 = 5.0;
+    pub const DEFAULT_ITEM_HEIGHT: f32 = 26.0;
+    pub const MIN_ITEM_HEIGHT: f32 = 24.0;
+    pub const MAX_VISIBLE_ITEMS: usize = 10;
     pub const ANCHOR_GAP: f32 = 4.0;
     pub const EDGE_MARGIN: f32 = 6.0;
 
@@ -56,7 +57,8 @@ impl DropdownPopup {
                     * TypographyTokens::FONT_SIZE_CONTROL
             })
             .fold(0.0, f32::max);
-        (longest + 36.0)
+        // Reserve room for Apple-style leading checkmark (22 DIP), right padding, and thin overlay scrollbar.
+        (longest + 54.0)
             .max(min_width)
             .min(max_width.max(min_width))
     }
@@ -75,7 +77,7 @@ impl DropdownPopup {
         let min_top = bounds.y + top_inset + Self::ANCHOR_GAP;
         let max_bottom = (bounds.bottom() - Self::EDGE_MARGIN).max(min_top + 32.0);
         let max_w = (bounds.width - Self::EDGE_MARGIN * 2.0).max(80.0);
-        let width = min_width.max(anchor.width).min(max_w);
+        let width = min_width.min(max_w);
         let x = anchor
             .right()
             .min(bounds.right() - Self::EDGE_MARGIN)
@@ -88,21 +90,23 @@ impl DropdownPopup {
 
         let item_height = Self::DEFAULT_ITEM_HEIGHT;
         let content_height = count as f32 * item_height;
-        let desired_h = content_height + Self::PAD * 2.0;
+        let max_menu_h = Self::PAD * 2.0 + Self::MAX_VISIBLE_ITEMS as f32 * item_height;
+        let desired_h = (content_height + Self::PAD * 2.0).min(max_menu_h);
 
         let below_y = anchor.bottom() + Self::ANCHOR_GAP;
         let room_below = (max_bottom - below_y).max(0.0);
         let room_above = (anchor.y - Self::ANCHOR_GAP - min_top).max(0.0);
 
-        // Strongly prefer opening downward whenever usable space exists below (with
-        // internal scrolling if the list exceeds `room_below`). Only flip upward when
-        // below space is genuinely too tight (< 3 visible items) AND above offers
-        // significantly more room (at least one full item taller than below).
+        // Prefer opening downward when the full list fits below. If it does NOT fit below
+        // and DOES fit above, flip upward so users never hit a clipped item or a nearly
+        // full-height scrollbar. Otherwise stay below with internal scrolling when at least
+        // 3 items fit.
         let min_usable_below =
             desired_h.min(Self::PAD * 2.0 + Self::DEFAULT_ITEM_HEIGHT * 3.0);
-        let opens_above = room_below < desired_h
-            && room_below < min_usable_below
-            && room_above >= room_below + Self::DEFAULT_ITEM_HEIGHT;
+        let opens_above = (room_below < desired_h && room_above >= desired_h)
+            || (room_below < desired_h
+                && room_below < min_usable_below
+                && room_above >= room_below + Self::DEFAULT_ITEM_HEIGHT);
         let avail_room = if opens_above { room_above } else { room_below };
         let height = if avail_room >= Self::PAD * 2.0 + Self::MIN_ITEM_HEIGHT {
             desired_h.min(avail_room)
@@ -181,7 +185,7 @@ impl DropdownPopup {
         anchor_scale_translate_matrix(popup_rect.center_x(), anchor_y, scale, offset_y)
     }
 
-    /// Soft multi-layered drop shadow drawn outside `rect` before clipping the popup body.
+    /// Smooth analytical Gaussian drop shadow drawn outside `rect` before clipping the popup body.
     pub fn draw_shadow(
         canvas: &mut Canvas<'_>,
         rect: DipRect,
@@ -189,47 +193,27 @@ impl DropdownPopup {
         opacity: f32,
     ) -> Result<(), RenderError> {
         let scale = opacity.clamp(0.0, 1.0);
-        if scale <= 0.001 || rect.is_empty() {
+        if theme.is_glass_active || scale <= 0.001 || rect.is_empty() {
             return Ok(());
         }
-        let base_a = if theme.is_light { 0.09 } else { 0.24 };
-        for (spread, offset_y, weight) in [
-            (6.0, 4.0, 0.28_f32),
-            (3.0, 2.0, 0.42_f32),
-            (1.0, 1.0, 0.55_f32),
-        ] {
-            let sr = DipRect::new(
-                rect.x - spread,
-                rect.y - spread * 0.5 + offset_y,
-                rect.width + spread * 2.0,
-                rect.height + spread * 1.5,
-            );
-            let a = (base_a * weight * scale * 255.0).round().clamp(0.0, 255.0) as u8;
-            if a > 0 {
-                canvas.fill_rounded_rect(
-                    sr,
-                    RadiiTokens::POPUP + spread,
-                    Rgba::from_rgba(0, 0, 0, a),
-                )?;
-            }
-        }
-        Ok(())
+        let base_a = if theme.is_light { 0.28 } else { 0.56 };
+        canvas.draw_rounded_rect_shadow(rect, RadiiTokens::POPUP, 6.0, 8.0, base_a * scale)
     }
 
-    /// Keep the full stroke inside the popup, including when its bounds are clipped.
+    /// Draws the popup surface with real frosted Gaussian blur when translucent (Glass),
+    /// or a crisp solid rounded fill on opaque themes.
     pub fn draw_surface(
         canvas: &mut Canvas<'_>,
         rect: DipRect,
         background: Rgba,
         border: Rgba,
     ) -> Result<(), RenderError> {
-        canvas.fill_rounded_rect(rect, RadiiTokens::POPUP, background)?;
-        canvas.stroke_rounded_rect(
-            rect.inset(Thickness::uniform(0.5)),
-            RadiiTokens::POPUP - 0.5,
-            border,
-            1.0,
-        )
+        if background.a < 255 {
+            canvas.blur_backdrop_rounded_rect(rect, RadiiTokens::POPUP, 28.0, background)?;
+            canvas.stroke_rounded_rect(rect, RadiiTokens::POPUP, border, 1.0)
+        } else {
+            canvas.fill_rounded_rect(rect, RadiiTokens::POPUP, background)
+        }
     }
 
     /// Draws the popup with crisp unified offscreen opacity fade, trigger-anchored glide,
@@ -254,10 +238,10 @@ impl DropdownPopup {
         let layered = if animated {
             canvas.push_transform(Self::entrance_matrix(self.rect, p, self.opens_above));
             let layer_rect = DipRect::new(
-                self.rect.x - 4.0,
-                self.rect.y - 4.0,
-                self.rect.width + 8.0,
-                self.rect.height + 8.0,
+                self.rect.x - 24.0,
+                self.rect.y - 20.0,
+                self.rect.width + 48.0,
+                self.rect.height + 50.0,
             );
             canvas.push_opacity_layer(layer_rect, p)
         } else {
@@ -280,9 +264,9 @@ impl DropdownPopup {
             )?;
             let inner = self.inner_rect();
             let scrollable = self.max_scroll() > 0.5;
-            let text_right_pad = if scrollable { 18.0 } else { 10.0 };
+            let text_right_pad = if scrollable { 14.0 } else { 10.0 };
             let item_w = if scrollable {
-                (inner.width - 8.0).max(0.0)
+                (inner.width - 6.0).max(0.0)
             } else {
                 inner.width
             };
@@ -303,38 +287,44 @@ impl DropdownPopup {
             )
             .with_align(TextAlign::Leading, VerticalAlign::Center)
             .with_ellipsis(true);
+            // Apple macOS menu style: reserve the leading checkmark column only when the menu
+            // represents a selectable choice (`selected.is_some()`). Action menus stay flush left.
+            let text_inset = if selected.is_some() { 26.0_f32 } else { 10.0_f32 };
             for (i, item) in items.iter().enumerate() {
                 let raw = self.row_rect(i);
                 if raw.bottom() < inner.y || raw.y > inner.bottom() {
                     continue;
                 }
-                let row = DipRect::new(raw.x, raw.y, item_w, raw.height);
+                let row = DipRect::new(raw.x, raw.y + 1.0, item_w, (raw.height - 2.0).max(1.0));
                 let is_hovered = hovered == Some(i);
                 let is_selected = selected == Some(i);
+                // Apple macOS menu style: only the hovered row gets a soft pill highlight;
+                // the active item is marked cleanly by a leading checkmark with aligned labels.
                 if is_hovered {
                     canvas.fill_rounded_rect(
                         row,
-                        RadiiTokens::CONTROL,
+                        6.0,
                         alpha_scale(theme.popup_item_hover),
-                    )?;
-                } else if is_selected {
-                    canvas.fill_rounded_rect(
-                        row,
-                        RadiiTokens::CONTROL,
-                        alpha_scale(theme.popup_item_selected),
                     )?;
                 }
                 if is_selected {
-                    canvas.fill_rounded_rect(
-                        DipRect::new(row.x + 4.0, row.y + 6.0, 3.0, (row.height - 12.0).max(4.0)),
-                        1.5,
-                        alpha_scale(theme.accent),
+                    let check_sz = 12.0_f32;
+                    let check_rect = DipRect::new(
+                        row.x + 7.5,
+                        row.center_y() - check_sz * 0.5,
+                        check_sz,
+                        check_sz,
+                    );
+                    ThemedIcon::stroke("Lucide.Check").draw(
+                        canvas,
+                        check_rect,
+                        alpha_scale(theme.text_primary),
                     )?;
                 }
                 let text_rect = DipRect::new(
-                    row.x + 12.0,
+                    row.x + text_inset,
                     row.y,
-                    (row.width - 12.0 - text_right_pad).max(0.0),
+                    (row.width - text_inset - text_right_pad).max(0.0),
                     row.height,
                 );
                 canvas.draw_text_spec(
@@ -356,13 +346,20 @@ impl DropdownPopup {
                     viewport_height: inner.height,
                     content_height: self.content_height,
                 };
+                // Sleek floating Apple overlay scrollbar pill with no heavy background track.
                 let track = DipRect::new(
-                    self.rect.right() - 8.0,
+                    self.rect.right() - 6.0,
                     inner.y + 2.0,
-                    6.0,
+                    3.0,
                     (inner.height - 4.0).max(0.0),
                 );
-                sc.draw_scrollbar(canvas, track, theme, false, false)?;
+                if let Some(thumb) = sc.thumb_rect(track) {
+                    canvas.fill_rounded_rect(
+                        DipRect::new(track.x, thumb.y, 3.0, thumb.height),
+                        1.5,
+                        alpha_scale(theme.text_muted.with_alpha(150)),
+                    )?;
+                }
             }
             Ok(())
         })();
@@ -672,6 +669,9 @@ impl RectangularSwitch {
         let to_bg = self.target_track_bg(self.checked, self.state, theme);
         if prev_checked != self.checked {
             motion.trigger_switch_progress(node_id, prev_checked, self.checked, now);
+        } else {
+            // Hover/focus updates must never replay a stale toggle animation after an external change.
+            motion.snap_switch_if_idle(node_id, self.checked, now);
         }
         motion.sync_switch(
             node_id,
@@ -746,7 +746,7 @@ impl RectangularSwitch {
     }
 
     fn popup_track_bg(theme: &ThemeTokens) -> Rgba {
-        if theme.is_light {
+        if theme.is_light || theme.is_glass_active {
             theme.button_main
         } else if theme.popup_bg == theme.button_main {
             theme.window_shell_bg
@@ -874,6 +874,8 @@ impl RectangularSwitch {
                 let thumb_rect = DipRect::new(thumb_x, off_rect.y, seg_w, off_rect.height);
                 let pill_bg = if theme.is_light {
                     Rgba::WHITE
+                } else if theme.is_glass_active {
+                    theme.button_hover
                 } else {
                     theme.popup_bg.mix(theme.text_primary, 0.06)
                 };
@@ -1283,54 +1285,93 @@ impl SettingDropdownRow {
         canvas.draw_text_spec(&self.title, label_rect, fmt, fg, None)?;
 
         let bg = bg_override.unwrap_or_else(|| self.target_combo_bg(self.state, theme));
-        canvas.fill_rounded_rect(combo_rect, RadiiTokens::CONTROL, bg)?;
         let selected_label = self
             .items
             .get(self.selected_index)
             .map(String::as_str)
             .unwrap_or("");
-        let item_fmt = TextFormatSpec::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_CONTROL,
-            TextWeight::Normal,
-            locale,
-        )
-        .with_align(TextAlign::Leading, VerticalAlign::Center)
-        .with_ellipsis(true);
-        let text_rect = DipRect::new(
-            combo_rect.x + 10.0,
-            combo_rect.y,
-            (combo_rect.width - 38.0).max(0.0),
-            combo_rect.height,
-        );
-        canvas.draw_text_spec(selected_label, text_rect, item_fmt, fg, None)?;
-        let arrow_rect = DipRect::new(
-            combo_rect.right() - 22.0,
-            combo_rect.center_y() - 6.0,
-            12.0,
-            12.0,
-        );
-        let arrow_key = if self.popup_open {
-            "Lucide.ChevronUp"
-        } else {
-            "Lucide.ChevronDown"
-        };
-        let arrow_color = if self.state.disabled {
-            theme.text_muted
-        } else if self.popup_open {
-            theme.accent
-        } else {
-            theme.text_secondary
-        };
-        ThemedIcon::stroke(arrow_key).draw(canvas, arrow_rect, arrow_color)?;
-        draw_focus_ring(
+        draw_dropdown_trigger(
             canvas,
             combo_rect,
-            RadiiTokens::CONTROL,
+            selected_label,
+            self.popup_open,
+            self.state,
             theme,
-            self.state.effective().keyboard_focused,
+            locale,
+            Some(bg),
         )
     }
+}
+
+/// Shared trigger renderer for dropdown combos across `SettingDropdownRow` and custom toolbars.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_dropdown_trigger(
+    canvas: &mut Canvas<'_>,
+    combo_rect: DipRect,
+    label: &str,
+    popup_open: bool,
+    state: InteractionState,
+    theme: &ThemeTokens,
+    locale: &str,
+    bg_override: Option<Rgba>,
+) -> Result<(), RenderError> {
+    let effective = state.effective();
+    let bg = bg_override.unwrap_or(if effective.disabled {
+        theme.disabled_control
+    } else if effective.pressed {
+        theme.button_second
+    } else if effective.hovered {
+        theme.button_hover
+    } else {
+        theme.button_main
+    });
+    let fg = if effective.disabled {
+        theme.text_muted
+    } else {
+        theme.text_primary
+    };
+    canvas.fill_rounded_rect(combo_rect, RadiiTokens::CONTROL, bg)?;
+    let item_fmt = TextFormatSpec::new(
+        TypographyTokens::FONT_FAMILY,
+        TypographyTokens::FONT_SIZE_CONTROL,
+        TextWeight::Normal,
+        locale,
+    )
+    .with_align(TextAlign::Leading, VerticalAlign::Center)
+    .with_ellipsis(true);
+    let text_rect = DipRect::new(
+        combo_rect.x + 10.0,
+        combo_rect.y,
+        (combo_rect.width - 36.0).max(0.0),
+        combo_rect.height,
+    );
+    canvas.draw_text_spec(label, text_rect, item_fmt, fg, None)?;
+    let arrow_rect = DipRect::new(
+        combo_rect.right() - 22.0,
+        combo_rect.center_y() - 6.0,
+        12.0,
+        12.0,
+    );
+    let arrow_key = if popup_open {
+        "Lucide.ChevronUp"
+    } else {
+        "Lucide.ChevronDown"
+    };
+    let arrow_color = if effective.disabled {
+        theme.text_muted
+    } else if popup_open {
+        theme.accent
+    } else {
+        theme.text_secondary
+    };
+    ThemedIcon::stroke(arrow_key).draw(canvas, arrow_rect, arrow_color)?;
+    draw_focus_ring(
+        canvas,
+        combo_rect,
+        RadiiTokens::CONTROL,
+        theme,
+        effective.keyboard_focused,
+    )
 }
 
 /// One discrete labeled stop along a `SettingSliderRow` track (e.g. `0 -> "Fast"`,
@@ -1816,7 +1857,8 @@ impl SettingSliderRow {
             TextWeight::Medium,
             locale,
         )
-        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
         let val_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
@@ -1826,25 +1868,36 @@ impl SettingSliderRow {
         .with_tabular(true)
         .with_align(TextAlign::Trailing, VerticalAlign::Center);
         if !header_rect.is_empty() {
-            canvas.draw_text_spec(&self.title, header_rect, label_fmt, fg, None)?;
-            if let Some(stop_label) = self.matched_stop_label() {
-                canvas.draw_text_spec(stop_label, header_rect, val_fmt, fg, None)?;
+            let mut val_buf = StackText::<64>::new();
+            let val_str = if let Some(stop_label) = self.matched_stop_label() {
+                stop_label
+            } else if let Some(text) = self.edge_value_text() {
+                text
             } else {
                 let rounded = self.draft_value.round() as i64;
-                if let Some(text) = self.edge_value_text() {
-                    canvas.draw_text_spec(text, header_rect, val_fmt, fg, None)?;
+                if self.unit.is_empty() {
+                    let _ = write!(val_buf, "{rounded}");
+                } else if matches!(self.unit.as_str(), "%" | "°C" | "°F") {
+                    let _ = write!(val_buf, "{rounded}{}", self.unit);
                 } else {
-                    let mut val_buf = StackText::<64>::new();
-                    if self.unit.is_empty() {
-                        let _ = write!(val_buf, "{rounded}");
-                    } else if matches!(self.unit.as_str(), "%" | "°C" | "°F") {
-                        let _ = write!(val_buf, "{rounded}{}", self.unit);
-                    } else {
-                        let _ = write!(val_buf, "{rounded} {}", self.unit);
-                    }
-                    canvas.draw_text_spec(val_buf.as_str(), header_rect, val_fmt, fg, None)?;
+                    let _ = write!(val_buf, "{rounded} {}", self.unit);
                 }
-            }
+                val_buf.as_str()
+            };
+            let val_w = canvas
+                .text_cache_mut()
+                .measure_text_spec(val_str, val_fmt, header_rect.width * 0.5, header_rect.height, None)
+                .map(|m| m.width)
+                .unwrap_or(48.0)
+                .min(header_rect.width * 0.5);
+            let title_rect = DipRect::new(
+                header_rect.x,
+                header_rect.y,
+                (header_rect.width - val_w - 8.0).max(0.0),
+                header_rect.height,
+            );
+            canvas.draw_text_spec(&self.title, title_rect, label_fmt, fg, None)?;
+            canvas.draw_text_spec(val_str, header_rect, val_fmt, fg, None)?;
         }
 
         let inset = SpacingTokens::SLIDER_HIT_TARGET * 0.5;
@@ -2491,8 +2544,10 @@ mod tests {
         let cx = sw.thumb_center_x(track, p);
         assert!(cx > 22.0 && cx < 32.0);
         let _ = motion.tick(t0 + crate::motion::DURATION_SELECTION);
-        assert_eq!(sw.thumb_progress(&motion, 100), 1.0);
+        let p_150 = sw.thumb_progress(&motion, 100);
+        assert!(p_150 > 0.9 && p_150 <= 1.0);
         let _ = motion.tick(t0 + std::time::Duration::from_millis(320));
+        assert_eq!(sw.thumb_progress(&motion, 100), 1.0);
         assert!(motion.is_idle());
 
         let mut dd = SettingDropdownRow {
@@ -2594,25 +2649,37 @@ mod tests {
     }
 
     #[test]
-    fn dropdown_popup_prefers_downward_with_scroll_and_flips_only_when_below_is_tight() {
-        // Dashboard-like geometry: trigger at y=360 in a 560px tall window -> ~162px room below,
-        // ~324px room above, 8 items (248px desired). Must open DOWNWARD with internal scrolling
-        // rather than covering Performance Mode / GPU Mode above.
+    fn dropdown_popup_flips_upward_when_full_list_fits_above_and_scrolls_when_overflowing_both() {
+        // Trigger near bottom: 8 items (218 DIP) do not fit below (162 DIP) but DO fit above (324 DIP),
+        // so the popup flips upward with zero clipping and zero unnecessary scrollbar.
         let bounds = DipRect::new(0.0, 0.0, 500.0, 560.0);
         let anchor = DipRect::new(180.0, 360.0, 290.0, 32.0);
-        let popup = DropdownPopup::compute(anchor, bounds, 32.0, anchor.width, 8, 0.0);
+        let compact_popup = DropdownPopup::compute(anchor, bounds, 32.0, 128.0, 8, 0.0);
+        assert!(
+            compact_popup.opens_above,
+            "popup that fits fully above should flip upward rather than clip/scroll below"
+        );
+        assert_eq!(compact_popup.rect.width, 128.0);
+        assert_eq!(compact_popup.rect.right(), anchor.right());
+        assert!(compact_popup.rect.bottom() <= anchor.y);
+        assert!(compact_popup.max_scroll() <= 0.5);
+
+        // Long list (10 items = 270 DIP) in tighter space above/below scrolls internally below.
+        let tight_bounds = DipRect::new(0.0, 0.0, 500.0, 440.0);
+        let mid_anchor = DipRect::new(180.0, 220.0, 290.0, 32.0);
+        let popup = DropdownPopup::compute(mid_anchor, tight_bounds, 32.0, mid_anchor.width, 10, 0.0);
         assert!(
             !popup.opens_above,
-            "dropdown with usable space below must open downward"
+            "dropdown with usable space below and no full fit above must open downward"
         );
-        assert!(popup.rect.y >= anchor.bottom());
-        assert!(popup.rect.bottom() <= bounds.bottom());
+        assert!(popup.rect.y >= mid_anchor.bottom());
+        assert!(popup.rect.bottom() <= tight_bounds.bottom());
         assert!(popup.max_scroll() > 0.5, "overflowing downward popup must scroll");
 
         // Scrolling clamps cleanly and updates hit-testing to lower items.
         let mut st = DropdownPopupState::default();
         assert!(st.scroll_by(&popup, -2.0));
-        let scrolled = DropdownPopup::compute(anchor, bounds, 32.0, anchor.width, 8, st.scroll_y);
+        let scrolled = DropdownPopup::compute(mid_anchor, tight_bounds, 32.0, mid_anchor.width, 10, st.scroll_y);
         assert!(scrolled.scroll_y > 0.0);
         let inner = scrolled.inner_rect();
         let hit_idx = scrolled.hit(DipPoint::new(inner.center_x(), inner.y + 10.0));

@@ -1177,7 +1177,7 @@ impl HardwareOverlay {
         if pid == 0 {
             return FrameTelemetry::default();
         }
-        fps.flush_pending_frames();
+        enqueue_etw_flush(Arc::clone(fps));
         let process_id = Some(pid);
         if let Some(metrics) = fps.sample_metrics() {
             let valid_fps = (metrics.fps.is_finite() && metrics.fps >= 0.0).then_some(metrics.fps);
@@ -1930,6 +1930,7 @@ enum EtwLifecycleOp {
         monitor: Arc<EtwFpsMonitor>,
         error_slot: Arc<AtomicU32>,
     },
+    Flush(Arc<EtwFpsMonitor>),
     Stop(Arc<EtwFpsMonitor>),
 }
 
@@ -1995,6 +1996,11 @@ impl EtwLifecycleQueue {
                         error_slot.store(code, Ordering::Release);
                     }
                 }
+                EtwLifecycleOp::Flush(monitor) => {
+                    if !monitor.is_stopped() && !monitor.is_cancel_requested() {
+                        monitor.finish_claimed_flush();
+                    }
+                }
                 EtwLifecycleOp::Stop(monitor) => {
                     monitor.stop();
                 }
@@ -2026,6 +2032,12 @@ fn enqueue_etw_start(monitor: Arc<EtwFpsMonitor>, error_slot: Arc<AtomicU32>) {
         monitor,
         error_slot,
     });
+}
+
+fn enqueue_etw_flush(monitor: Arc<EtwFpsMonitor>) {
+    if monitor.try_claim_flush() {
+        etw_lifecycle_queue().enqueue(EtwLifecycleOp::Flush(monitor));
+    }
 }
 
 fn enqueue_etw_stop(monitor: Arc<EtwFpsMonitor>) {

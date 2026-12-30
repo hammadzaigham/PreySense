@@ -528,20 +528,14 @@ impl TextBox {
         }
     }
 
-    /// Pointer-down helper for short hex color inputs: selects all on initial
-    /// focus click (unless Shift is held) so typing replaces the hex code
-    /// immediately; once focused, delegates to standard caret placement,
-    /// double-click select-all, and drag-selection.
+    /// Pointer-down helper for hex color inputs: delegates to standard caret
+    /// placement, double-click select-all, and drag-selection without forcing
+    /// select-all on a normal single click.
     pub fn handle_hex_pointer_down(&mut self, rect: DipRect, pt: DipPoint, shift: bool) -> bool {
         if self.state.disabled || !rect.contains(pt) {
             return false;
         }
-        let was_focused = self.focused;
-        let handled = self.handle_pointer_down(rect, pt, shift);
-        if handled && !was_focused && !shift && !self.text.is_empty() {
-            self.select_all();
-        }
-        handled
+        self.handle_pointer_down(rect, pt, shift)
     }
 
     /// Key-down helper for `#RRGGBB` hex color inputs: delegates to standard

@@ -3,7 +3,7 @@
 //! - Language selector (all 7 autonyms).
 //! - Temperature unit toggle (°C / °F).
 //! - All built-in themes plus `Custom`.
-//! - Window Backdrop selector (Acrylic / Mica / Mica Alt) and Accent Color control shown only for `Glass`,
+//! - Window Backdrop selector (Acrylic) and Accent Color control shown only for `Glass`,
 //!   with Windows 11 22H2+ availability fallback note.
 //! - Inline animated `CustomThemeView` editor revealed below the theme selector only when `Custom` is selected.
 //! - Collapsible Boot section with custom boot logo WIC first-frame preview.
@@ -47,7 +47,7 @@ use crate::window_specs::WindowSurfaceId;
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, all_locale_autonyms,
     draw_color_swatch, draw_scrollbar_if_needed, draw_section_header, draw_title_bar,
-    draw_wrapped_text, title_bar_close_record, vk,
+    draw_wrapped_text, push_popup_item_controls, title_bar_close_record,
 };
 use super::custom_theme::{CustomThemeView, EmbeddedCustomThemeLayout};
 
@@ -133,7 +133,7 @@ pub struct PersonalizationSnapshot {
 impl Default for PersonalizationSnapshot {
     fn default() -> Self {
         Self {
-            theme: ApplicationTheme::Graphite,
+            theme: ApplicationTheme::Glass,
             custom_palette: None,
             temperature_unit: TemperatureUnit::Celsius,
             backdrop_mode: BackdropMode::GlassAcrylic,
@@ -159,7 +159,6 @@ struct PersonalizationLayout {
     language_row: DipRect,
     temp_unit_row: DipRect,
     theme_row: DipRect,
-    backdrop_row: Option<DipRect>,
     accent_row: Option<DipRect>,
     accent_swatch_rect: Option<DipRect>,
     accent_box_rect: Option<DipRect>,
@@ -181,7 +180,6 @@ struct PersonalizationLayout {
 const PERS_POPUP_NODE_BASE: u64 = 0x2200;
 const PERS_POPUP_LANGUAGE: usize = 0;
 const PERS_POPUP_THEME: usize = 1;
-const PERS_POPUP_BACKDROP: usize = 2;
 const PERS_CUSTOM_THEME_NODE_ID: u64 = 0x2240;
 const PERS_BOOT_SWITCH_NODE_ID: u64 = 0x2252;
 const PERS_BOOT_BROWSE_NODE_ID: u64 = 0x2253;
@@ -719,7 +717,7 @@ impl PersonalizationView {
                 all_locale_autonyms(),
                 ctx.locale.index(),
             ),
-            PERS_POPUP_THEME => (
+            _ => (
                 combo(l.theme_row, 150.0),
                 150.0,
                 PERSONALIZATION_THEME_CHOICES
@@ -727,12 +725,6 @@ impl PersonalizationView {
                     .map(|&t| ctx.tr(theme_label_key(t)).to_string())
                     .collect(),
                 Self::theme_index(self.snapshot.theme),
-            ),
-            _ => (
-                combo(l.backdrop_row.unwrap_or(l.theme_row), 150.0),
-                150.0,
-                Self::backdrop_items(ctx),
-                Self::backdrop_index(self.snapshot.backdrop_mode),
             ),
         };
         let popup = DropdownPopup::compute(
@@ -746,25 +738,6 @@ impl PersonalizationView {
         (popup, items, sel)
     }
 
-    const BACKDROPS: [(BackdropMode, StringKey); 3] = [
-        (
-            BackdropMode::GlassAcrylic,
-            StringKey::Personalization_Backdrop_Acrylic,
-        ),
-        (BackdropMode::Mica, StringKey::Personalization_Backdrop_Mica),
-        (
-            BackdropMode::MicaAlt,
-            StringKey::Personalization_Backdrop_MicaAlt,
-        ),
-    ];
-
-    fn backdrop_items(ctx: &ViewContext) -> Vec<String> {
-        Self::BACKDROPS
-            .iter()
-            .map(|&(_, key)| ctx.tr(key).to_owned())
-            .collect()
-    }
-
     fn boot_capabilities(&self) -> (bool, bool, bool) {
         let boot_avail =
             self.snapshot.boot_animation_capability == RuntimeCapabilityState::Available;
@@ -772,6 +745,29 @@ impl PersonalizationView {
         let can_browse = logo_avail && self.snapshot.boot_animation_enabled == Some(true);
         let can_restore = logo_avail && self.snapshot.boot_logo_format.is_some();
         (boot_avail, can_browse, can_restore)
+    }
+
+    pub fn set_boot_animation_state(
+        &mut self,
+        enabled: Option<bool>,
+        cap: RuntimeCapabilityState,
+    ) {
+        let prev_checked = self
+            .boot_motion
+            .switch_checked
+            .unwrap_or_else(|| self.snapshot.boot_animation_enabled.unwrap_or(false));
+        let next_checked = enabled.unwrap_or(false);
+        self.snapshot.boot_animation_enabled = enabled;
+        self.snapshot.boot_animation_capability = cap;
+        self.boot_motion.switch_checked = Some(next_checked);
+        if prev_checked != next_checked {
+            self.motion.trigger_switch_progress(
+                PERS_BOOT_SWITCH_NODE_ID,
+                prev_checked,
+                next_checked,
+                Instant::now(),
+            );
+        }
     }
 
     fn sync_boot_motion(&mut self, ctx: &ViewContext, now: Instant) {
@@ -879,20 +875,6 @@ impl PersonalizationView {
                 }
                 actions
             }
-            PERS_POPUP_BACKDROP => {
-                if self.snapshot.theme != ApplicationTheme::Glass {
-                    return Vec::new();
-                }
-                let Some(&(next, _)) = Self::BACKDROPS.get(idx) else {
-                    return Vec::new();
-                };
-                if self.snapshot.backdrop_mode != next {
-                    self.snapshot.backdrop_mode = next;
-                    vec![ViewAction::SetBackdropMode(next)]
-                } else {
-                    Vec::new()
-                }
-            }
             _ => Vec::new(),
         }
     }
@@ -913,13 +895,6 @@ impl PersonalizationView {
             .unwrap_or(4) // Graphite
     }
 
-    fn backdrop_index(mode: BackdropMode) -> usize {
-        Self::BACKDROPS
-            .iter()
-            .position(|&(m, _)| m == mode)
-            .unwrap_or(0)
-    }
-
     fn compute_layout(
         &self,
         ctx: &ViewContext,
@@ -937,7 +912,7 @@ impl PersonalizationView {
         let show_fallback_note = show_backdrop && !self.snapshot.glass_supported;
         let note_h = if show_fallback_note { 34.0 } else { 0.0 };
 
-        let main_row_count = if show_backdrop { 5.0 } else { 3.0 };
+        let main_row_count = if show_backdrop { 4.0 } else { 3.0 };
         let main_h = cp * 2.0 + row_h * main_row_count + row_gap * (main_row_count - 1.0) + note_h;
 
         let custom_p = self
@@ -991,7 +966,6 @@ impl PersonalizationView {
         let theme_row = DipRect::new(main_card.x + cp, y, inner_w, row_h);
         y += row_h;
         let (
-            backdrop_row,
             accent_row,
             accent_swatch_rect,
             accent_box_rect,
@@ -999,8 +973,6 @@ impl PersonalizationView {
             backdrop_note_rect,
         ) = if show_backdrop {
             y += row_gap;
-            let br = DipRect::new(main_card.x + cp, y, inner_w, row_h);
-            y += row_h + row_gap;
             let ar = DipRect::new(main_card.x + cp, y, inner_w, row_h);
             let show_reset = !self
                 .glass_accent_box
@@ -1019,16 +991,9 @@ impl PersonalizationView {
             } else {
                 None
             };
-            (
-                Some(br),
-                Some(ar),
-                Some(swatch_rect),
-                Some(box_rect),
-                reset_rect,
-                note,
-            )
+            (Some(ar), Some(swatch_rect), Some(box_rect), reset_rect, note)
         } else {
-            (None, None, None, None, None, None)
+            (None, None, None, None, None)
         };
 
         let custom_y = main_card.bottom() + mid_gap;
@@ -1101,7 +1066,6 @@ impl PersonalizationView {
                 language_row,
                 temp_unit_row,
                 theme_row,
-                backdrop_row,
                 accent_row,
                 accent_swatch_rect,
                 accent_box_rect,
@@ -1172,17 +1136,6 @@ impl NativeView for PersonalizationView {
             true,
         ));
         id += 1;
-        if let Some(backdrop_row) = l.backdrop_row {
-            frame.controls.push(ControlRecord::combo(
-                id,
-                "Personalization.Backdrop",
-                ctx.tr(StringKey::Personalization_Window_Backdrop),
-                backdrop_row,
-                ctx.tr(Self::BACKDROPS[Self::backdrop_index(self.snapshot.backdrop_mode)].1),
-                true,
-            ));
-            id += 1;
-        }
         if let Some(box_rect) = l.accent_box_rect {
             frame.controls.push(ControlRecord::edit(
                 id,
@@ -1255,6 +1208,16 @@ impl NativeView for PersonalizationView {
         ));
 
         frame.clip_content_controls(l.scroll_viewport);
+        id += 1;
+        if let Some(key) = self.popup.open_key() {
+            let (popup, items, _) = self.compute_popup(key, &l, win_size, ctx, self.popup.scroll_y);
+            let prefix = if key == PERS_POPUP_LANGUAGE {
+                ids::LANGUAGE
+            } else {
+                ids::THEME
+            };
+            push_popup_item_controls(&mut frame, &mut id, prefix, &popup, &items);
+        }
         frame
     }
 
@@ -1322,22 +1285,6 @@ impl NativeView for PersonalizationView {
             automation_id: ids::THEME.to_string(),
         }
         .draw(canvas, l.theme_row, &ctx.theme, ctx.locale.code())?;
-
-        if let Some(backdrop_row) = l.backdrop_row {
-            SettingDropdownRow {
-                title: ctx.tr(StringKey::Personalization_Window_Backdrop).to_string(),
-                state_text: String::new(),
-                is_overridden: false,
-                items: Self::backdrop_items(ctx),
-                selected_index: Self::backdrop_index(self.snapshot.backdrop_mode),
-                min_dropdown_width: 150.0,
-                popup_open: self.popup.is_open(PERS_POPUP_BACKDROP),
-                can_reset: false,
-                state: self.state_for("Personalization.Backdrop", true),
-                automation_id: "Personalization.Backdrop".to_string(),
-            }
-            .draw(canvas, backdrop_row, &ctx.theme, ctx.locale.code())?;
-        }
 
         if let (Some(ar), Some(sw_r), Some(box_r)) =
             (l.accent_row, l.accent_swatch_rect, l.accent_box_rect)
@@ -1550,7 +1497,6 @@ impl NativeView for PersonalizationView {
 
         if let Some((key, progress, _)) =
             self.popup.render_target(&self.motion, PERS_POPUP_NODE_BASE)
-            && (key != PERS_POPUP_BACKDROP || l.backdrop_row.is_some())
         {
             let (popup, items, sel) =
                 self.compute_popup(key, &l, frame.window_size, ctx, self.popup.scroll_y);
@@ -1728,8 +1674,9 @@ impl NativeView for PersonalizationView {
         if button == MouseButton::Left {
             self.dragging_glass_accent = false;
             let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
-            if let (Some(custom_clip), Some(custom_l)) =
-                (l.custom_theme_clip, l.custom_theme_layout.as_ref())
+            if self.snapshot.theme == ApplicationTheme::Custom
+                && let (Some(custom_clip), Some(custom_l)) =
+                    (l.custom_theme_clip, l.custom_theme_layout.as_ref())
             {
                 let eff_clip = custom_clip
                     .intersect(l.scroll_viewport)
@@ -1789,15 +1736,6 @@ impl NativeView for PersonalizationView {
                 );
                 Vec::new()
             }
-            "Personalization.Backdrop" if self.snapshot.theme == ApplicationTheme::Glass => {
-                self.popup.toggle(
-                    &mut self.motion,
-                    PERS_POPUP_NODE_BASE,
-                    PERS_POPUP_BACKDROP,
-                    now,
-                );
-                Vec::new()
-            }
             "Personalization.GlassAccentReset"
                 if self.snapshot.theme == ApplicationTheme::Glass =>
             {
@@ -1853,38 +1791,10 @@ impl NativeView for PersonalizationView {
 
     fn handle_key_down(&mut self, key: u16, ctx: &ViewContext) -> Vec<ViewAction> {
         self.sync_motion_allowed(ctx);
-        if let Some(pkey) = self.popup.open_key() {
-            let (win_size, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
-            let (_, items, sel) = self.compute_popup(pkey, &l, win_size, ctx, self.popup.scroll_y);
-            let cur = self.popup.hovered_index.unwrap_or(sel);
-            match key {
-                vk::ESCAPE => {
-                    self.popup
-                        .dismiss(&mut self.motion, PERS_POPUP_NODE_BASE, Instant::now());
-                    return Vec::new();
-                }
-                vk::UP => {
-                    self.popup.hovered_index = Some(cur.saturating_sub(1));
-                    return Vec::new();
-                }
-                vk::DOWN => {
-                    self.popup.hovered_index = Some((cur + 1).min(items.len().saturating_sub(1)));
-                    return Vec::new();
-                }
-                vk::RETURN => {
-                    self.popup
-                        .dismiss(&mut self.motion, PERS_POPUP_NODE_BASE, Instant::now());
-                    return self.apply_popup_selection(pkey, cur);
-                }
-                _ => return Vec::new(),
-            }
+        if self.popup.open_key().is_some() {
+            return Vec::new();
         }
         if self.snapshot.theme == ApplicationTheme::Glass && self.glass_accent_box.focused {
-            if key == vk::ESCAPE {
-                self.glass_accent_box.focused = false;
-                self.glass_accent_box.collapse_selection();
-                return Vec::new();
-            }
             let prev = self.glass_accent_box.text().to_string();
             if self.glass_accent_box.handle_hex_key_down(
                 key,
@@ -1906,11 +1816,7 @@ impl NativeView for PersonalizationView {
         {
             return actions;
         }
-        if key == vk::ESCAPE {
-            vec![ViewAction::CloseWindow(WindowSurfaceId::Personalization)]
-        } else {
-            Vec::new()
-        }
+        Vec::new()
     }
 
     fn handle_text_char(&mut self, ch: char, _ctx: &ViewContext) -> Vec<ViewAction> {
@@ -1982,7 +1888,7 @@ impl NativeView for PersonalizationView {
     }
 
     fn has_resizing_motion(&self) -> bool {
-        self.motion.next_deadline(Instant::now()).is_some()
+        self.motion.has_active_for_node(PERS_CUSTOM_THEME_NODE_ID)
     }
 
     fn on_hidden(&mut self) -> Vec<ViewAction> {
@@ -2132,42 +2038,24 @@ mod tests {
         );
         assert!(ng_frame.find_control("CustomTheme.ColorWheel").is_none());
         let (_, ng_l) = non_glass.compute_layout(&ctx, 900.0);
-        assert!(ng_l.backdrop_row.is_none());
         assert!(ng_l.accent_row.is_none());
         assert!(ng_l.backdrop_note_rect.is_none());
         assert!(ng_l.custom_theme_layout.is_none());
 
-        assert_eq!(
-            PersonalizationView::backdrop_items(&ctx),
-            vec!["Acrylic", "Mica", "Mica Alt"]
-        );
-        assert_eq!(PersonalizationView::backdrop_index(BackdropMode::Solid), 0);
-        for (idx, &(mode, _)) in PersonalizationView::BACKDROPS.iter().enumerate() {
-            assert_eq!(PersonalizationView::backdrop_index(mode), idx);
-        }
-
         let view = PersonalizationView::new(PersonalizationSnapshot {
             theme: ApplicationTheme::Glass,
             glass_supported: false,
-            backdrop_mode: BackdropMode::MicaAlt,
+            backdrop_mode: BackdropMode::GlassAcrylic,
             ..Default::default()
         });
         let (_, l) = view.compute_layout(&ctx, 900.0);
-        let backdrop = l.backdrop_row.expect("Glass backdrop row");
         let accent = l.accent_row.expect("Glass accent row");
         let note = l.backdrop_note_rect.expect("Glass fallback warning");
-        assert!(accent.y >= backdrop.bottom());
+        assert!(accent.y >= l.theme_row.bottom());
         assert!(note.y >= accent.bottom());
         assert!(note.bottom() <= l.main_card.bottom());
         let gframe = view.build_frame(&ctx, 900.0);
-        assert_eq!(
-            gframe
-                .find_control("Personalization.Backdrop")
-                .unwrap()
-                .value
-                .as_deref(),
-            Some("Mica Alt")
-        );
+        assert!(gframe.find_control("Personalization.Backdrop").is_none());
         assert!(
             gframe
                 .find_control("Personalization.GlassAccentHex")
@@ -2179,7 +2067,6 @@ mod tests {
             ..view.snapshot.clone()
         });
         let (_, no_note) = supported.compute_layout(&ctx, 900.0);
-        assert!(no_note.backdrop_row.is_some());
         assert!(no_note.accent_row.is_some());
         assert!(no_note.backdrop_note_rect.is_none());
         for theme in PERSONALIZATION_THEME_CHOICES {
@@ -2306,19 +2193,6 @@ mod tests {
             ]
         );
         assert_eq!(view.snapshot.backdrop_mode, BackdropMode::GlassAcrylic);
-
-        // Selecting Mica via backdrop popup while on Glass emits SetBackdropMode(Mica).
-        assert_eq!(
-            view.apply_popup_selection(PERS_POPUP_BACKDROP, 1),
-            vec![ViewAction::SetBackdropMode(BackdropMode::Mica)]
-        );
-        assert_eq!(view.snapshot.backdrop_mode, BackdropMode::Mica);
-        assert_eq!(
-            view.apply_popup_selection(PERS_POPUP_BACKDROP, 2),
-            vec![ViewAction::SetBackdropMode(BackdropMode::MicaAlt)]
-        );
-        assert!(view.apply_popup_selection(PERS_POPUP_BACKDROP, 3).is_empty());
-        assert_eq!(view.snapshot.backdrop_mode, BackdropMode::MicaAlt);
 
         // Editing Glass accent hex emits SetGlassAccentHex immediately on valid #RRGGBB;
         // reset restores default #00AEC7.

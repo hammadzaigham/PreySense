@@ -445,6 +445,7 @@ impl NativeView for CustomModalView {
                 id += 1;
             }
         }
+        frame.clip_content_controls(l.scroll_viewport);
 
         if let Some(cr) = l.cancel_rect {
             let label = self
@@ -600,11 +601,13 @@ impl NativeView for CustomModalView {
                     .unwrap_or_else(|| ctx.tr(StringKey::Cancel)),
                 ButtonVariant::Standard,
             );
+            b.automation_id = ids::CANCEL.to_string();
             b.state = self.state_for(ids::CANCEL, true);
             buttons.push(b);
         }
         if let Some(slabel) = self.spec.secondary_label.as_deref() {
             let mut b = Button::new(slabel, ButtonVariant::Standard);
+            b.automation_id = "Confirmation.SecondaryButton".to_string();
             b.state = self.state_for("Confirmation.SecondaryButton", true);
             buttons.push(b);
         }
@@ -619,6 +622,7 @@ impl NativeView for CustomModalView {
                 ButtonVariant::Primary
             },
         );
+        ok_btn.automation_id = ids::CONFIRM.to_string();
         ok_btn.state = self.state_for(ids::CONFIRM, true);
         buttons.push(ok_btn);
 
@@ -701,22 +705,21 @@ impl NativeView for CustomModalView {
         }
     }
 
+    fn handle_mouse_wheel(&mut self, pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
+        frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
+    }
+
     fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
-        match key {
-            vk::RETURN => vec![ViewAction::ModalConfirm],
-            vk::ESCAPE => vec![if self.spec.show_cancel {
-                ViewAction::ModalCancel
-            } else {
-                ViewAction::ModalDismiss
-            }],
-            _ if self.spec.input_value.is_some() && self.input_box.focused => {
-                let ctrl = preysense_ui::controls::is_ctrl_held();
-                let shift = preysense_ui::controls::is_shift_held();
-                let _ = self.input_box.handle_key_down(key, ctrl, shift);
-                Vec::new()
+        if self.spec.input_value.is_some() && self.input_box.focused {
+            if key == vk::RETURN {
+                return vec![ViewAction::ModalConfirm];
             }
-            _ => Vec::new(),
+            let ctrl = preysense_ui::controls::is_ctrl_held();
+            let shift = preysense_ui::controls::is_shift_held();
+            let _ = self.input_box.handle_key_down(key, ctrl, shift);
         }
+        Vec::new()
     }
 
     fn handle_text_char(&mut self, ch: char, _ctx: &ViewContext) -> Vec<ViewAction> {
@@ -777,14 +780,8 @@ mod tests {
         ] {
             assert!(frame.find_control(aid).is_some(), "missing {aid}");
         }
-        assert_eq!(
-            view.handle_key_down(vk::RETURN, &ctx),
-            vec![ViewAction::ModalConfirm]
-        );
-        assert_eq!(
-            view.handle_key_down(vk::ESCAPE, &ctx),
-            vec![ViewAction::ModalCancel]
-        );
+        assert_eq!(view.handle_key_down(vk::RETURN, &ctx), Vec::new());
+        assert_eq!(view.handle_key_down(vk::ESCAPE, &ctx), Vec::new());
 
         let compact = CustomModalView::new(CustomModalSpec {
             subtitle: "Keep these display settings?".to_string(),

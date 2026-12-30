@@ -29,7 +29,8 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, draw_scrollbar_if_needed,
-    draw_title_bar, draw_wrapped_text, footer_rect_for_window, title_bar_close_record, vk,
+    draw_title_bar, draw_wrapped_text, footer_rect_for_window, push_popup_item_controls,
+    title_bar_close_record, vk,
 };
 
 pub const HOTKEY_ROW_ORDER: [(HotkeyAction, StringKey); 9] = [
@@ -196,12 +197,28 @@ impl HotkeysView {
         }
     }
 
-    fn mode_key_items(ctx: &ViewContext) -> Vec<String> {
-        vec![
-            ctx.tr(StringKey::Cycle_Modes).to_string(),
-            ctx.tr(StringKey::Toggle_Turbo).to_string(),
-            ctx.tr(StringKey::Toggle_Performance).to_string(),
-        ]
+    fn mode_key_behaviors(&self) -> Vec<ModeKeyBehavior> {
+        let mut out = vec![ModeKeyBehavior::Cycle];
+        if self.snapshot.turbo_supported {
+            out.push(ModeKeyBehavior::ToggleTurbo);
+        }
+        if self.snapshot.performance_supported {
+            out.push(ModeKeyBehavior::TogglePerformance);
+        }
+        out
+    }
+
+    fn mode_key_items(&self, ctx: &ViewContext) -> Vec<String> {
+        self.mode_key_behaviors()
+            .into_iter()
+            .map(|b| match b {
+                ModeKeyBehavior::Cycle => ctx.tr(StringKey::Cycle_Modes).to_string(),
+                ModeKeyBehavior::ToggleTurbo => ctx.tr(StringKey::Toggle_Turbo).to_string(),
+                ModeKeyBehavior::TogglePerformance => {
+                    ctx.tr(StringKey::Toggle_Performance).to_string()
+                }
+            })
+            .collect()
     }
 
     fn mode_key_popup(&self, l: &HotkeysLayout, win_size: DipSize, scroll_y: f32) -> DropdownPopup {
@@ -597,6 +614,12 @@ impl NativeView for HotkeysView {
             l.btn_reset,
             true,
         ));
+        id += 1;
+        if self.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY) {
+            let popup = self.mode_key_popup(&l, win_size, self.popup.scroll_y);
+            let items = self.mode_key_items(ctx);
+            push_popup_item_controls(&mut frame, &mut id, ids::MODE_KEY_BEHAVIOR, &popup, &items);
+        }
 
         frame
     }
@@ -764,7 +787,7 @@ impl NativeView for HotkeysView {
         }
 
         canvas.fill_rounded_rect(l.mode_key_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        let mode_items = Self::mode_key_items(ctx);
+        let mode_items = self.mode_key_items(ctx);
         SettingDropdownRow {
             title: ctx.tr(StringKey::Mode_Key_Behavior).to_string(),
             state_text: String::new(),
@@ -874,11 +897,11 @@ impl NativeView for HotkeysView {
                 let popup = self.mode_key_popup(&l, win_size, self.popup.scroll_y);
                 let now = Instant::now();
                 if let Some(idx) = popup.hit(pt) {
-                    let next = match idx {
-                        0 => ModeKeyBehavior::Cycle,
-                        1 => ModeKeyBehavior::ToggleTurbo,
-                        _ => ModeKeyBehavior::TogglePerformance,
-                    };
+                    let behaviors = self.mode_key_behaviors();
+                    let next = behaviors
+                        .get(idx)
+                        .copied()
+                        .unwrap_or(ModeKeyBehavior::Cycle);
                     self.popup.last_popup = Some((HOTKEYS_MODE_KEY_POPUP_KEY, popup));
                     self.popup
                         .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, now);
@@ -1023,51 +1046,7 @@ impl NativeView for HotkeysView {
         frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, key: u16, ctx: &ViewContext) -> Vec<ViewAction> {
-        self.sync_motion_allowed(ctx);
-        if self.popup.is_open(HOTKEYS_MODE_KEY_POPUP_KEY) {
-            let cur = self
-                .popup
-                .hovered_index
-                .unwrap_or(self.snapshot.mode_key_behavior as usize);
-            match key {
-                vk::ESCAPE => {
-                    self.popup
-                        .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, Instant::now());
-                    return Vec::new();
-                }
-                vk::UP => {
-                    self.popup.hovered_index = Some(cur.saturating_sub(1));
-                    return Vec::new();
-                }
-                vk::DOWN => {
-                    self.popup.hovered_index = Some((cur + 1).min(2));
-                    return Vec::new();
-                }
-                vk::RETURN => {
-                    let next = match cur {
-                        0 => ModeKeyBehavior::Cycle,
-                        1 => ModeKeyBehavior::ToggleTurbo,
-                        _ => ModeKeyBehavior::TogglePerformance,
-                    };
-                    self.popup
-                        .dismiss(&mut self.motion, HOTKEYS_POPUP_NODE_BASE, Instant::now());
-                    if self.snapshot.mode_key_behavior != next {
-                        self.snapshot.mode_key_behavior = next;
-                        return vec![ViewAction::SetModeKeyBehavior(next)];
-                    }
-                    return Vec::new();
-                }
-                _ => return Vec::new(),
-            }
-        }
-        if key == vk::ESCAPE {
-            if self.recording.is_some() {
-                self.recording = None;
-                return vec![ViewAction::CancelHotkeyCapture];
-            }
-            return vec![ViewAction::CloseWindow(WindowSurfaceId::Hotkeys)];
-        }
+    fn handle_key_down(&mut self, _key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
         Vec::new()
     }
 

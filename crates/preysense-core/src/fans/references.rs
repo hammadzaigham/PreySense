@@ -783,7 +783,11 @@ impl ZpdFanReference {
 pub struct EtronFanReference;
 
 impl EtronFanReference {
-    pub const TABLE_LENGTH: usize = 12 * 10;
+    pub const STAGE_COUNT: usize = 12;
+    pub const RECORD_SIZE: usize = 10;
+    pub const TABLE_LENGTH: usize = Self::STAGE_COUNT * Self::RECORD_SIZE;
+    pub const MAX_CPU_RPM: i32 = 5810;
+    pub const MAX_GPU_RPM: i32 = 5950;
     const SLOT_INDICES: [usize; 20] = [0, 1, 2, 3, 1, 4, 1, 2, 5, 1, 6, 7, 8, 9, 7, 6, 7, 8, 10, 7];
     const TABLES: [&'static str; 11] = [
         "00ff32002c00000000000105442d2f290708070802054733322d0794079403054a4535300848084804054d4838330910091005ff504b3b360a500a5006ff7f4e3e390adc0adc07ff7f7f7f3c0bfe0bfe08ff7f7f7f7f0bfe0bfe09ff7f7f7f7f0bfe0bfe0aff7f7f7f7f0bfe0bfe0bff7f7f7f7f16b21716",
@@ -851,6 +855,94 @@ impl EtronFanReference {
             && slot == (group as u8) * 5 + fanm
             && hex_decode(Self::TABLES[Self::SLOT_INDICES[slot as usize]])
                 .is_ok_and(|raw| raw == bytes)
+    }
+
+    pub fn get_raw_slot(slot: usize) -> Option<Vec<u8>> {
+        let &table_idx = Self::SLOT_INDICES.get(slot)?;
+        hex_decode(Self::TABLES[table_idx]).ok()
+    }
+
+    pub fn is_valid_candidate(bytes: &[u8]) -> bool {
+        if bytes.len() != Self::TABLE_LENGTH {
+            return false;
+        }
+        for i in 0..Self::STAGE_COUNT {
+            let row = &bytes[i * Self::RECORD_SIZE..(i + 1) * Self::RECORD_SIZE];
+            let cpu_rpm = u16::from_be_bytes([row[6], row[7]]) as i32;
+            let gpu_rpm = u16::from_be_bytes([row[8], row[9]]) as i32;
+            if row[0] != i as u8
+                || row[1] == 0
+                || row[2] > 127
+                || row[3] > row[2]
+                || row[4] > 127
+                || row[5] > row[4]
+                || cpu_rpm > Self::MAX_CPU_RPM
+                || gpu_rpm > Self::MAX_GPU_RPM
+                || (i == Self::STAGE_COUNT - 1 && (row[2] != 127 || row[4] != 127))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn try_compile(stages: &[NativeEcStageConfig]) -> Result<Vec<u8>, String> {
+        if stages.len() != Self::STAGE_COUNT {
+            return Err(format!(
+                "Etron ZGWB-E firmware requires twelve ten-byte records (received {}).",
+                stages.len()
+            ));
+        }
+        let mut out = vec![0u8; Self::TABLE_LENGTH];
+        for (i, s) in stages.iter().enumerate() {
+            if s.cpu_fall_c > s.cpu_rise_c || s.gpu_fall_c > s.gpu_rise_c {
+                return Err(format!(
+                    "Invalid Etron fan stage {i}: fall temperature must not exceed rise."
+                ));
+            }
+            if !(1..=255).contains(&s.transition_counter)
+                || !(0..=127).contains(&s.cpu_rise_c)
+                || !(0..=127).contains(&s.cpu_fall_c)
+                || !(0..=127).contains(&s.gpu_rise_c)
+                || !(0..=127).contains(&s.gpu_fall_c)
+                || !(0..=Self::MAX_CPU_RPM).contains(&s.cpu_target_rpm)
+                || !(0..=Self::MAX_GPU_RPM).contains(&s.gpu_target_rpm)
+                || (i == Self::STAGE_COUNT - 1 && (s.cpu_rise_c != 127 || s.gpu_rise_c != 127))
+            {
+                return Err(format!("Invalid Etron fan stage {i}."));
+            }
+            let row = &mut out[i * Self::RECORD_SIZE..(i + 1) * Self::RECORD_SIZE];
+            row[0] = i as u8;
+            row[1] = s.transition_counter as u8;
+            row[2] = s.cpu_rise_c as u8;
+            row[3] = s.cpu_fall_c as u8;
+            row[4] = s.gpu_rise_c as u8;
+            row[5] = s.gpu_fall_c as u8;
+            row[6..8].copy_from_slice(&(s.cpu_target_rpm as u16).to_be_bytes());
+            row[8..10].copy_from_slice(&(s.gpu_target_rpm as u16).to_be_bytes());
+        }
+        Ok(out)
+    }
+
+    pub fn build_software_targets(
+        factory: &FactoryFanTable,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+    ) -> Result<Vec<u8>, String> {
+        if factory.layout != NativeFanTableLayout::etron() {
+            return Err("Expected Etron ZGWB-E table.".into());
+        }
+        let slot = usize::try_from(factory.variant_bit * 5 + factory.ec_mode_code)
+            .map_err(|_| "Invalid Etron slot.".to_string())?;
+        let mut bytes = Self::get_raw_slot(slot).ok_or("Invalid Etron slot.")?;
+        let cpu = (cpu_rpm.clamp(0, Self::MAX_CPU_RPM) as u16).to_be_bytes();
+        let gpu = (gpu_rpm.clamp(0, Self::MAX_GPU_RPM) as u16).to_be_bytes();
+        for stage in 0..Self::STAGE_COUNT {
+            let off = stage * Self::RECORD_SIZE;
+            bytes[off + 6..off + 8].copy_from_slice(&cpu);
+            bytes[off + 8..off + 10].copy_from_slice(&gpu);
+        }
+        Ok(bytes)
     }
 }
 

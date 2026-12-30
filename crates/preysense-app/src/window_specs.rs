@@ -1,6 +1,5 @@
-//! Canonical window metadata for all 23 PreySense window/dialog surfaces
-//! (`MainWindow` + 22 `Views/`), aligned byte-for-byte with every `.xaml`
-//! file's `Width`, `MinWidth`, `MaxWidth`, `Height`, `SizeToContent`,
+//! Canonical window metadata for all 20 PreySense standalone window/dialog surfaces,
+//! aligned with `Width`, `MinWidth`, `MaxWidth`, `Height`, `SizeToContent`,
 //! `ShowInTaskbar`, and `AutomationProperties.AutomationId`.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -8,10 +7,8 @@ pub enum WindowSurfaceId {
     Dashboard,
     Battery,
     CustomModalDialog,
-    CustomTheme,
     Diagnostics,
     FanCurve,
-    FanSettings,
     GameConfig,
     GameDiscovery,
     Games,
@@ -22,7 +19,6 @@ pub enum WindowSurfaceId {
     ModeSettings,
     ModeToast,
     NativeEcStageEditor,
-    OverlaySettings,
     Personalization,
     QuickGaming,
     Settings,
@@ -114,21 +110,6 @@ pub const ALL_WINDOW_SURFACES: &[WindowSurfaceSpec] = &[
         activates_on_show: true,
     },
     WindowSurfaceSpec {
-        id: WindowSurfaceId::CustomTheme,
-        automation_id: "CustomTheme.Window",
-        group: WindowGroup::ChildDialog,
-        width_dip: 460,
-        min_width_dip: None,
-        max_width_dip: None,
-        height_dip: None,
-        max_height_dip: None,
-        size_policy: SizePolicy::ContentHeight,
-        is_primary_subwindow: false,
-        show_in_taskbar: true,
-        has_inset_footer: true,
-        activates_on_show: true,
-    },
-    WindowSurfaceSpec {
         id: WindowSurfaceId::Diagnostics,
         automation_id: "Diagnostics.Window",
         group: WindowGroup::ChildDialog,
@@ -154,21 +135,6 @@ pub const ALL_WINDOW_SURFACES: &[WindowSurfaceSpec] = &[
         max_height_dip: None,
         size_policy: SizePolicy::ContentHeight,
         is_primary_subwindow: true,
-        show_in_taskbar: true,
-        has_inset_footer: false,
-        activates_on_show: true,
-    },
-    WindowSurfaceSpec {
-        id: WindowSurfaceId::FanSettings,
-        automation_id: "FanSettings.Window",
-        group: WindowGroup::ChildDialog,
-        width_dip: 460,
-        min_width_dip: None,
-        max_width_dip: None,
-        height_dip: None,
-        max_height_dip: None,
-        size_policy: SizePolicy::ContentHeight,
-        is_primary_subwindow: false,
         show_in_taskbar: true,
         has_inset_footer: false,
         activates_on_show: true,
@@ -282,9 +248,9 @@ pub const ALL_WINDOW_SURFACES: &[WindowSurfaceSpec] = &[
         id: WindowSurfaceId::ModeSettings,
         automation_id: "Tuning.Window",
         group: WindowGroup::GroupA,
-        width_dip: 996,
+        width_dip: 1056,
         min_width_dip: Some(720),
-        max_width_dip: Some(996),
+        max_width_dip: Some(1056),
         height_dip: None,
         max_height_dip: None,
         size_policy: SizePolicy::ContentHeight,
@@ -321,21 +287,6 @@ pub const ALL_WINDOW_SURFACES: &[WindowSurfaceSpec] = &[
         is_primary_subwindow: false,
         show_in_taskbar: true,
         has_inset_footer: true,
-        activates_on_show: true,
-    },
-    WindowSurfaceSpec {
-        id: WindowSurfaceId::OverlaySettings,
-        automation_id: "OverlaySettings.Window",
-        group: WindowGroup::ChildDialog,
-        width_dip: 520,
-        min_width_dip: Some(460),
-        max_width_dip: None,
-        height_dip: None,
-        max_height_dip: None,
-        size_policy: SizePolicy::ContentHeight,
-        is_primary_subwindow: false,
-        show_in_taskbar: true,
-        has_inset_footer: false,
         activates_on_show: true,
     },
     WindowSurfaceSpec {
@@ -428,15 +379,15 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn registers_all_23_distinct_surfaces_matching_xaml_metrics() {
-        assert_eq!(ALL_WINDOW_SURFACES.len(), 23);
+    fn registers_all_20_distinct_surfaces() {
+        assert_eq!(ALL_WINDOW_SURFACES.len(), 20);
         let ids: HashSet<_> = ALL_WINDOW_SURFACES.iter().map(|s| s.id).collect();
         let auto_ids: HashSet<_> = ALL_WINDOW_SURFACES
             .iter()
             .map(|s| s.automation_id)
             .collect();
-        assert_eq!(ids.len(), 23);
-        assert_eq!(auto_ids.len(), 23);
+        assert_eq!(ids.len(), 20);
+        assert_eq!(auto_ids.len(), 20);
         assert!(!spec_for(WindowSurfaceId::ModeToast).activates_on_show);
         assert_eq!(spec_for(WindowSurfaceId::Keyboard).width_dip, 940);
         assert_eq!(spec_for(WindowSurfaceId::Games).width_dip, 920);
@@ -444,7 +395,7 @@ mod tests {
         assert_eq!(spec_for(WindowSurfaceId::Dashboard).width_dip, 500);
         assert_eq!(spec_for(WindowSurfaceId::Battery).width_dip, 450);
         assert_eq!(spec_for(WindowSurfaceId::FanCurve).width_dip, 560);
-        assert_eq!(spec_for(WindowSurfaceId::ModeSettings).width_dip, 996);
+        assert_eq!(spec_for(WindowSurfaceId::ModeSettings).width_dip, 1056);
         assert_eq!(
             spec_for(WindowSurfaceId::ModeSettings).min_width_dip,
             Some(720)
@@ -454,7 +405,7 @@ mod tests {
             680
         );
         assert_eq!(spec_for(WindowSurfaceId::Diagnostics).width_dip, 620);
-        assert_eq!(spec_for(WindowSurfaceId::OverlaySettings).width_dip, 520);
+        assert_eq!(spec_for(WindowSurfaceId::TuningSettings).width_dip, 460);
         assert_eq!(spec_for(WindowSurfaceId::Hotkeys).width_dip, 510);
         assert_eq!(spec_for(WindowSurfaceId::Update).width_dip, 480);
     }

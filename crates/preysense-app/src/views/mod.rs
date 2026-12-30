@@ -66,13 +66,6 @@ mod tests {
                 view: Box::new(PersonalizationView::default()),
             },
             ViewCase {
-                id: WindowSurfaceId::CustomTheme,
-                width_dip: 460,
-                show_in_taskbar: true,
-                automation_id: "CustomTheme.Window",
-                view: Box::new(CustomThemeView::default()),
-            },
-            ViewCase {
                 id: WindowSurfaceId::Hotkeys,
                 width_dip: 510,
                 show_in_taskbar: true,
@@ -116,7 +109,7 @@ mod tests {
             },
         ];
 
-        assert_eq!(cases.len(), 10);
+        assert_eq!(cases.len(), 9);
         for case in &cases {
             let spec = spec_for(case.id);
             assert_eq!(case.view.surface_id(), case.id);

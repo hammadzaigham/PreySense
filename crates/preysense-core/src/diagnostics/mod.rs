@@ -752,6 +752,13 @@ pub fn evaluate_ac_adapter_power_limit(
                 )),
             };
         }
+        if model.to_ascii_uppercase().contains("PHN16-73") {
+            return DiagnosticCapabilityItem {
+                key: "ac_adapter_power_limit".into(),
+                status: DiagnosticCapabilityStatus::Unsupported,
+                details: Some("Macan ACTP at XRAM 0x056D (read-only diagnostics only)".into()),
+            };
+        }
         return DiagnosticCapabilityItem {
             key: "ac_adapter_power_limit".into(),
             status: DiagnosticCapabilityStatus::Unsupported,

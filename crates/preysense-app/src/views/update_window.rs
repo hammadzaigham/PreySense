@@ -31,7 +31,7 @@ use crate::window_specs::WindowSurfaceId;
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, draw_scrollbar_if_needed,
     draw_section_header, draw_title_bar, draw_wrapped_text, estimate_wrapped_lines,
-    footer_rect_for_window, title_bar_close_record, vk,
+    footer_rect_for_window, title_bar_close_record,
 };
 
 #[derive(Debug, Clone)]
@@ -543,7 +543,9 @@ impl UpdateWindowView {
         }
         if id == "Update.SecondaryAction" {
             return match self.snapshot.state {
-                UpdateState::Checking | UpdateState::Downloading => vec![ViewAction::UpdateCancel],
+                UpdateState::Idle | UpdateState::Checking | UpdateState::Downloading => {
+                    vec![ViewAction::UpdateCancel]
+                }
                 _ => vec![ViewAction::UpdateLater],
             };
         }
@@ -645,11 +647,12 @@ impl UpdateWindowView {
         if show_progress {
             content_height += SpacingTokens::MAIN_SECTION_MARGIN + progress_h;
         }
-        content_height += 10.0;
-
         let (sec_lbl, pri_lbl) = self.footer_labels(ctx);
         let btn_count = usize::from(sec_lbl.is_some()) + usize::from(pri_lbl.is_some());
         let has_footer = btn_count > 0;
+        if !has_footer {
+            content_height += 10.0;
+        }
         let footer_h = if has_footer {
             WindowFooterSurface::desired_height() + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical()
         } else {
@@ -1264,19 +1267,31 @@ impl NativeView for UpdateWindowView {
             .with_ellipsis(true);
             let view_full_hovered =
                 self.hovered_id.as_deref() == Some("Update.BtnViewFullNotes");
+            let view_full_label = ctx.tr(StringKey::Update_View_Full_Notes);
             canvas.draw_text(
-                ctx.tr(StringKey::Update_View_Full_Notes),
+                view_full_label,
                 l.view_full_btn,
                 &link_fmt,
                 ctx.theme.accent,
                 None,
             )?;
             if view_full_hovered {
+                let text_w = canvas
+                    .text_cache_mut()
+                    .measure_text(
+                        view_full_label,
+                        &link_fmt,
+                        l.view_full_btn.width,
+                        l.view_full_btn.height,
+                        None,
+                    )?
+                    .width
+                    .min(l.view_full_btn.width);
                 canvas.fill_rect(
                     DipRect::new(
-                        l.view_full_btn.x,
+                        l.view_full_btn.right() - text_w,
                         l.view_full_btn.bottom() - 2.0,
-                        l.view_full_btn.width,
+                        text_w,
                         1.0,
                     ),
                     ctx.theme.accent,
@@ -1530,11 +1545,13 @@ impl NativeView for UpdateWindowView {
             let mut buttons = Vec::new();
             if let Some(lbl) = sec_lbl {
                 let mut b = Button::new(lbl, ButtonVariant::Standard);
+                b.automation_id = "Update.SecondaryAction".to_string();
                 b.state = self.state_for("Update.SecondaryAction", true);
                 buttons.push(b);
             }
             if let Some(lbl) = pri_lbl {
                 let mut b = Button::primary(lbl);
+                b.automation_id = "Update.PrimaryAction".to_string();
                 b.state = self.state_for("Update.PrimaryAction", true);
                 buttons.push(b);
             }
@@ -1551,7 +1568,16 @@ impl NativeView for UpdateWindowView {
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-        let next = frame.hit_control(pt).map(|c| c.automation_id.clone());
+        let next = frame
+            .hit_control(pt)
+            .filter(|c| {
+                !matches!(
+                    c.kind,
+                    preysense_ui::uia::UiaControlKind::ProgressBar
+                        | preysense_ui::uia::UiaControlKind::Text
+                )
+            })
+            .map(|c| c.automation_id.clone());
         if next != self.hovered_id {
             self.hovered_id = next;
             true
@@ -1599,12 +1625,8 @@ impl NativeView for UpdateWindowView {
         frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
-        if key == vk::ESCAPE {
-            vec![ViewAction::CloseWindow(WindowSurfaceId::Update)]
-        } else {
-            Vec::new()
-        }
+    fn handle_key_down(&mut self, _key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+        Vec::new()
     }
 }
 

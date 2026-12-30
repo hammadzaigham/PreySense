@@ -39,7 +39,7 @@ use preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
-use preysense_platform::windows_core::{HSTRING, w};
+use preysense_platform::windows_core::HSTRING;
 use preysense_ui::controls::ThemedIcon;
 use preysense_ui::dpi::{
     DipRect, DipSize, PxPoint, PxRect, PxSize, monitor_work_area_for_window, primary_work_area,
@@ -62,9 +62,12 @@ pub const TOAST_FADE_IN_DURATION: Duration = Duration::from_millis(150);
 pub const TOAST_HOLD_DURATION: Duration = Duration::from_millis(1800);
 pub const TOAST_FADE_OUT_DURATION: Duration = Duration::from_millis(220);
 pub const TOAST_TOTAL_DURATION: Duration = Duration::from_millis(150 + 1800 + 220);
-const TOAST_ENTER_OFFSET_Y: f32 = 8.0;
-const TOAST_EXIT_OFFSET_Y: f32 = 4.0;
-const TOAST_CORNER_RADIUS_DIP: f32 = 20.0;
+const TOAST_ENTER_OFFSET_Y: f32 = 14.0;
+const TOAST_EXIT_OFFSET_Y: f32 = 6.0;
+const TOAST_ENTER_SCALE: f32 = 0.90;
+const TOAST_EXIT_SCALE: f32 = 0.94;
+const TOAST_SURFACE_PAD_DIP: f32 = 12.0;
+const TOAST_CORNER_RADIUS_DIP: f32 = 10.0;
 const TOAST_ICON_SIZE_DIP: f32 = 18.0;
 const TOAST_ICON_TEXT_GAP_DIP: f32 = 9.0;
 const TOAST_PAD_X_DIP: f32 = 12.0;
@@ -184,7 +187,7 @@ impl ToastAnimState {
                 } else {
                     let t = (elapsed.as_secs_f32() / TOAST_FADE_IN_DURATION.as_secs_f32())
                         .clamp(0.0, 1.0);
-                    let e = Easing::EaseOut.apply(t);
+                    let e = Easing::StrongEaseOut.apply(t);
                     self.current_opacity = self.start_opacity + (1.0 - self.start_opacity) * e;
                     self.current_offset_y = self.start_offset_y * (1.0 - e);
                     (self.current_opacity, self.current_offset_y, false)
@@ -220,6 +223,32 @@ impl ToastAnimState {
                 }
             }
         }
+    }
+
+    /// Advances phase and returns `(opacity, offset_y, scale, finished)`.
+    fn evaluate_with_scale(
+        &mut self,
+        now: Instant,
+        animations_allowed: bool,
+    ) -> (f32, f32, f32, bool) {
+        let (opacity, offset_y, finished) = self.evaluate(now, animations_allowed);
+        let scale = if !animations_allowed {
+            1.0
+        } else {
+            match self.phase {
+                ToastPhase::Hidden => TOAST_EXIT_SCALE,
+                ToastPhase::Hold => 1.0,
+                ToastPhase::FadeIn => {
+                    let frac = (offset_y / TOAST_ENTER_OFFSET_Y.max(1.0)).clamp(0.0, 1.0);
+                    1.0 - (1.0 - TOAST_ENTER_SCALE) * frac
+                }
+                ToastPhase::FadeOut => {
+                    let frac = (1.0 - opacity).clamp(0.0, 1.0);
+                    1.0 - (1.0 - TOAST_EXIT_SCALE) * frac
+                }
+            }
+        };
+        (opacity, offset_y, scale, finished)
     }
 
     fn next_deadline(&self, now: Instant, animations_allowed: bool) -> Option<Instant> {
@@ -263,8 +292,10 @@ pub struct ModeToastLayeredHost {
     animations_allowed: bool,
     base_pos_px: PxPoint,
     size_px: PxSize,
+    pill_size_dip: DipSize,
     dpi_scale: f32,
     needs_repaint: bool,
+    needs_rest_frame: bool,
 }
 
 impl core::fmt::Debug for ModeToastLayeredHost {
@@ -306,8 +337,10 @@ impl ModeToastLayeredHost {
                 width: 160,
                 height: 40,
             },
+            pill_size_dip: DipSize::new(160.0, 40.0),
             dpi_scale: 1.0,
             needs_repaint: false,
+            needs_rest_frame: false,
         }
     }
 
@@ -367,12 +400,23 @@ impl ModeToastLayeredHost {
             1.0
         };
         let width_dip = ModeToastView::computed_width_for(&self.label);
-        let size_px = PxSize {
+        self.pill_size_dip = DipSize::new(width_dip, ModeToastView::HEIGHT_DIP);
+        let pad_px = (TOAST_SURFACE_PAD_DIP * self.dpi_scale).ceil() as i32;
+        let pad_bottom_px = ((TOAST_SURFACE_PAD_DIP + TOAST_ENTER_OFFSET_Y) * self.dpi_scale).ceil() as i32;
+        let pill_px = PxSize {
             width: (width_dip * self.dpi_scale).ceil().max(1.0) as i32,
             height: (ModeToastView::HEIGHT_DIP * self.dpi_scale).ceil().max(1.0) as i32,
         };
+        let size_px = PxSize {
+            width: pill_px.width + pad_px * 2,
+            height: pill_px.height + pad_px + pad_bottom_px,
+        };
         self.size_px = size_px;
-        self.base_pos_px = ModeToastView::bottom_center_position_px(size_px, work);
+        let pill_pos = ModeToastView::bottom_center_position_px(pill_px, work);
+        self.base_pos_px = PxPoint {
+            x: pill_pos.x - pad_px,
+            y: pill_pos.y - pad_px,
+        };
         if self
             .surface
             .as_ref()
@@ -383,7 +427,7 @@ impl ModeToastLayeredHost {
         if let Some(win) = self.window.as_mut() {
             win.set_bounds_core(
                 self.base_pos_px.x,
-                self.base_pos_px.y + (self.anim.current_offset_y * self.dpi_scale).round() as i32,
+                self.base_pos_px.y,
                 size_px.width,
                 size_px.height,
             );
@@ -391,27 +435,39 @@ impl ModeToastLayeredHost {
                 let _ = win.show();
             }
         }
+        let (_, offset_y, scale, _) = self.anim.evaluate_with_scale(now, self.animations_allowed);
         let alpha = (self.anim.current_opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-        self.render_and_present(alpha, self.anim.current_offset_y);
+        self.render_and_present(alpha, offset_y, scale);
     }
 
     pub fn tick(&mut self, now: Instant) {
         if self.anim.phase == ToastPhase::Hidden {
             return;
         }
-        let (opacity, offset_y, finished) = self.anim.evaluate(now, self.animations_allowed);
+        let (opacity, offset_y, scale, finished) =
+            self.anim.evaluate_with_scale(now, self.animations_allowed);
         if finished {
             self.release_resources();
             return;
         }
         let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-        if self.needs_repaint {
-            self.render_and_present(alpha, offset_y);
+        let animating_transform = self.animations_allowed
+            && matches!(self.anim.phase, ToastPhase::FadeIn | ToastPhase::FadeOut);
+        if self.needs_repaint || animating_transform {
+            self.needs_rest_frame = animating_transform && self.anim.phase == ToastPhase::FadeIn;
+            self.render_and_present(alpha, offset_y, scale);
+        } else if self.needs_rest_frame && self.anim.phase == ToastPhase::Hold {
+            self.needs_rest_frame = false;
+            self.render_and_present(255, 0.0, 1.0);
         } else if let (Some(win), Some(surf)) = (self.window.as_ref(), self.surface.as_ref())
             && win.has_handle()
         {
-            let y = self.base_pos_px.y + (offset_y * self.dpi_scale).round() as i32;
-            let _ = surf.present_to_layered_window(win.hwnd(), self.base_pos_px.x, y, alpha);
+            let _ = surf.present_to_layered_window(
+                win.hwnd(),
+                self.base_pos_px.x,
+                self.base_pos_px.y,
+                alpha,
+            );
         }
     }
 
@@ -562,7 +618,7 @@ impl ModeToastLayeredHost {
         }
     }
 
-    fn render_and_present(&mut self, alpha: u8, offset_y_dip: f32) {
+    fn render_and_present(&mut self, alpha: u8, offset_y_dip: f32, scale: f32) {
         let (Some(factory), Some(dw), Some(rt), Some(surf), Some(win)) = (
             self.d2d_factory.as_ref(),
             self.dwrite_factory.as_ref(),
@@ -583,8 +639,14 @@ impl ModeToastLayeredHost {
             bottom: surf.height(),
         };
         let dpi = self.dpi_scale * 96.0;
-        let w_dip = surf.width() as f32 / self.dpi_scale;
-        let h_dip = surf.height() as f32 / self.dpi_scale;
+        let w_dip = self.pill_size_dip.width;
+        let h_dip = self.pill_size_dip.height;
+        let ox = TOAST_SURFACE_PAD_DIP;
+        let oy = TOAST_SURFACE_PAD_DIP;
+        let cx = ox + w_dip * 0.5;
+        let cy = oy + h_dip * 0.5;
+        let transform =
+            preysense_ui::motion::anchor_scale_translate_matrix(cx, cy, scale, offset_y_dip);
         let to_color = |c: Rgba| D2D1_COLOR_F {
             r: f32::from(c.r) / 255.0,
             g: f32::from(c.g) / 255.0,
@@ -600,12 +662,14 @@ impl ModeToastLayeredHost {
             }
             rt.SetDpi(dpi, dpi);
             rt.BeginDraw();
+            rt.SetTransform(&preysense_platform::windows::Foundation::Numerics::Matrix3x2::identity());
             rt.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
                 a: 0.0,
             }));
+            rt.SetTransform(&transform);
 
             let bg_brush: Option<ID2D1SolidColorBrush> = rt
                 .CreateSolidColorBrush(&to_color(self.bg_color), None)
@@ -620,10 +684,10 @@ impl ModeToastLayeredHost {
             if let Some(bg) = bg_brush.as_ref() {
                 let pill = D2D1_ROUNDED_RECT {
                     rect: D2D_RECT_F {
-                        left: 0.0,
-                        top: 0.0,
-                        right: w_dip,
-                        bottom: h_dip,
+                        left: ox,
+                        top: oy,
+                        right: ox + w_dip,
+                        bottom: oy + h_dip,
                     },
                     radiusX: TOAST_CORNER_RADIUS_DIP,
                     radiusY: TOAST_CORNER_RADIUS_DIP,
@@ -631,9 +695,13 @@ impl ModeToastLayeredHost {
                 rt.FillRoundedRectangle(&pill, bg);
             }
 
+            let font_name = HSTRING::from(preysense_ui::renderer::resolve_font_family(
+                dw,
+                TypographyTokens::FONT_FAMILY,
+            ));
             let fmt: Option<IDWriteTextFormat> = dw
                 .CreateTextFormat(
-                    w!("Segoe UI"),
+                    &font_name,
                     None,
                     DWRITE_FONT_WEIGHT_MEDIUM,
                     DWRITE_FONT_STYLE_NORMAL,
@@ -662,13 +730,13 @@ impl ModeToastLayeredHost {
                 });
 
             let group_w = TOAST_ICON_SIZE_DIP + TOAST_ICON_TEXT_GAP_DIP + measured_w;
-            let sx = (w_dip - group_w) * 0.5;
+            let sx = ox + (w_dip - group_w) * 0.5;
             if let Some(ibrush) = icon_brush.as_ref()
                 && let Some(geom) = Self::build_icon_geometry(
                     factory,
                     mode_svg_path(self.mode),
                     sx,
-                    (h_dip - TOAST_ICON_SIZE_DIP) * 0.5,
+                    oy + (h_dip - TOAST_ICON_SIZE_DIP) * 0.5,
                     TOAST_ICON_SIZE_DIP,
                 )
             {
@@ -682,9 +750,9 @@ impl ModeToastLayeredHost {
             if let (Some(f), Some(tb)) = (fmt.as_ref(), text_brush.as_ref()) {
                 let text_rc = D2D_RECT_F {
                     left: sx + TOAST_ICON_SIZE_DIP + TOAST_ICON_TEXT_GAP_DIP,
-                    top: 0.0,
+                    top: oy,
                     right: sx + group_w,
-                    bottom: h_dip,
+                    bottom: oy + h_dip,
                 };
                 rt.DrawText(
                     &label_w,
@@ -698,8 +766,12 @@ impl ModeToastLayeredHost {
             let _ = rt.EndDraw(None, None);
         }
         self.needs_repaint = false;
-        let y = self.base_pos_px.y + (offset_y_dip * self.dpi_scale).round() as i32;
-        let _ = surf.present_to_layered_window(win.hwnd(), self.base_pos_px.x, y, alpha);
+        let _ = surf.present_to_layered_window(
+            win.hwnd(),
+            self.base_pos_px.x,
+            self.base_pos_px.y,
+            alpha,
+        );
     }
 }
 

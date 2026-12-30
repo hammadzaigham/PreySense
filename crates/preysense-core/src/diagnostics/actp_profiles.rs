@@ -118,7 +118,6 @@ pub struct AdapterPowerLimitProfile {
     pub physical_address: u64,
     pub factory_default_watts: i32,
     pub factory_adapter_spec_summary: &'static str,
-    pub is_live_tested: bool,
     pub presets: &'static [AdapterPowerPreset],
     pub is_zpd: bool,
     pub is_predator_actp: bool,
@@ -310,7 +309,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: FACTORY_DEFAULT_WATTS,
         factory_adapter_spec_summary: "230 W (19.5 V, 11.8 A)",
-        is_live_tested: true,
         presets: PREDATOR_PRESETS,
         is_zpd: false,
         is_predator_actp: true,
@@ -322,7 +320,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -334,7 +331,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -346,7 +342,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -358,7 +353,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -370,7 +364,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -382,7 +375,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -394,7 +386,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -406,7 +397,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         presets: QUANTA_NITRO_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -418,7 +408,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: COMPAL_PROJECT_HOOK_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         presets: COMPAL_PROJECT_HOOK_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -430,7 +419,6 @@ pub const SUPPORTED_ADAPTER_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: COMPAL_PROJECT_HOOK_PHYSICAL_ADDRESS,
         factory_default_watts: PRESET_135W_WATTS,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         presets: COMPAL_PROJECT_HOOK_PRESETS,
         is_zpd: false,
         is_predator_actp: false,
@@ -471,6 +459,17 @@ pub const READ_ONLY_DIAGNOSTIC_PROFILES: &[ReadOnlyActpDiagnosticProfile] = &[
         charger_input_current_xram_address: XRAM_CHARGER_INPUT_CURRENT,
         notes: "ZPD EC 1.09 boots with code 0x0B. The nominal labels and charger input-current requests are distinct.",
         nominal_presets: ZPD_NOMINAL_PRESETS,
+    },
+    ReadOnlyActpDiagnosticProfile {
+        model_id: "PH16-72",
+        platform_name: "Predator ZGWB-E EC (eTron_RTX)",
+        register_name: "ACTP (0x6D)",
+        eram_base_address: PHN1671_ERAM_BASE,
+        actp_physical_address: PHN1671_ERAM_BASE + ACTP_OFFSET,
+        boot_policy_wattage_xram_address: XRAM_BOOT_POLICY_WATTAGE,
+        charger_input_current_xram_address: XRAM_CHARGER_INPUT_CURRENT,
+        notes: "ZGWB-E EC 1.05 decodes 0x07/0x08/0x09 (180/230/330 W) with BE table @ 0x10128 (4480/5632/8064 -> XRAM 0x05DE LE); live 330 W baseline matched on Issue #202.",
+        nominal_presets: ZPC_NOMINAL_PRESETS,
     },
     ReadOnlyActpDiagnosticProfile {
         model_id: "PHN16-71",
@@ -737,6 +736,11 @@ pub fn matches_compass(identity: &FanReferenceIdentity) -> bool {
         && matches!(identity.ec_version.trim(), "1.05" | "1.5")
 }
 
+pub fn matches_etron(identity: &FanReferenceIdentity) -> bool {
+    is_exact_model_name(&identity.model, "PH16-72")
+        && matches!(identity.ec_version.trim(), "1.05" | "1.5")
+}
+
 pub fn matches_discovery(identity: &FanReferenceIdentity) -> bool {
     let ec_ok = matches!(identity.ec_version.trim(), "1.06" | "1.6");
     if !ec_ok {
@@ -810,6 +814,9 @@ pub fn resolve_ec_compatibility_profile(
     }
     if matches_compass(identity) {
         return "PHN16-71 ZGRJ EC 1.05 (read-only preview)".into();
+    }
+    if matches_etron(identity) {
+        return "PH16-72 ZGWB-E EC 1.05 (direct EC boost)".into();
     }
     if matches_discovery(identity) {
         return "Discovery/EQS ZGRB-E EC 1.06 (read-only preview)".into();

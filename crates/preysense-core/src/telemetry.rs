@@ -303,7 +303,7 @@ impl CpuUsageMonitor {
             if elapsed > DEFAULT_SUSPEND_THRESHOLD_SECS {
                 self.invalidate_baseline();
             } else if elapsed < DEFAULT_MIN_CPU_SAMPLE_SECS {
-                return self.cached;
+                return self.expire_if_stale(now_ns);
             }
         }
         let Some(prev) = self.last_aggregate else {
@@ -319,7 +319,7 @@ impl CpuUsageMonitor {
         self.last_aggregate = Some(sample);
         self.last_timestamp_ns = Some(now_ns);
         if total <= 0 {
-            return self.cached;
+            return self.expire_if_stale(now_ns);
         }
         let busy = total.saturating_sub(idle).max(0);
         let pct = ((busy as f64 / total as f64) * 100.0)
@@ -349,7 +349,7 @@ impl CpuUsageMonitor {
             if elapsed > DEFAULT_SUSPEND_THRESHOLD_SECS {
                 self.invalidate_baseline();
             } else if elapsed < DEFAULT_MIN_CPU_SAMPLE_SECS {
-                return self.cached;
+                return self.expire_if_stale(now_ns);
             }
         }
         if self.last_cores.len() != cores.len() {
@@ -399,7 +399,7 @@ impl CpuUsageMonitor {
         self.last_cores.copy_from_slice(cores);
         self.last_timestamp_ns = Some(now_ns);
         if total_all <= 0 {
-            return self.cached;
+            return self.expire_if_stale(now_ns);
         }
         let to_pct = |busy: i128, all: i128| -> Option<u8> {
             (all > 0).then(|| {

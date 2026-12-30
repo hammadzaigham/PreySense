@@ -70,15 +70,7 @@ pub enum GameConfigTab {
     Performance,
 }
 
-const BOOST_MODE_KEYS: [StringKey; 7] = [
-    StringKey::Disabled,
-    StringKey::Enabled,
-    StringKey::Aggressive,
-    StringKey::Efficient_Enabled,
-    StringKey::Efficient_Aggressive,
-    StringKey::Aggressive_At_Guaranteed,
-    StringKey::Efficient_Aggressive_At_Guaranteed,
-];
+use super::common::CPU_BOOST_MODE_KEYS as BOOST_MODE_KEYS;
 
 fn tau_index_for_seconds(seconds: Option<i32>) -> usize {
     let steps = preysense_driver::msr::TAU_SLIDER_STEPS;
@@ -418,8 +410,8 @@ impl Layout {
         )
     }
 
-    fn popup(&self, bounds: DipRect) -> PopupLayout {
-        PopupLayout::new(
+    fn popup(&self, bounds: DipRect, mode_count: usize) -> PopupLayout {
+        PopupLayout::new_with_min_width(
             bounds,
             DipRect::new(
                 self.mode.right() - 180.0,
@@ -427,12 +419,13 @@ impl Layout {
                 180.0,
                 self.mode.height,
             ),
-            PowerMode::ALL.len(),
+            mode_count,
+            180.0,
         )
     }
 
     fn boost_popup(&self, bounds: DipRect) -> PopupLayout {
-        PopupLayout::new(
+        PopupLayout::new_with_min_width(
             bounds,
             DipRect::new(
                 self.boost_dropdown.right() - 230.0,
@@ -441,6 +434,7 @@ impl Layout {
                 self.boost_dropdown.height,
             ),
             BOOST_MODE_KEYS.len(),
+            230.0,
         )
     }
 }
@@ -475,6 +469,7 @@ pub struct GameConfigView {
     pub hybrid_cpu: bool,
     /// Saved per-mode overrides, indexed by `power_mode_to_index`.
     mode_overrides: [Overrides; 5],
+    available_modes: Vec<PowerMode>,
     /// Frequency core (0 = P, 1 = E) that receives arrow/Page/Home/End keys.
     frequency_focus: Option<usize>,
     pub artwork_status: Option<String>,
@@ -484,6 +479,7 @@ pub struct GameConfigView {
     pressed: Option<Target>,
     hover: Option<Target>,
     last_limits: [Option<u32>; 2],
+    last_tau: Option<i32>,
     last_windows_mode: WindowsPowerMode,
     last_boost: u8,
     last_gpu: i32,
@@ -530,7 +526,9 @@ impl GameConfigView {
         additional_exes_box.set_text(initial.additional_executables.join("; "));
         additional_exes_box.automation_id = "GameConfiguration.AdditionalExecutablesBox".to_string();
 
-        let cpu_limits_open = initial.cpu_pl1_watts.is_some() || initial.cpu_pl2_watts.is_some();
+        let cpu_limits_open = initial.cpu_pl1_watts.is_some()
+            || initial.cpu_pl2_watts.is_some()
+            || initial.cpu_tau_seconds.is_some_and(|t| t > 0);
         let mut pl1_row =
             CpuPowerLimitSliderRow::new("PL1", initial.cpu_pl1_watts.map(|w| w as u32), true);
         pl1_row.slider.automation_id = "GameConfiguration.Pl1Row".to_string();
@@ -605,7 +603,7 @@ impl GameConfigView {
         );
         gpu_slider.small_change = 1.0;
         gpu_slider.large_change = 5.0;
-        gpu_slider.drag_snap_step = 1.0;
+        gpu_slider.drag_snap_step = 5.0;
         gpu_slider.step_increment = 1.0;
         gpu_slider.unit = "W".to_string();
         gpu_slider.automation_id = "GameConfiguration.SliderGpuPowerLimit".to_string();
@@ -636,6 +634,7 @@ impl GameConfigView {
             frequency_baselines: [FrequencyBaseline::default(); 2],
             hybrid_cpu: true,
             mode_overrides: [Overrides::default(); 5],
+            available_modes: PowerMode::ALL.to_vec(),
             frequency_focus: None,
             artwork_status: None,
             status_text: None,
@@ -643,8 +642,9 @@ impl GameConfigView {
             boost_open: false,
             pressed: None,
             hover: None,
-            // Keep previous overrides when toggled off. Fresh draft presets match Tuning.
-            last_limits: [Some(45), Some(90)],
+            // Keep previous overrides when toggled off; fresh toggles inherit the selected mode.
+            last_limits: [None, None],
+            last_tau: None,
             last_windows_mode: initial_windows_mode,
             last_boost: initial_boost,
             last_gpu: initial_gpu,
@@ -655,6 +655,21 @@ impl GameConfigView {
         };
         view.refresh_frequency_rows();
         view
+    }
+
+    pub fn set_available_modes(&mut self, modes: Vec<PowerMode>) {
+        if modes.is_empty() || self.available_modes == modes {
+            return;
+        }
+        self.mode_open = false;
+        self.available_modes = modes;
+    }
+
+    fn mode_index(&self, mode: PowerMode) -> usize {
+        self.available_modes
+            .iter()
+            .position(|&m| m == mode)
+            .unwrap_or(0)
     }
 
     /// Hydrates probed P/E limits, Windows or Intel EPO baselines, topology, and the saved
@@ -892,7 +907,13 @@ impl GameConfigView {
         );
         self.editor = GameConfigEditor::new(draft);
         self.cpu_limits_open = self.editor.draft.cpu_pl1_watts.is_some()
-            || self.editor.draft.cpu_pl2_watts.is_some();
+            || self.editor.draft.cpu_pl2_watts.is_some()
+            || self.editor.draft.cpu_tau_seconds.is_some_and(|t| t > 0);
+        self.last_limits = [
+            self.editor.draft.cpu_pl1_watts.map(|w| w as u32),
+            self.editor.draft.cpu_pl2_watts.map(|w| w as u32),
+        ];
+        self.last_tau = self.editor.draft.cpu_tau_seconds.filter(|&t| t > 0);
         self.active_tab = GameConfigTab::General;
         self.dismiss_popups();
         self.scroll_y = 0.0;
@@ -1031,7 +1052,7 @@ impl GameConfigView {
     fn hit(&self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> Option<Target> {
         let l = self.layout(bounds);
         if self.mode_open {
-            return l.popup(bounds).hit(pt).map(Target::ModeItem);
+            return l.popup(bounds, self.available_modes.len()).hit(pt).map(Target::ModeItem);
         }
         if self.boost_open && self.editor.draft.cpu_boost_override.is_some() {
             return l.boost_popup(bounds).hit(pt).map(Target::BoostItem);
@@ -1168,7 +1189,9 @@ impl GameConfigView {
             if commit {
                 let _ = self.tau_slider.end_drag();
                 self.tau_slider.set_value_from_code(clamped as f64);
-                self.editor.draft.cpu_tau_seconds = Some(steps[clamped]);
+                let tau_val = (steps[clamped] > 0).then_some(steps[clamped]);
+                self.last_tau = tau_val;
+                self.editor.draft.cpu_tau_seconds = tau_val;
             }
             return;
         }
@@ -1255,8 +1278,10 @@ impl GameConfigView {
             }
             Target::ModeItem(i) => {
                 self.mode_open = false;
-                draft.power_mode = PowerMode::ALL[i];
-                self.refresh_frequency_rows();
+                if let Some(&mode) = self.available_modes.get(i) {
+                    draft.power_mode = mode;
+                    self.refresh_frequency_rows();
+                }
             }
             Target::BoostMode => {
                 self.mode_open = false;
@@ -1302,11 +1327,21 @@ impl GameConfigView {
                 if self.cpu_limits_open {
                     self.cpu_limits_open = false;
                     self.last_limits = [self.pl1_row.watts.take(), self.pl2_row.watts.take()];
+                    self.last_tau = draft.cpu_tau_seconds.take().filter(|&t| t > 0);
                 } else {
                     self.cpu_limits_open = true;
-                    self.pl1_row.set_watts(self.last_limits[0]);
-                    self.pl2_row.set_watts(self.last_limits[1]);
+                    let ov = self.mode_overrides[power_mode_to_index(draft.power_mode)];
+                    let pl1 = self.last_limits[0].or(ov.pl1);
+                    let pl2 = self.last_limits[1].or(ov.pl2);
+                    let tau = self
+                        .last_tau
+                        .or_else(|| ov.tau.filter(|&t| t > 0).map(|t| t as i32));
+                    self.pl1_row.set_watts(pl1);
+                    self.pl2_row.set_watts(pl2);
+                    draft.cpu_tau_seconds = tau;
                 }
+                let tau_idx = tau_index_for_seconds(draft.cpu_tau_seconds);
+                self.tau_slider.set_value_from_code(tau_idx as f64);
                 draft.cpu_pl1_watts = self.pl1_row.watts.map(|w| w as i32);
                 draft.cpu_pl2_watts = self.pl2_row.watts.map(|w| w as i32);
             }
@@ -1515,6 +1550,28 @@ impl HwViewSurface for GameConfigView {
         self.editor.launch_detection_expanded && l.fields[4].contains(pt)
     }
 
+    fn cursor_hint(
+        &self,
+        pt: DipPoint,
+        bounds: DipRect,
+        _ctx: &HwViewContext,
+    ) -> Option<preysense_ui::window::CursorKind> {
+        if self.mode_open
+            || self.active_tab != GameConfigTab::General
+            || !self.editor.launch_detection_expanded
+        {
+            return None;
+        }
+        let l = self.layout(bounds);
+        if !l.viewport.rect.contains(pt) {
+            return None;
+        }
+        let over_picker = l.fields[3].contains(pt)
+            || l.fields[5].contains(pt)
+            || l.fields[6].contains(pt);
+        over_picker.then_some(preysense_ui::window::CursorKind::Hand)
+    }
+
     fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
         if let Some(Target::Slider(i)) = self.pressed {
             self.drag(i, pt.x, bounds, false);
@@ -1598,31 +1655,8 @@ impl HwViewSurface for GameConfigView {
     }
 
     fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
-        if vk == 0x1b && self.dismiss_popups() {
-            return true;
-        }
-        if let Some(core) = self.frequency_focus {
-            if !self.frequency_enabled(core) || self.pressed.is_some() {
-                return false;
-            }
-            if vk == 0x1b {
-                self.frequency_focus = None;
-                return true;
-            }
-            let slider = &mut self.frequency_row_mut(core).slider;
-            let stepped = match vk {
-                0x25 | 0x28 => slider.step_by(-1, Instant::now(), true),
-                0x26 | 0x27 => slider.step_by(1, Instant::now(), true),
-                0x21 => slider.page_by(1),
-                0x22 => slider.page_by(-1),
-                0x24 => slider.jump_to_end(false),
-                0x23 => slider.jump_to_end(true),
-                _ => return false,
-            };
-            if let Some(value) = stepped {
-                self.commit_frequency(core, value);
-            }
-            return true;
+        if self.frequency_focus.is_some() {
+            return false;
         }
         let focused = [
             &mut self.display_name_box,
@@ -1638,7 +1672,7 @@ impl HwViewSurface for GameConfigView {
         let Some(bx) = focused else {
             return false;
         };
-        if matches!(vk, 0x0D | 0x1B) {
+        if vk == 0x0D {
             bx.focused = false;
             self.sync_fields();
             return true;
@@ -2422,11 +2456,12 @@ impl HwViewSurface for GameConfigView {
                         title: ctx.tr(StringKey::Performance_Mode).to_string(),
                         state_text: String::new(),
                         is_overridden: false,
-                        items: PowerMode::ALL
+                        items: self
+                            .available_modes
                             .iter()
                             .map(|&m| power_mode_label(m, ctx).to_string())
                             .collect(),
-                        selected_index: power_mode_to_index(self.editor.draft.power_mode),
+                        selected_index: self.mode_index(self.editor.draft.power_mode),
                         min_dropdown_width: 180.0,
                         popup_open: self.mode_open,
                         can_reset: false,
@@ -2474,7 +2509,7 @@ impl HwViewSurface for GameConfigView {
                                 WindowsPowerMode::Performance => 2,
                                 _ => 1,
                             },
-                            gap_dip: 0.0,
+                            gap_dip: 6.0,
                             states: [
                                 WindowsPowerMode::Efficiency,
                                 WindowsPowerMode::Balanced,
@@ -2715,7 +2750,7 @@ impl HwViewSurface for GameConfigView {
                                 Some(FanControlMode::Custom) => 2,
                                 _ => 0,
                             },
-                            gap_dip: 0.0,
+                            gap_dip: 6.0,
                             states: [
                                 FanControlMode::Auto,
                                 FanControlMode::Max,
@@ -2724,12 +2759,14 @@ impl HwViewSurface for GameConfigView {
                             .map(|m| self.state(Target::Fan(m)))
                             .to_vec(),
                         };
-                        fan_tabs.draw_track_with_icons(
+                        fan_tabs.draw_track_with_icons_with_motion(
                             canvas,
                             l.fan,
                             theme,
                             loc,
                             &[None, None, None],
+                            &self.popup_motion,
+                            0x4608,
                         )?;
                     }
                 }
@@ -2746,13 +2783,18 @@ impl HwViewSurface for GameConfigView {
                 None
             };
             let progress = self.popup_motion.popup_progress(0x3700, true);
-            l.popup(bounds).draw_animated(
+            l.popup(bounds, self.available_modes.len()).draw_animated(
                 canvas,
                 ctx,
-                Some(power_mode_to_index(self.editor.draft.power_mode)),
+                Some(self.mode_index(self.editor.draft.power_mode)),
                 hovered,
                 progress,
-                |i| power_mode_label(PowerMode::ALL[i], ctx).to_string(),
+                |i| {
+                    self.available_modes
+                        .get(i)
+                        .map(|&m| power_mode_label(m, ctx).to_string())
+                        .unwrap_or_default()
+                },
             )?;
         }
         if self.boost_open && self.editor.draft.cpu_boost_override.is_some() {
@@ -2825,6 +2867,30 @@ mod tests {
             b,
             &ctx
         ));
+        assert_eq!(
+            v.cursor_hint(
+                DipPoint::new(l.fields[3].center_x(), l.fields[3].center_y()),
+                b,
+                &ctx
+            ),
+            Some(preysense_ui::window::CursorKind::Hand)
+        );
+        assert_eq!(
+            v.cursor_hint(
+                DipPoint::new(l.fields[5].center_x(), l.fields[5].center_y()),
+                b,
+                &ctx
+            ),
+            Some(preysense_ui::window::CursorKind::Hand)
+        );
+        assert_eq!(
+            v.cursor_hint(
+                DipPoint::new(l.fields[6].center_x(), l.fields[6].center_y()),
+                b,
+                &ctx
+            ),
+            Some(preysense_ui::window::CursorKind::Hand)
+        );
         assert!(!v.wants_text_cursor(
             DipPoint::new(l.fields[6].center_x(), l.fields[6].center_y()),
             b,
@@ -2874,9 +2940,11 @@ mod tests {
         let b = DipRect::new(0.0,0.0,600.0,840.0);
         let layout = v.layout(b);
         click(&mut v,b,layout.tracks[P_CORE_SLIDER+1]);
-        assert!(v.handle_key_down(0x24,&ctx));
+        assert!(!v.handle_key_down(0x24,&ctx));
+        assert!(!v.handle_key_down(0x23,&ctx));
+        v.commit_frequency(1,2100.0);
         assert_eq!(v.editor.draft.e_core_max_mhz,Some(2100));
-        assert!(v.handle_key_down(0x23,&ctx));
+        v.commit_frequency(1,4650.0);
         assert_eq!(v.e_core_max_freq.slider.draft_value,4650.0);
         assert_eq!(v.editor.draft.e_core_max_mhz,Some(0));
         let save = v.footer(&ctx).action_rects(layout.viewport.footer)[1];
@@ -2891,6 +2959,12 @@ mod tests {
     #[test]
     fn tuning_drag_is_draft_until_release_then_saved_with_selected_mode() {
         let mut v = GameConfigView::new("a", GameConfigView::default_draft("Demo", "demo.exe"));
+        v.mode_overrides[0] = Overrides {
+            pl1: Some(65),
+            pl2: Some(115),
+            tau: Some(56),
+            ..Overrides::default()
+        };
         let ctx = HwViewContext::default();
         let b = DipRect::new(0.0, 0.0, 600.0, 980.0);
         let l = v.layout(b);
@@ -2902,7 +2976,8 @@ mod tests {
         assert_eq!(v.active_tab, GameConfigTab::Performance);
         let l = v.layout(b);
         click(&mut v, b, l.mode);
-        click(&mut v, b, l.popup(b).row(0));
+        let mode_row = l.popup(b, v.available_modes.len()).row(0);
+        click(&mut v, b, mode_row);
         click(&mut v, b, l.boost);
         let l = v.layout(b);
         click(&mut v, b, l.gpu);

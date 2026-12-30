@@ -1821,9 +1821,7 @@
   <data name="Battery_Manufacturer" xml:space="preserve"><value>Üretici</value></data>
   <data name="Battery_Model" xml:space="preserve"><value>Model</value></data>
   <data name="Battery_Chemistry" xml:space="preserve"><value>Kimya</value></data>
-  <data name="Metrics_Live_Power" xml:space="preserve"><value>Canlı güç</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Sınırlama nedeni</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>Boşta</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Kritik sıcaklık</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Güç freni</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Donanım yavaşlatması</value></data>
@@ -1894,12 +1892,6 @@
   </data>
   <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
     <value>Acrylic</value>
-  </data>
-  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
-    <value>Mica</value>
-  </data>
-  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
-    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>Kor</value>
@@ -3194,5 +3186,38 @@ Maks. 35 MB, 32-bit altı renk</value>
   </data>
   <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
     <value>Varsayılan (yürütülebilir dosya klasörü)</value>
+  </data>
+  <data name="Battery_Management" xml:space="preserve">
+    <value>Pil Yönetimi</value>
+  </data>
+  <data name="Battery_Live_Telemetry" xml:space="preserve">
+    <value>Canlı Pil Telemetrisi</value>
+  </data>
+  <data name="Battery_Health_And_Capacity" xml:space="preserve">
+    <value>Pil Sağlığı ve Kapasitesi</value>
+  </data>
+  <data name="Battery_Hardware_Information" xml:space="preserve">
+    <value>Pil Donanım Bilgileri</value>
+  </data>
+  <data name="Battery_Hardware_Summary" xml:space="preserve">
+    <value>Üretici, model, kimya ve hücre voltajları</value>
+  </data>
+  <data name="Battery_Charge_Header" xml:space="preserve">
+    <value>Pil şarjı</value>
+  </data>
+  <data name="Battery_Ac_Connected" xml:space="preserve">
+    <value>AC bağlı</value>
+  </data>
+  <data name="Battery_Health_Short" xml:space="preserve">
+    <value>Sağlık</value>
+  </data>
+  <data name="Battery_Temperature_Short" xml:space="preserve">
+    <value>Sıcaklık</value>
+  </data>
+  <data name="Battery_Cycles_Short" xml:space="preserve">
+    <value>Döngü</value>
+  </data>
+  <data name="Details" xml:space="preserve">
+    <value>Ayrıntılar</value>
   </data>
 </root>

@@ -280,8 +280,8 @@ pub struct SwitchVisual {
     pub bg: Option<Rgba>,
 }
 
-const SWITCH_SPRING_STIFFNESS: f32 = 820.0;
-const SWITCH_SPRING_DAMPING: f32 = 44.0;
+const SWITCH_SPRING_STIFFNESS: f32 = 1200.0;
+const SWITCH_SPRING_DAMPING: f32 = 69.3;
 const SWITCH_SPRING_MAX_DT: f32 = 0.35;
 const SWITCH_SPRING_SUBSTEP: f32 = 0.004;
 const SWITCH_PRESS_IN_RATE: f32 = 1.0 / 0.085;
@@ -421,6 +421,7 @@ pub struct MotionEngine {
     tracks: HashMap<TrackKey, AnimationTrack>,
     switch_springs: HashMap<u64, SwitchSpring>,
     switch_last_bg: HashMap<u64, Rgba>,
+    tab_last_selection: HashMap<u64, (usize, f32)>,
     scrollbar_active: HashMap<u64, bool>,
     button_states: HashMap<u64, ButtonAnimState>,
     slider_states: HashMap<u64, SliderAnimState>,
@@ -441,6 +442,7 @@ impl MotionEngine {
             tracks: HashMap::new(),
             switch_springs: HashMap::new(),
             switch_last_bg: HashMap::new(),
+            tab_last_selection: HashMap::new(),
             scrollbar_active: HashMap::new(),
             button_states: HashMap::new(),
             slider_states: HashMap::new(),
@@ -456,6 +458,7 @@ impl MotionEngine {
             self.tracks.clear();
             self.switch_springs.clear();
             self.switch_last_bg.clear();
+            self.tab_last_selection.clear();
             self.scrollbar_active.clear();
             self.button_states.clear();
             self.slider_states.clear();
@@ -682,6 +685,7 @@ impl MotionEngine {
         self.tracks.retain(|k, _| k.node_id != node_id);
         self.switch_springs.remove(&node_id);
         self.switch_last_bg.remove(&node_id);
+        self.tab_last_selection.remove(&node_id);
         self.scrollbar_active.remove(&node_id);
         self.button_states.remove(&node_id);
         self.slider_states.remove(&node_id);
@@ -691,6 +695,7 @@ impl MotionEngine {
         self.tracks.clear();
         self.switch_springs.clear();
         self.switch_last_bg.clear();
+        self.tab_last_selection.clear();
         self.scrollbar_active.clear();
         self.button_states.clear();
         self.slider_states.clear();
@@ -948,6 +953,22 @@ impl MotionEngine {
         }
     }
 
+    /// Snaps an idle spring whose `checked` value drifted due to an external/disabled
+    /// update so subsequent hover/color updates never replay a stale toggle animation.
+    pub fn snap_switch_if_idle(&mut self, node_id: u64, checked: bool, now: Instant) {
+        let target = if checked { 1.0 } else { 0.0 };
+        if let Some(entry) = self.switch_springs.get_mut(&node_id)
+            && !entry.active
+            && entry.checked != checked
+        {
+            entry.pos = target;
+            entry.vel = 0.0;
+            entry.target = target;
+            entry.checked = checked;
+            entry.last_at = now;
+        }
+    }
+
     /// Reads the live spring state for `node_id` (falling back to the resting state).
     pub fn switch_visual(
         &self,
@@ -1010,6 +1031,28 @@ impl MotionEngine {
                 generation: 0,
             };
         }
+        if let Some(existing) = self.switch_springs.get(&node_id)
+            && existing.checked == to_checked
+            && (existing.target - to).abs() <= 0.001
+        {
+            if !existing.active && (existing.pos - to).abs() <= 0.001 {
+                return AnimationUpdate {
+                    key,
+                    value: AnimatedValue::Float(existing.pos),
+                    completed: true,
+                    generation: 0,
+                };
+            }
+            if existing.active {
+                return AnimationUpdate {
+                    key,
+                    value: AnimatedValue::Float(existing.pos),
+                    completed: false,
+                    generation: 0,
+                };
+            }
+        }
+        let no_change = !self.switch_springs.contains_key(&node_id) && from_checked == to_checked;
         let entry = self.switch_springs.entry(node_id).or_insert(SwitchSpring {
             pos: from,
             vel: 0.0,
@@ -1023,12 +1066,12 @@ impl MotionEngine {
         entry.checked = to_checked;
         entry.target = to;
         entry.last_at = now;
-        entry.active = true;
+        entry.active = !no_change;
         self.tracks.remove(&key);
         AnimationUpdate {
             key,
             value: AnimatedValue::Float(entry.pos),
-            completed: false,
+            completed: no_change,
             generation: 0,
         }
     }
@@ -1098,6 +1141,31 @@ impl MotionEngine {
             Easing::StrongEaseOut,
             now,
         )
+    }
+
+    /// Centralized zero-boilerplate tab selection indicator synchronizer: snaps on first sighting
+    /// and slides smoothly from the live or resting indicator position when `selected_index` changes.
+    pub fn sync_tab_selection(
+        &mut self,
+        node_id: u64,
+        selected_index: usize,
+        target_x: f32,
+        now: Instant,
+    ) {
+        if !self.animations_allowed {
+            self.tab_last_selection.remove(&node_id);
+            self.tracks
+                .remove(&TrackKey::new(node_id, AnimatedProperty::SelectionUnderline));
+            return;
+        }
+        if let Some((prev_idx, prev_x)) =
+            self.tab_last_selection
+                .insert(node_id, (selected_index, target_x))
+            && prev_idx != selected_index
+        {
+            let from_x = self.indicator_x(node_id).unwrap_or(prev_x);
+            let _ = self.trigger_indicator_slide(node_id, from_x, target_x, now);
+        }
     }
 
     /// Reads the active sliding indicator x-coordinate if an animation is in flight.
@@ -1760,14 +1828,16 @@ mod tests {
         assert_eq!(u_dis.value, AnimatedValue::Float(1.0));
         assert!(engine.is_idle());
 
-        // Switch thumb glide: 150ms ease-out.
+        // Switch thumb glide: critically damped spring (no jitter/overshoot).
         let _ = engine.trigger_switch_progress(3, false, true, t0);
         let _ = engine.tick(t0 + Duration::from_millis(75));
         let sw_mid = engine.switch_progress(3, true);
         assert!(sw_mid > 0.5 && sw_mid < 1.0);
         let _ = engine.tick(t0 + DURATION_SELECTION);
-        assert_eq!(engine.switch_progress(3, true), 1.0);
+        let sw_150 = engine.switch_progress(3, true);
+        assert!(sw_150 > 0.9 && sw_150 <= 1.0);
         let _ = engine.tick(t0 + Duration::from_millis(320));
+        assert_eq!(engine.switch_progress(3, true), 1.0);
         assert!(engine.is_idle());
 
         // Indicator slide: 150ms ease-out.
@@ -1913,5 +1983,25 @@ mod tests {
         assert_eq!(engine.switch_progress(99, true), 1.0);
         engine.trigger_switch_progress(99, false, true, t0);
         assert!(engine.switch_visual(99, true, false, false).pos < 0.5);
+    }
+
+    #[test]
+    fn redundant_trigger_switch_progress_does_not_reactivate_settled_switch() {
+        let mut engine = MotionEngine::new(true);
+        let t0 = Instant::now();
+        let upd = engine.trigger_switch_progress(101, false, true, t0);
+        assert!(!upd.completed);
+        let mut t = t0;
+        for _ in 0..40 {
+            t += Duration::from_millis(16);
+            let _ = engine.tick(t);
+            if engine.is_idle() {
+                break;
+            }
+        }
+        assert!(engine.is_idle());
+        let repeat = engine.trigger_switch_progress(101, false, true, t + Duration::from_millis(50));
+        assert!(repeat.completed);
+        assert!(engine.is_idle());
     }
 }

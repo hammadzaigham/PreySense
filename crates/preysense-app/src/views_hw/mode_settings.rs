@@ -40,7 +40,7 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     EditorViewport, HwViewAction, HwViewContext, HwViewSurface, draw_localized_title_bar,
-    draw_section_heading, draw_separator, finish_uia_root, power_mode_from_index, power_mode_label,
+    draw_section_heading, draw_separator, finish_uia_root, power_mode_label,
     power_mode_to_index, push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
@@ -74,6 +74,7 @@ const NODE_TUNING_GPU_SW: u64 = 0x3147;
 const NODE_TUNING_SETTINGS_HDR: u64 = 0x3148;
 const NODE_TUNING_EPO_SW: u64 = 0x3149;
 const NODE_TUNING_THERMAL_SW: u64 = 0x314A;
+const NODE_TUNING_COOLBOOST_SW: u64 = 0x314B;
 const NODE_TUNING_TOOLTIP: u64 = 0x3160;
 
 /// Draws a collapsible expander chevron (`Lucide.ChevronRight` -> `Lucide.ChevronDown`)
@@ -130,7 +131,7 @@ impl DropdownPopup {
             inner: preysense_ui::controls::DropdownPopup::compute(
                 anchor,
                 clip,
-                0.0,
+                SpacingTokens::TITLE_BAR_HEIGHT,
                 anchor.width,
                 count,
                 0.0,
@@ -140,6 +141,12 @@ impl DropdownPopup {
     #[cfg(test)]
     fn item(&self, index: usize) -> DipRect {
         self.inner.row_rect(index)
+    }
+    pub(super) fn row_rect(&self, index: usize) -> DipRect {
+        self.inner.row_rect(index)
+    }
+    pub(super) fn inner_rect(&self) -> DipRect {
+        self.inner.inner_rect()
     }
     pub(super) fn hit(&self, pt: DipPoint) -> Option<usize> {
         self.inner.hit(pt)
@@ -207,6 +214,7 @@ enum TuningHit {
     Thermal,
     ThermalReset,
     ThermalSave,
+    CoolBoost,
     Slider(TuningSlider),
     Item(usize),
     Footer(usize),
@@ -255,6 +263,7 @@ struct TuningLayout {
     thermal_clip: DipRect,
     thermal_reset: DipRect,
     thermal_save: DipRect,
+    coolboost: DipRect,
     tracks: [(TuningSlider, DipRect); 8],
 }
 
@@ -287,6 +296,7 @@ pub struct ModeSettingsView {
     game: Option<Box<game::GamePanel>>,
     pub title_bar: WindowTitleBar,
     pub selected_mode: PowerMode,
+    available_modes: Vec<PowerMode>,
     pub hardware_tuning_enabled: bool,
     pub mode_dropdown: SettingDropdownRow,
 
@@ -352,6 +362,8 @@ pub struct ModeSettingsView {
     pub adapter_preset_watts: Vec<u32>,
     pub adapter_power_limit_slider: SettingSliderRow,
     pub adapter_power_limit_status: String,
+    pub supports_coolboost: bool,
+    pub coolboost_enabled: bool,
 
     pub verification_text: Option<String>,
     boost_open: bool,
@@ -396,7 +408,7 @@ impl ModeSettingsView {
         let mut e_core_max_freq = CpuFrequencySliderRow::new("", "");
         e_core_max_freq.slider.automation_id = "Tuning.RowECoreMaxFrequency".to_string();
 
-        // GPU power cap: 1 W precision per spec.
+        // GPU power cap: 5 W drag snap (matching CPU PL1/PL2), 1 W stepper/keyboard precision.
         let mut gpu_power_cap = SettingSliderRow::new(
             "",
             f64::from(USER_PL_MIN_WATTS),
@@ -405,7 +417,7 @@ impl ModeSettingsView {
         );
         gpu_power_cap.small_change = 1.0;
         gpu_power_cap.large_change = 5.0;
-        gpu_power_cap.drag_snap_step = 1.0;
+        gpu_power_cap.drag_snap_step = 5.0;
         gpu_power_cap.step_increment = 1.0;
         gpu_power_cap.show_stepper = true;
         gpu_power_cap.allow_numeric_input = true;
@@ -444,6 +456,7 @@ impl ModeSettingsView {
             fan_height: Default::default(),
             game: None,
             selected_mode: PowerMode::Balanced,
+            available_modes: PowerMode::ALL.to_vec(),
             hardware_tuning_enabled: true,
             mode_dropdown,
             windows_power_mode_supported: true,
@@ -498,6 +511,8 @@ impl ModeSettingsView {
             adapter_preset_watts,
             adapter_power_limit_slider,
             adapter_power_limit_status: String::new(),
+            supports_coolboost: false,
+            coolboost_enabled: false,
             verification_text: None,
             boost_open: false,
             pressed: None,
@@ -602,10 +617,32 @@ impl ModeSettingsView {
         }
     }
 
+    pub fn set_available_modes(&mut self, modes: Vec<PowerMode>) {
+        if modes.is_empty() || self.available_modes == modes {
+            return;
+        }
+        self.mode_dropdown.popup_open = false;
+        if !modes.contains(&self.selected_mode) {
+            self.selected_mode = modes[0];
+        }
+        self.available_modes = modes;
+        self.mode_dropdown.selected_index = self.selector_index(self.selected_mode);
+        self.mode_dropdown.items = Vec::new();
+    }
+
+    fn selector_index(&self, mode: PowerMode) -> usize {
+        self.available_modes
+            .iter()
+            .position(|&m| m == mode)
+            .unwrap_or(0)
+    }
+
     pub fn select_mode_index(&mut self, index: usize) {
-        let mode = power_mode_from_index(index);
+        let Some(&mode) = self.available_modes.get(index) else {
+            return;
+        };
         self.selected_mode = mode;
-        self.mode_dropdown.selected_index = power_mode_to_index(mode);
+        self.mode_dropdown.selected_index = index;
         self.pending_actions
             .push(HwViewAction::SelectPerformanceMode(mode));
     }
@@ -638,6 +675,10 @@ impl ModeSettingsView {
 
     /// Steps PL1 by ±1 W (keyboard/stepper precision).
     pub fn step_pl1(&mut self, direction: i32, now: Instant) -> Option<u32> {
+        if self.pl1_row.watts.is_none() && self.factory_pl1_readout_watts.is_some() {
+            let (val, _) = self.effective_pl_display(false);
+            self.pl1_row.slider.set_value_from_code(val);
+        }
         let next = self.pl1_row.slider.step_by(direction, now, true)?.round() as u32;
         self.pl1_row.watts = Some(next);
         Some(next)
@@ -645,22 +686,28 @@ impl ModeSettingsView {
 
     /// Steps PL2 by ±1 W (keyboard/stepper precision).
     pub fn step_pl2(&mut self, direction: i32, now: Instant) -> Option<u32> {
+        if self.pl2_row.watts.is_none() && self.factory_pl2_readout_watts.is_some() {
+            let (val, _) = self.effective_pl_display(true);
+            self.pl2_row.slider.set_value_from_code(val);
+        }
         let next = self.pl2_row.slider.step_by(direction, now, true)?.round() as u32;
         self.pl2_row.watts = Some(next);
         Some(next)
     }
 
-    /// Sets GPU power-limit slider bounds from verified VBIOS/NVPCF discovery state,
-    /// matching C# (`min = state.min ?? 5`, `max = state.max ?? max(5, saved ?? 5)`).
+    /// Sets GPU power-limit slider bounds from verified VBIOS/NVPCF discovery state.
+    /// Falls back to `DEFAULT_UNPROBED_GPU_MAX_WATTS` when the range has not been probed yet
+    /// so the slider does not collapse to a stuck `5 W` floor.
     pub fn set_gpu_power_cap_range(
         &mut self,
         min_watts: Option<u32>,
         max_watts: Option<u32>,
         saved_watts: Option<u32>,
     ) {
-        let lo = min_watts.unwrap_or(5).max(1);
+        let lo = min_watts.unwrap_or(USER_PL_MIN_WATTS as u32).max(1);
+        let fallback_hi = crate::tuning_view_state::DEFAULT_UNPROBED_GPU_MAX_WATTS;
         let hi = max_watts
-            .unwrap_or_else(|| saved_watts.unwrap_or(5).max(5))
+            .unwrap_or_else(|| saved_watts.unwrap_or(fallback_hi).max(fallback_hi))
             .max(lo);
         self.gpu_power_cap.min = f64::from(lo);
         self.gpu_power_cap.max = f64::from(hi);
@@ -685,14 +732,12 @@ impl ModeSettingsView {
         self.gpu_override_warning.clone()
     }
 
-    /// Steps GPU power cap by ±1 W.
+    /// Steps GPU power cap by ±1 W (draft-only until footer Save).
     pub fn step_gpu_power_cap(&mut self, direction: i32, now: Instant) -> Option<u32> {
         if !self.hardware_tuning_enabled || !self.gpu_limits_editable() || !self.apply_gpu_limits {
             return None;
         }
         let next = self.gpu_power_cap.step_by(direction, now, true)?.round() as u32;
-        self.pending_actions
-            .push(HwViewAction::SetGpuPowerCapWatts(Some(next)));
         Some(next)
     }
 
@@ -713,6 +758,27 @@ impl ModeSettingsView {
             format_nullable_watts(self.factory_pl1_readout_watts),
             format_nullable_watts(self.factory_pl2_readout_watts)
         )
+    }
+
+    /// Returns `(slider_value, display_text)` matching what both rendering and UIA should
+    /// expose: manual override when set, otherwise the factory readout clamped to the track.
+    fn effective_pl_display(&self, is_pl2: bool) -> (f64, String) {
+        let (row, factory) = if is_pl2 {
+            (&self.pl2_row, self.factory_pl2_readout_watts)
+        } else {
+            (&self.pl1_row, self.factory_pl1_readout_watts)
+        };
+        match (row.watts, factory) {
+            (Some(_), _) => (row.slider.draft_value, row.display_text()),
+            (None, Some(fw)) => (
+                f64::from(fw.clamp(
+                    CpuPowerLimitSliderRow::MIN_WATTS as i32,
+                    CpuPowerLimitSliderRow::MAX_WATTS as i32,
+                )),
+                format!("{fw} W"),
+            ),
+            (None, None) => (row.slider.draft_value, row.display_text()),
+        }
     }
 
     pub fn set_factory_tau(&mut self, defaults: [Option<u32>; 5]) {
@@ -747,12 +813,14 @@ impl ModeSettingsView {
     }
 
     fn selected_tau(&self) -> Option<u32> {
-        (self.tau_selected || self.tau_slider.debounce.is_drag_active()).then(|| self.tau_seconds())
+        (self.tau_selected || self.tau_slider.debounce.is_drag_active())
+            .then(|| self.tau_seconds())
+            .filter(|&s| s > 0)
     }
 
     fn tau_label(&self, ctx: &HwViewContext) -> String {
         self.selected_tau()
-            .map_or_else(|| "—".to_owned(), |s| format_tau(s, ctx))
+            .map_or_else(|| ctx.tr(StringKey::Off).to_owned(), |s| format_tau(s, ctx))
     }
 
     pub fn tau_seconds(&self) -> u32 {
@@ -900,46 +968,6 @@ impl ModeSettingsView {
             .push(HwViewAction::ResetTuningProfile(self.selected_mode));
     }
 
-    pub fn click_apply(&mut self) {
-        if !self.hardware_tuning_enabled {
-            return;
-        }
-        self.apply_profile(
-            true,
-            (self.gpu_limits_editable() && self.apply_gpu_limits)
-                .then_some(self.gpu_power_cap.draft_value.round() as u32),
-        );
-    }
-
-    fn apply_profile(&mut self, explicit: bool, gpu_power_cap_watts: Option<u32>) {
-        let limits = self.cpu_limits_supported && self.apply_cpu_limits;
-        let processor_policy = explicit.then(|| crate::game_tuning::Overrides {
-            windows: Some(if self.apply_windows_power_mode {
-                use preysense_config::schema::WindowsPowerMode;
-                match self.windows_power_mode {
-                    WindowsPowerModeChoice::BestPowerEfficiency => WindowsPowerMode::Efficiency,
-                    WindowsPowerModeChoice::Balanced => WindowsPowerMode::Balanced,
-                    WindowsPowerModeChoice::BestPerformance => WindowsPowerMode::Performance,
-                }
-            } else {preysense_config::schema::WindowsPowerMode::Unchanged}),
-            frequency: self.apply_cpu_policy && self.cpu_policy_supported && !self.intel_epo_blocking,
-            p_core: self.frequency_caps[0],
-            e_core: self.frequency_caps[1].filter(|_|self.hybrid_cpu),
-            boost: self.apply_cpu_boost,
-            boost_mode: self.cpu_boost_mode,
-            ..Default::default()
-        });
-        self.pending_actions.push(HwViewAction::ApplyTuningProfile {
-            processor_policy,
-            mode: self.selected_mode,
-            pl1_watts: self.pl1_row.watts.filter(|_| limits).map(|w| w as i32),
-            pl2_watts: self.pl2_row.watts.filter(|_| limits).map(|w| w as i32),
-            tau_seconds: self.selected_tau().filter(|_|limits),
-            gpu_power_cap_watts,
-            gpu_mode_tile: self.selected_gpu_tile,
-        });
-    }
-
     pub fn click_save(&mut self) {
         if !self.hardware_tuning_enabled {
             return;
@@ -954,7 +982,11 @@ impl ModeSettingsView {
             apply_windows_power_mode: self.apply_windows_power_mode,
             windows_power_mode: win_mode,
             apply_cpu_boost: self.apply_cpu_boost,
-            cpu_boost_mode: self.cpu_boost_mode,
+            cpu_boost_mode: if self.apply_cpu_boost {
+                Some(self.cpu_boost_mode.unwrap_or(1))
+            } else {
+                self.cpu_boost_mode
+            },
             apply_cpu_limits: self.apply_cpu_limits,
             pl1_watts: self.pl1_row.watts.map(|w| w as i32),
             pl2_watts: self.pl2_row.watts.map(|w| w as i32),
@@ -966,7 +998,6 @@ impl ModeSettingsView {
             gpu_power_cap_watts: self
                 .apply_gpu_limits
                 .then_some(self.gpu_power_cap.draft_value.round() as u32),
-            gpu_mode_tile: self.selected_gpu_tile,
         });
     }
 
@@ -986,15 +1017,11 @@ impl ModeSettingsView {
         reset.automation_id = "Tuning.BtnReset".to_string();
         reset.state.disabled = !self.hardware_tuning_enabled;
 
-        let mut apply = Button::new(ctx.tr(StringKey::Apply), ButtonVariant::Standard);
-        apply.automation_id = "Tuning.BtnApply".to_string();
-        apply.state.disabled = !self.hardware_tuning_enabled;
-
         let mut save = Button::primary(ctx.tr(StringKey::Save));
         save.automation_id = "Tuning.BtnSave".to_string();
         save.state.disabled = !self.hardware_tuning_enabled;
 
-        let mut buttons = vec![reset, apply, save];
+        let mut buttons = vec![reset, save];
         for (i, button) in buttons.iter_mut().enumerate() {
             button.state.disabled |= !ctx.can_write_hardware;
             let disabled = button.state.disabled;
@@ -1005,9 +1032,10 @@ impl ModeSettingsView {
     }
 
     pub fn sync_locale(&mut self, ctx: &HwViewContext) {
-        self.mode_dropdown.selected_index = power_mode_to_index(self.selected_mode);
+        self.mode_dropdown.selected_index = self.selector_index(self.selected_mode);
         self.mode_dropdown.title = ctx.tr(StringKey::Performance_Mode).to_string();
-        self.mode_dropdown.items = PowerMode::ALL
+        self.mode_dropdown.items = self
+            .available_modes
             .iter()
             .map(|&m| power_mode_label(m, ctx).to_string())
             .collect();
@@ -1122,6 +1150,9 @@ impl ModeSettingsView {
         if self.thermal_limit_supported {
             body += self.prochot_section_height_for(animated);
         }
+        if self.supports_coolboost {
+            body += 38.0;
+        }
         body
     }
 
@@ -1132,6 +1163,9 @@ impl ModeSettingsView {
             } else {
                 48.0
             };
+        }
+        if self.embedded {
+            return 0.0;
         }
         let p = self.reveal_for(
             NODE_SETTINGS_REVEAL,
@@ -1145,7 +1179,7 @@ impl ModeSettingsView {
         self.global_tuning_card_height_for(false)
     }
 
-    const BOOST_WIDTH: f32 = 160.0;
+    const BOOST_WIDTH: f32 = 220.0;
 
     fn layout(&self, bounds: DipRect) -> TuningLayout {
         use TuningSlider::*;
@@ -1217,7 +1251,13 @@ impl ModeSettingsView {
         let adapter_track = if self.adapter_preset_watts.is_empty() {
             DipRect::ZERO
         } else {
+            cur_y += 68.0;
             card_row(settings, adapter_y + 26.0, 30.0)
+        };
+        let coolboost = if self.supports_coolboost {
+            card_row(settings, cur_y + 6.0, 26.0)
+        } else {
+            DipRect::ZERO
         };
         let tracks = [
             (Pl1, card_row(cpu, limits_y + 60.0, 30.0)),
@@ -1271,6 +1311,7 @@ impl ModeSettingsView {
             thermal_clip: reveal_clip(settings, thermal, 88.0 * thermal_p),
             thermal_reset,
             thermal_save,
+            coolboost,
             tracks,
         }
     }
@@ -1292,10 +1333,13 @@ impl ModeSettingsView {
         let (anchor, count) = if self.mode_dropdown.popup_open {
             (
                 combo_rect(l.mode, self.mode_dropdown.min_dropdown_width),
-                PowerMode::ALL.len(),
+                self.available_modes.len(),
             )
         } else if self.boost_open && self.cpu_boost_supported && self.apply_cpu_boost {
-            (combo_rect(l.boost_mode, Self::BOOST_WIDTH), 3)
+            (
+                combo_rect(l.boost_mode, Self::BOOST_WIDTH),
+                super::common::CPU_BOOST_MODE_KEYS.len(),
+            )
         } else {
             return None;
         };
@@ -1387,7 +1431,8 @@ impl ModeSettingsView {
             return Some(BoostMode);
         }
         let policy_blocked = self.intel_epo_blocking;
-        let thermal = self.tuning_settings_expanded
+        let settings_vis = !self.embedded && self.game.is_none() && self.tuning_settings_expanded;
+        let thermal = settings_vis
             && self.thermal_limit_supported
             && self.thermal_limit_editor.can_set();
         for (visible, row, target) in [
@@ -1401,13 +1446,16 @@ impl ModeSettingsView {
             ),
             (self.gpu_limits_editable(), l.gpu, Gpu),
             (
-                self.tuning_settings_expanded
-                    && self.intel_epo_supported
-                    && l.settings.contains(pt),
+                settings_vis && self.intel_epo_supported && l.settings.contains(pt),
                 l.epo,
                 Epo,
             ),
             (thermal && l.settings.contains(pt), l.thermal, Thermal),
+            (
+                settings_vis && self.supports_coolboost && l.settings.contains(pt),
+                l.coolboost,
+                CoolBoost,
+            ),
         ] {
             if visible && switch_rect(row).contains(pt) {
                 return Some(target);
@@ -1451,7 +1499,9 @@ impl ModeSettingsView {
             Item(i) => {
                 if self.boost_open {
                     self.cpu_boost_mode = Some(i as u8);
-                } else if self.selected_mode != power_mode_from_index(i) {
+                } else if let Some(&mode) = self.available_modes.get(i)
+                    && self.selected_mode != mode
+                {
                     self.select_mode_index(i);
                 }
                 self.dismiss_popup();
@@ -1539,9 +1589,17 @@ impl ModeSettingsView {
             }
             ThermalReset => self.click_prochot_reset(),
             ThermalSave => self.click_prochot_save(),
+            CoolBoost => {
+                let prev = self.coolboost_enabled;
+                let next = !prev;
+                self.coolboost_enabled = next;
+                self.motion
+                    .trigger_switch_progress(NODE_TUNING_COOLBOOST_SW, prev, next, now);
+                self.pending_actions
+                    .push(HwViewAction::SetCoolBoost(next));
+            }
             Footer(0) => self.click_reset(),
-            Footer(1) => self.click_apply(),
-            Footer(2) => self.click_save(),
+            Footer(1) => self.click_save(),
             Profile | FanOverride | FanChoice(_) | Footer(_) | Slider(_) | PolicyWarning
             | GpuWarning => {}
         }
@@ -1565,13 +1623,15 @@ impl ModeSettingsView {
                     && !self.gpu_power_cap.state.disabled
             }
             Thermal => {
-                self.tuning_settings_expanded
+                !self.embedded
+                    && self.tuning_settings_expanded
                     && self.thermal_limit_supported
                     && self.thermal_limit_editor.ui_state().details_expanded
                     && self.thermal_limit_editor.can_set()
             }
             Adapter => {
-                self.tuning_settings_expanded
+                !self.embedded
+                    && self.tuning_settings_expanded
                     && !self.adapter_preset_watts.is_empty()
                     && !self.adapter_power_limit_slider.state.disabled
             }
@@ -1594,8 +1654,8 @@ impl ModeSettingsView {
 
     fn update_draft(&mut self, id: TuningSlider, value: f64) {
         match id {
-            TuningSlider::Pl1 => self.pl1_row.watts = Some(value as u32),
-            TuningSlider::Pl2 => self.pl2_row.watts = Some(value as u32),
+            TuningSlider::Pl1 => self.pl1_row.watts = Some(value.round() as u32),
+            TuningSlider::Pl2 => self.pl2_row.watts = Some(value.round() as u32),
             TuningSlider::Thermal => self.set_prochot_draft_celsius(value.round() as i32),
             _ => {}
         }
@@ -1620,11 +1680,9 @@ impl ModeSettingsView {
                 if id == Tau {
                     self.tau_selected = true;
                 }
-                self.apply_profile(false, None);
             }
-            Gpu => self
-                .pending_actions
-                .push(HwViewAction::SetGpuPowerCapWatts(Some(value as u32))),
+            // GPU power cap and frequency caps are staged until footer Save.
+            Gpu => {}
             Adapter => {
                 if !self.adapter_preset_watts.is_empty() {
                     let idx =
@@ -1697,6 +1755,37 @@ impl ModeSettingsView {
 
     fn viewport(&self, bounds: DipRect) -> EditorViewport {
         EditorViewport::new(bounds, self.body_top(), self.body_height(), self.scroll_y)
+    }
+
+    fn sync_tab_motions(&mut self, bounds: DipRect, ctx: &HwViewContext) {
+        if !self.windows_power_mode_supported {
+            return;
+        }
+        let l = self.layout(bounds);
+        let dis = !(self.hardware_tuning_enabled && ctx.can_write_hardware)
+            || !self.apply_windows_power_mode;
+        let mut tabs = SegmentedTabs::new(vec![String::new(); 3]);
+        tabs.selected_index = match self.windows_power_mode {
+            WindowsPowerModeChoice::BestPowerEfficiency => 0,
+            WindowsPowerModeChoice::Balanced => 1,
+            WindowsPowerModeChoice::BestPerformance => 2,
+        };
+        tabs.states = (0..3)
+            .map(|idx| InteractionState {
+                hovered: !dis && self.hover == Some(TuningHit::WindowsChoice(idx)),
+                pressed: !dis && self.pressed == Some(TuningHit::WindowsChoice(idx)),
+                disabled: dis,
+                keyboard_focused: false,
+            })
+            .collect();
+        tabs.sync_motion(
+            &mut self.motion,
+            l.windows_choices,
+            NODE_TUNING_WINDOWS_TABS,
+            ctx.theme.button_main,
+            &ctx.theme,
+            Instant::now(),
+        );
     }
 
     fn animate_hover_change(
@@ -1780,7 +1869,8 @@ impl ModeSettingsView {
                 | TuningHit::Policy
                 | TuningHit::Gpu
                 | TuningHit::Epo
-                | TuningHit::Thermal => {
+                | TuningHit::Thermal
+                | TuningHit::CoolBoost => {
                     let (node_id, checked, dis) = match hit {
                         TuningHit::Windows => (
                             NODE_TUNING_WINDOWS_SW,
@@ -1802,6 +1892,9 @@ impl ModeSettingsView {
                             self.intel_epo_ownership_enabled,
                             !enabled,
                         ),
+                        TuningHit::CoolBoost => {
+                            (NODE_TUNING_COOLBOOST_SW, self.coolboost_enabled, !enabled)
+                        }
                         _ => (
                             NODE_TUNING_THERMAL_SW,
                             self.thermal_limit_editor.ui_state().toggle_checked,
@@ -1830,34 +1923,7 @@ impl ModeSettingsView {
                         now,
                     );
                 }
-                TuningHit::WindowsChoice(i) => {
-                    let mut tabs = SegmentedTabs::new(vec![String::new(); 3]);
-                    let dis = !enabled || !self.apply_windows_power_mode;
-                    tabs.selected_index = match self.windows_power_mode {
-                        WindowsPowerModeChoice::BestPowerEfficiency => 0,
-                        WindowsPowerModeChoice::Balanced => 1,
-                        WindowsPowerModeChoice::BestPerformance => 2,
-                    };
-                    tabs.states = (0..3)
-                        .map(|idx| InteractionState {
-                            hovered: !dis && idx == i && next == Some(hit),
-                            pressed: !dis && self.pressed == Some(TuningHit::WindowsChoice(idx)),
-                            disabled: dis,
-                            keyboard_focused: false,
-                        })
-                        .collect();
-                    tabs.animate_segment_interaction(
-                        &mut self.motion,
-                        NODE_TUNING_WINDOWS_TABS,
-                        i,
-                        InteractionState {
-                            disabled: dis,
-                            ..prev_st
-                        },
-                        &ctx.theme,
-                        now,
-                    );
-                }
+                TuningHit::WindowsChoice(_) => {}
                 TuningHit::Settings => {
                     let from = if prev == Some(TuningHit::Settings) {
                         ctx.theme.button_hover
@@ -1918,10 +1984,9 @@ impl HwViewSurface for ModeSettingsView {
         let prev = std::mem::replace(&mut self.hover, hit);
         if prev != hit {
             self.animate_hover_change(prev, hit, ctx);
-            true
-        } else {
-            false
         }
+        self.sync_tab_motions(bounds, ctx);
+        prev != hit
     }
 
     fn handle_pointer_down(
@@ -1957,6 +2022,7 @@ impl HwViewSurface for ModeSettingsView {
             }
             self.drag(id, l.track(id), pt.x);
         }
+        self.sync_tab_motions(bounds, ctx);
         true
     }
 
@@ -1994,6 +2060,7 @@ impl HwViewSurface for ModeSettingsView {
             }
         }
         self.hover = None;
+        self.sync_tab_motions(bounds, ctx);
         true
     }
 
@@ -2001,63 +2068,7 @@ impl HwViewSurface for ModeSettingsView {
         self.hover = None;
     }
 
-    fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
-        if vk == 0x1b {
-            let pressed = self.pressed.is_some();
-            self.cancel_press();
-            self.focus = None;
-            if !self.dismiss_popup() && !pressed {
-                self.pending_actions
-                    .push(HwViewAction::CloseWindow(self.surface_id()));
-            }
-            return true;
-        }
-        if !self.hardware_tuning_enabled || !ctx.can_write_hardware || self.pressed.is_some() {
-            return false;
-        }
-        if self.mode_dropdown.popup_open || self.boost_open {
-            if self.mode_dropdown.popup_open && self.mode_dropdown.state.disabled {
-                return false;
-            }
-            let (current, count) = if self.boost_open {
-                (self.cpu_boost_mode.unwrap_or(1).min(2) as usize, 3)
-            } else {
-                (self.mode_dropdown.selected_index, PowerMode::ALL.len())
-            };
-            let i = if let Some(TuningHit::Item(i)) = self.hover {
-                i
-            } else {
-                current
-            };
-            match vk {
-                0x26 => self.hover = Some(TuningHit::Item(i.saturating_sub(1))),
-                0x28 => self.hover = Some(TuningHit::Item((i + 1).min(count - 1))),
-                0x0d => self.activate(TuningHit::Item(i)),
-                _ => return false,
-            }
-            return true;
-        }
-        let Some(id) = self.focus else {
-            return false;
-        };
-        if !self.slider_enabled(id) {
-            return false;
-        }
-        let slider = self.slider_mut(id);
-        let stepped = match vk {
-            0x25 | 0x28 => slider.step_by(-1, Instant::now(), true),
-            0x26 | 0x27 => slider.step_by(1, Instant::now(), true),
-            0x21 => slider.page_by(1),
-            0x22 => slider.page_by(-1),
-            0x24 => slider.jump_to_end(false),
-            0x23 => slider.jump_to_end(true),
-            _ => return false,
-        };
-        if let Some(value) = stepped {
-            self.update_draft(id, value);
-            self.commit(id, value);
-            return true;
-        }
+    fn handle_key_down(&mut self, _vk: u16, _ctx: &HwViewContext) -> bool {
         false
     }
 
@@ -2095,6 +2106,19 @@ impl HwViewSurface for ModeSettingsView {
         self.motion.next_deadline(Instant::now())
     }
 
+    fn cursor_hint(
+        &self,
+        pt: DipPoint,
+        bounds: DipRect,
+        ctx: &HwViewContext,
+    ) -> Option<preysense_ui::window::CursorKind> {
+        let l = self.layout(bounds);
+        match self.hit(pt, &l, ctx)? {
+            TuningHit::PolicyWarning | TuningHit::GpuWarning => None,
+            _ => Some(preysense_ui::window::CursorKind::Hand),
+        }
+    }
+
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
         std::mem::take(&mut self.pending_actions)
     }
@@ -2105,8 +2129,9 @@ impl HwViewSurface for ModeSettingsView {
         let prochot_ui = self.thermal_limit_editor.ui_state();
         let l = self.layout(ctx.client_bounds(origin_px));
         let popup_open = self.mode_dropdown.popup_open || self.boost_open;
-        let enabled = self.hardware_tuning_enabled && ctx.can_write_hardware && !popup_open;
-        let thermal = self.tuning_settings_expanded && self.thermal_limit_supported;
+        let base_enabled = self.hardware_tuning_enabled && ctx.can_write_hardware;
+        let enabled = base_enabled && !popup_open;
+        let thermal = !self.embedded && self.tuning_settings_expanded && self.thermal_limit_supported;
         let thermal_details = thermal && prochot_ui.details_expanded;
         let screen = |rect| super::common::dip_rect_to_screen_px(rect, origin_px, ctx.dpi);
         let body = |rect: DipRect, visible: bool| {
@@ -2141,12 +2166,36 @@ impl HwViewSurface for ModeSettingsView {
                     combo_rect(l.mode, self.mode_dropdown.min_dropdown_width),
                     true,
                 ),
-                enabled && !self.mode_dropdown.state.disabled,
+                base_enabled && !self.mode_dropdown.state.disabled && !self.boost_open,
                 Some(power_mode_label(self.selected_mode, ctx).to_string()),
                 None,
                 None,
                 None,
             );
+            if self.mode_dropdown.popup_open
+                && let Some(popup) = self.popup(&l)
+            {
+                let inner = popup.inner_rect();
+                for (i, &mode) in self.available_modes.iter().enumerate() {
+                    if let Some(clipped) = popup.row_rect(i).intersect(inner) {
+                        push_uia_node(
+                            store,
+                            root_id,
+                            &mut children,
+                            1060 + i as u64,
+                            &format!("Tuning.ComboModeSelect.Item.{i}"),
+                            power_mode_label(mode, ctx),
+                            UiaControlKind::Button,
+                            screen(clipped),
+                            true,
+                            None,
+                            None,
+                            None,
+                            None,
+                        );
+                    }
+                }
+            }
         }
         push_uia_node(
             store,
@@ -2187,9 +2236,11 @@ impl HwViewSurface for ModeSettingsView {
             None,
         );
         if self.cpu_boost_supported {
-            let boost_idx = self.cpu_boost_mode.unwrap_or(1).min(2) as usize;
-            let boost_val = ctx.tr([StringKey::Disabled, StringKey::Enabled, StringKey::Aggressive]
-                [boost_idx]);
+            let boost_idx = self
+                .cpu_boost_mode
+                .unwrap_or(1)
+                .min((super::common::CPU_BOOST_MODE_KEYS.len() - 1) as u8) as usize;
+            let boost_val = ctx.tr(super::common::CPU_BOOST_MODE_KEYS[boost_idx]);
             push_uia_node(
                 store,
                 root_id,
@@ -2204,12 +2255,37 @@ impl HwViewSurface for ModeSettingsView {
                         .unwrap_or(DipRect::ZERO),
                     self.apply_cpu_boost,
                 ),
-                enabled && self.apply_cpu_boost,
+                base_enabled && self.apply_cpu_boost && !self.mode_dropdown.popup_open,
                 Some(boost_val.to_string()),
                 None,
                 None,
                 None,
             );
+            if self.boost_open
+                && self.apply_cpu_boost
+                && let Some(popup) = self.popup(&l)
+            {
+                let inner = popup.inner_rect();
+                for (i, &key) in super::common::CPU_BOOST_MODE_KEYS.iter().enumerate() {
+                    if let Some(clipped) = popup.row_rect(i).intersect(inner) {
+                        push_uia_node(
+                            store,
+                            root_id,
+                            &mut children,
+                            1070 + i as u64,
+                            &format!("Tuning.ComboCpuBoost.Item.{i}"),
+                            ctx.tr(key),
+                            UiaControlKind::Button,
+                            screen(clipped),
+                            true,
+                            None,
+                            None,
+                            None,
+                            None,
+                        );
+                    }
+                }
+            }
         }
         if self.windows_power_mode_supported {
             let win_idx = match self.windows_power_mode {
@@ -2321,6 +2397,7 @@ impl HwViewSurface for ModeSettingsView {
             None,
         );
         if self.game.is_none() || self.apply_cpu_limits {
+            let (pl1_val, pl1_text) = self.effective_pl_display(false);
             push_uia_node(
                 store,
                 root_id,
@@ -2331,10 +2408,10 @@ impl HwViewSurface for ModeSettingsView {
                 UiaControlKind::Slider,
                 track(TuningSlider::Pl1),
                 enabled && self.slider_enabled(TuningSlider::Pl1),
-                Some(self.pl1_row.display_text()),
+                Some(pl1_text),
                 None,
                 Some(UiaRangeState {
-                    value: self.pl1_row.slider.draft_value,
+                    value: pl1_val,
                     min: USER_PL_MIN_WATTS as f64,
                     max: USER_PL_MAX_WATTS as f64,
                     small_change: 1.0,
@@ -2342,6 +2419,7 @@ impl HwViewSurface for ModeSettingsView {
                 }),
                 None,
             );
+            let (pl2_val, pl2_text) = self.effective_pl_display(true);
             push_uia_node(
                 store,
                 root_id,
@@ -2352,10 +2430,10 @@ impl HwViewSurface for ModeSettingsView {
                 UiaControlKind::Slider,
                 track(TuningSlider::Pl2),
                 enabled && self.slider_enabled(TuningSlider::Pl2),
-                Some(self.pl2_row.display_text()),
+                Some(pl2_text),
                 None,
                 Some(UiaRangeState {
-                    value: self.pl2_row.slider.draft_value,
+                    value: pl2_val,
                     min: USER_PL_MIN_WATTS as f64,
                     max: USER_PL_MAX_WATTS as f64,
                     small_change: 1.0,
@@ -2603,6 +2681,21 @@ impl HwViewSurface for ModeSettingsView {
             None,
         );
         if self.cpu_policy_supported {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1030,
+                "EnableCpuFrequency",
+                ctx.tr(StringKey::CPU_Frequency_And_Scheduling),
+                UiaControlKind::CheckBox,
+                body(switch_rect(l.policy), true),
+                enabled && !self.intel_epo_blocking,
+                None,
+                Some(self.apply_cpu_policy),
+                None,
+                None,
+            );
             let p_core = &self.p_core_max_freq.slider;
             push_uia_node(
                 store,
@@ -2650,7 +2743,7 @@ impl HwViewSurface for ModeSettingsView {
                 );
             }
         }
-        if self.intel_epo_supported && self.tuning_settings_expanded {
+        if !self.embedded && self.intel_epo_supported && self.tuning_settings_expanded {
             push_uia_node(
                 store,
                 root_id,
@@ -2667,7 +2760,7 @@ impl HwViewSurface for ModeSettingsView {
                 None,
             );
         }
-        if self.tuning_settings_expanded && !self.adapter_preset_watts.is_empty() {
+        if !self.embedded && self.tuning_settings_expanded && !self.adapter_preset_watts.is_empty() {
             push_uia_node(
                 store,
                 root_id,
@@ -2690,10 +2783,26 @@ impl HwViewSurface for ModeSettingsView {
                 None,
             );
         }
+        if !self.embedded && self.tuning_settings_expanded && self.supports_coolboost {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1019,
+                "Tuning.CoolBoostSwitch",
+                ctx.tr(StringKey::CoolBoost),
+                UiaControlKind::CheckBox,
+                settings_body(switch_rect(l.coolboost), true),
+                enabled,
+                None,
+                Some(self.coolboost_enabled),
+                None,
+                None,
+            );
+        }
         if !self.embedded {
             for (idx, (id, key)) in [
                 ("Tuning.BtnReset", StringKey::Reset),
-                ("Tuning.BtnApply", StringKey::Apply),
                 ("Tuning.BtnSave", StringKey::Save),
             ]
             .into_iter()
@@ -2732,6 +2841,44 @@ impl HwViewSurface for ModeSettingsView {
             origin_px,
             children,
         );
+    }
+
+    fn handle_uia_range_value(&mut self, id: &str, value: f64, ctx: &HwViewContext) -> bool {
+        if !ctx.can_write_hardware || !self.hardware_tuning_enabled || !value.is_finite() {
+            return false;
+        }
+        let slider_id = match id {
+            "ModePl1Value" => TuningSlider::Pl1,
+            "ModePl2Value" => TuningSlider::Pl2,
+            "Tuning.SliderTau" => TuningSlider::Tau,
+            "Tuning.RowGpuPowerCap" => TuningSlider::Gpu,
+            "Tuning.RowPCoreMaxFrequency" => TuningSlider::PCore,
+            "Tuning.RowECoreMaxFrequency" => TuningSlider::ECore,
+            "Tuning.AdapterPowerLimitSlider" => TuningSlider::Adapter,
+            _ => return false,
+        };
+        if !self.slider_enabled(slider_id) {
+            return false;
+        }
+        let slider = self.slider_mut(slider_id);
+        let clamped = value.clamp(slider.min, slider.max);
+        let snapped = match slider_id {
+            TuningSlider::Pl1
+            | TuningSlider::Pl2
+            | TuningSlider::Gpu
+            | TuningSlider::Tau
+            | TuningSlider::Adapter
+            | TuningSlider::Thermal => clamped.round(),
+            TuningSlider::PCore | TuningSlider::ECore => {
+                let step = slider.small_change.max(1.0);
+                (slider.min + ((clamped - slider.min) / step).round() * step)
+                    .clamp(slider.min, slider.max)
+            }
+        };
+        slider.set_value_from_code(snapped);
+        self.update_draft(slider_id, snapped);
+        self.commit(slider_id, snapped);
+        true
     }
 
     fn draw(
@@ -2784,7 +2931,8 @@ impl HwViewSurface for ModeSettingsView {
         let mode_card = l.mode_card;
         let mut mode_dd = self.mode_dropdown.clone();
         mode_dd.title = ctx.tr(StringKey::Performance_Mode).to_string();
-        mode_dd.items = PowerMode::ALL
+        mode_dd.items = self
+            .available_modes
             .iter()
             .map(|&m| power_mode_label(m, ctx).to_string())
             .collect();
@@ -2915,12 +3063,14 @@ impl HwViewSurface for ModeSettingsView {
                     title: ctx.tr(StringKey::CPU_Boost).to_string(),
                     state_text: String::new(),
                     is_overridden: false,
-                    items: vec![
-                        ctx.tr(StringKey::Disabled).to_string(),
-                        ctx.tr(StringKey::Enabled).to_string(),
-                        ctx.tr(StringKey::Aggressive).to_string(),
-                    ],
-                    selected_index: self.cpu_boost_mode.unwrap_or(1).min(2) as usize,
+                    items: super::common::CPU_BOOST_MODE_KEYS
+                        .iter()
+                        .map(|&k| ctx.tr(k).to_string())
+                        .collect(),
+                    selected_index: self
+                        .cpu_boost_mode
+                        .unwrap_or(1)
+                        .min((super::common::CPU_BOOST_MODE_KEYS.len() - 1) as u8) as usize,
                     min_dropdown_width: Self::BOOST_WIDTH,
                     popup_open: self.boost_open,
                     can_reset: false,
@@ -2976,6 +3126,13 @@ impl HwViewSurface for ModeSettingsView {
                 let limits_p = self.reveal_for(NODE_LIMITS_REVEAL, self.apply_cpu_limits, true);
                 let tx = CollapsibleSection::push_body_transition(canvas, l.limits_clip, limits_p);
                 let mut pl1 = self.pl1_row.slider.clone();
+                let (pl1_val, pl1_text) = self.effective_pl_display(false);
+                if self.pl1_row.watts.is_none()
+                    && self.factory_pl1_readout_watts.is_some()
+                    && !pl1.debounce.is_drag_active()
+                {
+                    pl1.set_value_from_code(pl1_val);
+                }
                 pl1.title = ctx.tr(StringKey::Sustained_Long_Power_PL1).to_string();
                 let track = l.track(TuningSlider::Pl1);
                 pl1.state = state_for(
@@ -2989,10 +3146,17 @@ impl HwViewSurface for ModeSettingsView {
                     &pl1,
                     slider_header(track),
                     track,
-                    &self.pl1_row.display_text(),
+                    &pl1_text,
                 )?;
 
                 let mut pl2 = self.pl2_row.slider.clone();
+                let (pl2_val, pl2_text) = self.effective_pl_display(true);
+                if self.pl2_row.watts.is_none()
+                    && self.factory_pl2_readout_watts.is_some()
+                    && !pl2.debounce.is_drag_active()
+                {
+                    pl2.set_value_from_code(pl2_val);
+                }
                 pl2.title = ctx.tr(StringKey::Burst_Peak_Power_PL2).to_string();
                 pl2.automation_id = "Tuning.SliderPl2".to_string();
                 let track = l.track(TuningSlider::Pl2);
@@ -3006,7 +3170,7 @@ impl HwViewSurface for ModeSettingsView {
                     &pl2,
                     slider_header(track),
                     track,
-                    &self.pl2_row.display_text(),
+                    &pl2_text,
                 )?;
 
                 let mut tau = self.tau_slider.clone();
@@ -3143,7 +3307,7 @@ impl HwViewSurface for ModeSettingsView {
         let global_card = l.settings;
         if self.game.is_some() {
             self.draw_game_fans(canvas, global_card, ctx)?;
-        } else {
+        } else if !self.embedded {
             canvas.fill_rounded_rect(global_card, RadiiTokens::CARD, theme.card_bg)?;
             let grw = global_card.width - pad * 2.0;
             let settings_p =
@@ -3316,7 +3480,7 @@ impl HwViewSurface for ModeSettingsView {
                         None,
                     )?;
                     if let Some(chip) = locked_chip {
-                        canvas.fill_rounded_rect(chip, 4.0, theme.elevated_card_bg)?;
+                        canvas.fill_rounded_rect(chip, RadiiTokens::TELEMETRY_PILL, theme.elevated_card_bg)?;
                         canvas.draw_text(
                             ctx.tr(StringKey::Diag_Locked),
                             chip,
@@ -3325,7 +3489,7 @@ impl HwViewSurface for ModeSettingsView {
                             None,
                         )?;
                     }
-                    canvas.fill_rounded_rect(cur_pill, 4.0, theme.elevated_card_bg)?;
+                    canvas.fill_rounded_rect(cur_pill, RadiiTokens::TELEMETRY_PILL, theme.elevated_card_bg)?;
                     canvas.draw_text(
                         &cur_text,
                         cur_pill,
@@ -3452,6 +3616,29 @@ impl HwViewSurface for ModeSettingsView {
                         icon_hdr,
                         track,
                         &self.adapter_power_limit_label(),
+                    )?;
+                }
+                if self.supports_coolboost {
+                    draw_separator(canvas, global_card.x + pad, l.coolboost.y - 6.0, grw, theme)?;
+                    let cb_sw = SettingSwitchRow {
+                        title: ctx.tr(StringKey::CoolBoost).to_string(),
+                        icon_key: Some("Lucide.Fan"),
+                        warning_tooltip: None,
+                        switch: RectangularSwitch {
+                            checked: self.coolboost_enabled,
+                            on_text: None,
+                            off_text: None,
+                            state: state_for(TuningHit::CoolBoost, !enabled),
+                            automation_id: "Tuning.CoolBoostSwitch".to_string(),
+                        },
+                    };
+                    cb_sw.draw_with_motion(
+                        canvas,
+                        l.coolboost,
+                        theme,
+                        loc,
+                        &self.motion,
+                        NODE_TUNING_COOLBOOST_SW,
                     )?;
                 }
                 canvas.pop_clip();
@@ -3625,7 +3812,10 @@ mod tests {
         assert!(view.footer_surface(&ctx).buttons[0].state.disabled);
         click(&mut view, b, switch_rect(l.profile));
         assert!(!view.hardware_tuning_enabled);
-        assert!(view.drain_actions().is_empty());
+        assert!(matches!(
+            view.drain_actions().as_slice(),
+            [HwViewAction::ApplyQuickTuningSession(e)] if !e.tuning.enabled
+        ));
         click(&mut view, b, l.viewport.footer);
         assert!(
             matches!(view.drain_actions().as_slice(),[HwViewAction::SaveQuickTuningProfile(e)] if !e.tuning.enabled)
@@ -3686,9 +3876,9 @@ mod tests {
         let mode = combo_rect(l.mode, v.mode_dropdown.min_dropdown_width);
         click(&mut v, bounds, mode);
         assert!(v.mode_dropdown.popup_open);
-        assert!(v.handle_key_down(0x1b, &ctx));
+        assert!(!v.handle_key_down(0x1b, &ctx));
         assert!(v.drain_actions().is_empty());
-        click(&mut v, bounds, mode);
+        assert!(v.mode_dropdown.popup_open);
         let turbo = v.popup(&l).unwrap().item(4);
         click(&mut v, bounds, turbo);
         assert_eq!(
@@ -3739,11 +3929,6 @@ mod tests {
             v.drain_actions().as_slice(),
             [
                 HwViewAction::ResetTuningProfile(PowerMode::Turbo),
-                HwViewAction::ApplyTuningProfile {
-                    pl1_watts: Some(45),
-                    pl2_watts: Some(90),
-                    ..
-                },
                 HwViewAction::SaveTuningProfile {
                     apply_cpu_boost: true,
                     cpu_boost_mode: Some(2),
@@ -3793,13 +3978,10 @@ mod tests {
         let wr = policy_warning_rect(l.gpu);
         assert!(v.handle_pointer_move(DipPoint::new(wr.center_x(), wr.center_y()), bounds, &ctx));
         assert_eq!(v.hover, Some(TuningHit::GpuWarning));
-        v.click_apply();
+        v.click_save();
         assert!(matches!(
             v.drain_actions().as_slice(),
-            [HwViewAction::ApplyTuningProfile {
-                gpu_power_cap_watts: None,
-                ..
-            }]
+            [HwViewAction::SaveTuningProfile { .. }]
         ));
 
         v.on_battery = false;
@@ -3838,22 +4020,25 @@ mod tests {
             assert!(!v.handle_pointer_up(end, MouseButton::Left, bounds, &ctx));
             let slider = v.slider_mut(id);
             assert_eq!(slider.committed_value, slider.max);
-            let actions = v.drain_actions();
-            if id == TuningSlider::Gpu {
-                assert_eq!(actions, [HwViewAction::SetGpuPowerCapWatts(Some(175))]);
-            } else {
-                assert!(matches!(
-                    actions.as_slice(),
-                    [HwViewAction::ApplyTuningProfile {
-                        pl1_watts: Some(250),
-                        gpu_power_cap_watts: None,
-                        ..
-                    }]
-                ));
-            }
+            assert!(
+                v.drain_actions().is_empty(),
+                "per-mode tuning sliders stage drafts until footer Save"
+            );
         }
         assert_eq!(v.pl2_row.watts, Some(250));
         assert_eq!(v.tau_seconds(), 449);
+        assert_eq!(v.gpu_power_cap.draft_value, 175.0);
+        v.click_save();
+        assert!(matches!(
+            v.drain_actions().as_slice(),
+            [HwViewAction::SaveTuningProfile {
+                pl1_watts: Some(250),
+                pl2_watts: Some(250),
+                tau_seconds: Some(449),
+                gpu_power_cap_watts: Some(175),
+                ..
+            }]
+        ));
     }
 
     #[test]
@@ -3867,7 +4052,9 @@ mod tests {
         let pt = DipPoint::new(r.center_x(), r.center_y());
         assert!(v.handle_pointer_down(pt, MouseButton::Left, bounds, &ctx));
         assert!(v.pl1_row.watts.is_some());
-        v.handle_key_down(0x1b, &ctx);
+        assert!(!v.handle_key_down(0x1b, &ctx));
+        assert!(v.pl1_row.watts.is_some());
+        v.cancel_pointer();
         assert_eq!(v.pl1_row.watts, None);
         assert!(!v.pl1_row.slider.debounce.is_drag_active());
         assert!(!v.handle_pointer_up(pt, MouseButton::Left, bounds, &ctx));
@@ -3945,17 +4132,21 @@ mod tests {
         view.apply_gpu_limits = true;
         assert_eq!(view.gpu_power_cap.step_increment, 1.0);
         assert_eq!(view.step_gpu_power_cap(1, now), Some(116));
-        assert_eq!(
-            view.drain_actions(),
-            vec![HwViewAction::SetGpuPowerCapWatts(Some(116))]
-        );
+        assert!(view.drain_actions().is_empty());
+        view.click_save();
+        assert!(matches!(
+            view.drain_actions().as_slice(),
+            [HwViewAction::SaveTuningProfile {
+                gpu_power_cap_watts: Some(116),
+                ..
+            }]
+        ));
 
         // Disabled hardware tuning / unsupported GPU mux / unsupported PROCHOT emit nothing.
         view.hardware_tuning_enabled = false;
         assert_eq!(view.step_gpu_power_cap(1, now), None);
         view.select_gpu_tile(GpuModeTile::DgpuOnly);
         view.click_reset();
-        view.click_apply();
         view.click_save();
         assert!(view.drain_actions().is_empty());
         view.hardware_tuning_enabled = true;
@@ -4038,7 +4229,7 @@ mod tests {
     #[test]
     fn spec_uia_and_all_7_locales_match_contract() {
         let view = ModeSettingsView::new();
-        assert_eq!(view.spec().width_dip, 996);
+        assert_eq!(view.spec().width_dip, 1056);
         assert!(view.spec().show_in_taskbar);
         assert_eq!(view.spec().automation_id, automation_ids::tuning::WINDOW);
 
@@ -4247,17 +4438,17 @@ mod tests {
         assert_eq!(view.gpu_power_cap.max, 200.0);
         assert_eq!(view.gpu_power_cap.draft_value, 185.0);
 
-        // Missing discovery falls back to C# bounds (5..=max(5, saved)).
+        // Missing discovery falls back to unprobed default max (250 W) while preserving saved value.
         view.set_gpu_power_cap_range(None, None, Some(130));
         assert_eq!(view.gpu_power_cap.min, 5.0);
-        assert_eq!(view.gpu_power_cap.max, 130.0);
+        assert_eq!(view.gpu_power_cap.max, 250.0);
         assert_eq!(view.gpu_power_cap.draft_value, 130.0);
 
         // Dynamic factory Tau stop is inserted only when supplied for the active mode (no fixed 56 s).
         view.set_factory_tau([None; 5]);
         view.set_tau_seconds(None);
         assert!(!view.tau_stops.contains(&56));
-        assert_eq!(view.tau_label(&ctx), preysense_i18n::EM_DASH);
+        assert_eq!(view.tau_label(&ctx), ctx.tr(StringKey::Off));
 
         let mut defaults = [None; 5];
         defaults[power_mode_to_index(view.selected_mode)] = Some(56);
@@ -4270,7 +4461,7 @@ mod tests {
         view.selected_mode = PowerMode::Turbo;
         view.set_tau_seconds(None);
         assert!(!view.tau_stops.contains(&56));
-        assert_eq!(view.tau_label(&ctx), preysense_i18n::EM_DASH);
+        assert_eq!(view.tau_label(&ctx), ctx.tr(StringKey::Off));
     }
 
     #[test]
@@ -4369,17 +4560,14 @@ mod tests {
         click(&mut v, bounds, DipRect::new(track.x, track.y, 2.0, track.height));
         assert_eq!(v.cpu_frequency_caps(), [Some(2700), None]);
 
-        // Unlimited is explicit while Windows caps the E-cores, then keys walk back.
+        // Unlimited is explicit while Windows caps the E-cores; arrow/Home/End nav keys are disabled.
         click_at_mhz(&mut v, bounds, TuningSlider::ECore, 4050.0);
         assert_eq!(v.cpu_frequency_caps()[1], Some(0));
         assert_eq!(v.e_core_max_freq.slider.format_display_value(), "Unlimited");
-        assert!(v.handle_key_down(0x25, &ctx));
-        assert_eq!(v.cpu_frequency_caps()[1], Some(4000));
-        assert!(v.handle_key_down(0x22, &ctx));
-        assert_eq!(v.cpu_frequency_caps()[1], Some(3750));
-        assert!(v.handle_key_down(0x24, &ctx));
-        assert_eq!(v.cpu_frequency_caps()[1], Some(2000));
-        assert!(v.handle_key_down(0x23, &ctx));
+        assert!(!v.handle_key_down(0x25, &ctx));
+        assert!(!v.handle_key_down(0x22, &ctx));
+        assert!(!v.handle_key_down(0x24, &ctx));
+        assert!(!v.handle_key_down(0x23, &ctx));
         assert_eq!(v.cpu_frequency_caps()[1], Some(0));
 
         // Matching the static Windows baseline clears the override.
@@ -4388,13 +4576,6 @@ mod tests {
         assert!(!v.e_core_max_freq.slider.is_overridden);
         assert!(v.drain_actions().is_empty());
 
-        v.click_apply();
-        assert!(matches!(
-            v.drain_actions().as_slice(),
-            [HwViewAction::ApplyTuningProfile {
-                processor_policy: Some(crate::game_tuning::Overrides { frequency:true, p_core:Some(2700), e_core:None, .. }), ..
-            }]
-        ));
         v.click_save();
         assert!(matches!(
             v.drain_actions().as_slice(),
@@ -4462,8 +4643,8 @@ mod tests {
         click_at_mhz(&mut v, bounds, TuningSlider::PCore, 5450.0);
         assert_eq!(p_core(&v), Some(0));
         assert_eq!(v.p_core_max_freq.slider.format_display_value(), "Unlimited");
-        assert!(v.handle_key_down(0x25, &ctx));
-        assert_eq!(p_core(&v), Some(5400));
+        assert!(!v.handle_key_down(0x25, &ctx));
+        assert_eq!(p_core(&v), Some(0));
         click_at_mhz(&mut v, bounds, TuningSlider::PCore, 4400.0);
         assert_eq!(p_core(&v), None);
         assert_eq!(v.p_core_max_freq.mhz(), 4400);

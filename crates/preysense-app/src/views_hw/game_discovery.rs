@@ -704,12 +704,7 @@ impl HwViewSurface for GameDiscoveryView {
         false
     }
 
-    fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
-        if vk == 0x1B {
-            self.pending_actions
-                .push(HwViewAction::CloseWindow(WindowSurfaceId::GameDiscovery));
-            return true;
-        }
+    fn handle_key_down(&mut self, _vk: u16, _ctx: &HwViewContext) -> bool {
         false
     }
 

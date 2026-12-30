@@ -439,6 +439,7 @@ pub struct EtwFpsMonitor {
     shared: Arc<EtwSharedState>,
     session_gate: Mutex<SessionHandles>,
     running: AtomicBool,
+    flush_pending: AtomicBool,
     last_enable_error: AtomicU32,
 }
 
@@ -470,8 +471,18 @@ impl EtwFpsMonitor {
             }),
             session_gate: Mutex::new(SessionHandles::default()),
             running: AtomicBool::new(false),
+            flush_pending: AtomicBool::new(false),
             last_enable_error: AtomicU32::new(0),
         }
+    }
+
+    pub fn try_claim_flush(&self) -> bool {
+        !self.flush_pending.swap(true, Ordering::AcqRel)
+    }
+
+    pub fn finish_claimed_flush(&self) {
+        self.flush_pending.store(false, Ordering::Release);
+        self.flush_pending_frames();
     }
 
     /// Returns the most recent non-zero `EnableTraceEx2` failure status, if any.

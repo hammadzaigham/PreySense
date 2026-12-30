@@ -1540,7 +1540,10 @@ impl CpuPowerLimitController {
         }
 
         let power_unit = 2.0_f64.powi(-((units & 0xF) as i32));
-        let tau_encoded = request.tau_seconds.map(|t| Self::encode_tau(t, units));
+        // Treat Tau <= 0 ("Off" / Default) as no override so firmware/hardware default is kept
+        // rather than encoding 0x01 (~1.95 ms), matching Intel XTU, ThrottleStop, and intel_rapl.
+        let effective_tau = request.tau_seconds.filter(|&t| t > 0.0);
+        let tau_encoded = effective_tau.map(|t| Self::encode_tau(t, units));
         let floors = static_pl1_floor_watts
             .zip(static_pl2_floor_watts)
             .filter(|(a, b)| (5..=1000).contains(a) && (5..=1000).contains(b));
@@ -1553,7 +1556,7 @@ impl CpuPowerLimitController {
         if mmio.is_none()
             && (raised_pl1 != request.pl1_watts
                 || raised_pl2 != request.pl2_watts
-                || (request.tau_seconds.is_some() && raised_pl1.is_none() && raised_pl2.is_none()))
+                || (effective_tau.is_some() && raised_pl1.is_none() && raised_pl2.is_none()))
         {
             return Err("MMIO is required for CPU limits at or below factory or Tau alone.".into());
         }

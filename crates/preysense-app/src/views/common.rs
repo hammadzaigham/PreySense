@@ -64,7 +64,6 @@ pub enum ViewAction {
     // Lifecycle
     CloseWindow(WindowSurfaceId),
     OpenWindow(WindowSurfaceId),
-    WindowActivated(bool),
     QuitApplication,
 
     // Dashboard
@@ -73,19 +72,16 @@ pub enum ViewAction {
     SetAutoRefreshRate(bool),
     SelectDisplay(String),
     SelectRefreshRateHz(u32),
-    KeepRefreshRate,
-    RevertRefreshRate,
 
     // Settings
     SetRunOnStartup(bool),
-    SetStartMinimized(bool),
-    SetMinimizeToTrayOnClose(bool),
     SetUpdateCheckFrequency(UpdateCheckFrequency),
     SetBatteryChargeLimit(bool),
     SetLcdOverdrive(bool),
     SetUsbChargingCutoff(u8),
     SetAcDefaultMode(PowerMode),
     SetBatteryDefaultMode(PowerMode),
+    SetAdapterPowerLimitPreset(usize),
     SetDebugLogging(bool),
     ExportConfigV4,
     ResetConfigToDefaults,
@@ -96,12 +92,10 @@ pub enum ViewAction {
     SetTemperatureUnit(TemperatureUnit),
     SetApplicationTheme(ApplicationTheme),
     SetBackdropMode(BackdropMode),
-    SetReducedMotion(bool),
     SetGlassAccentHex(String),
     SetBootAnimationAndSound(bool),
     ChooseCustomBootLogo,
     RestoreCustomBootLogo,
-    OpenCustomThemeEditor,
 
     // Custom theme
     ApplyCustomTheme(ApplicationPalette),
@@ -121,22 +115,6 @@ pub enum ViewAction {
     AssignPredatorKey {
         action: HotkeyAction,
         virtual_key: u32,
-    },
-    SetLightingCustomShortcutsEnabled(bool),
-    SetLightingLinkFactoryFnKeys(bool),
-    SetLightingZoneFollowsFn {
-        target: crate::hotkey_codes::LightingBrightnessTarget,
-        follows: bool,
-    },
-    SetLightingBrightnessShortcutMode(preysense_config::schema::BrightnessShortcutMode),
-    AssignLightingBrightnessShortcut {
-        target: crate::hotkey_codes::LightingBrightnessTarget,
-        increase: bool,
-        shortcut: KeyboardShortcut,
-    },
-    ClearLightingBrightnessShortcut {
-        target: crate::hotkey_codes::LightingBrightnessTarget,
-        increase: bool,
     },
     SetModeKeyBehavior(ModeKeyBehavior),
     ResetHotkeysToDefault,
@@ -163,10 +141,8 @@ pub enum ViewAction {
     // Battery
     StartBatteryCalibration,
     StopBatteryCalibration,
-    RefreshBattery,
 
     // Diagnostics
-    RefreshDiagnostics,
     GenerateDiagnosticsReport,
     OpenLogsFolder,
     ClearLogs,
@@ -453,6 +429,30 @@ impl ControlRecord {
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help_text = help.into();
         self
+    }
+}
+
+/// Appends visible rows of an open `DropdownPopup` to `frame.controls` so UIA and screen
+/// readers can enumerate and invoke popup options using `<automation_prefix>.Item.<i>`.
+pub fn push_popup_item_controls<S: AsRef<str>>(
+    frame: &mut ViewFrame,
+    next_id: &mut u64,
+    automation_prefix: &str,
+    popup: &preysense_ui::controls::DropdownPopup,
+    items: &[S],
+) {
+    let inner = popup.inner_rect();
+    for (i, label) in items.iter().enumerate() {
+        if let Some(clipped) = popup.row_rect(i).intersect(inner) {
+            frame.controls.push(ControlRecord::button(
+                *next_id,
+                format!("{automation_prefix}.Item.{i}"),
+                label.as_ref().to_string(),
+                clipped,
+                true,
+            ));
+            *next_id += 1;
+        }
     }
 }
 
@@ -1404,18 +1404,19 @@ impl WindowEventHandler for NativeViewHandler {
                     state.motion.set_suspended_for_theme_change(true);
                 }
                 let transparent = host.backdrop_report().material_applied;
-                let clear = if transparent {
-                    state.ctx.theme.window_shell_bg
-                } else {
-                    state.ctx.theme.window_shell_bg.with_alpha(255)
-                };
+                let tr = state.transition;
+                let content_alpha =
+                    transition_content_alpha(transparent, tr.window_alpha, tr.is_exiting);
+                let clear = fade_clear_color(
+                    host.backdrop_clear_color(&state.ctx.theme),
+                    content_alpha,
+                );
                 let bounds = DipRect::new(
                     0.0,
                     0.0,
                     dpi.px_to_dip_x(size_px.width).max(0.0),
                     dpi.px_to_dip_y(size_px.height).max(0.0),
                 );
-                let tr = state.transition;
                 let ctx = &state.ctx;
                 let hwnd = host.hwnd();
                 let mut sb_track = None;
@@ -1426,6 +1427,7 @@ impl WindowEventHandler for NativeViewHandler {
                     transparent,
                     clear,
                     |canvas| {
+                        let pushed_opacity = canvas.push_opacity_layer(bounds, content_alpha);
                         let has_transform =
                             (tr.scale - 1.0).abs() > 0.0005 || tr.offset_y.abs() > 0.05;
                         if has_transform {
@@ -1447,6 +1449,9 @@ impl WindowEventHandler for NativeViewHandler {
                         sb_track = take_scrollbar_track();
                         if has_transform {
                             canvas.pop_transform();
+                        }
+                        if pushed_opacity {
+                            canvas.pop_opacity_layer();
                         }
                         res?;
                         Ok(())
@@ -1494,16 +1499,9 @@ impl WindowEventHandler for NativeViewHandler {
             WindowEvent::Activated { active: false } => {
                 let emitted = state.view.on_focus_lost();
                 append_actions(&mut state.actions, emitted);
-                if state.ctx.spec.id != WindowSurfaceId::ModeToast {
-                    state.actions.push(ViewAction::WindowActivated(false));
-                }
                 invalidate_all(host.hwnd());
             }
-            WindowEvent::Activated { active: true } => {
-                if state.ctx.spec.id != WindowSurfaceId::ModeToast {
-                    state.actions.push(ViewAction::WindowActivated(true));
-                }
-            }
+            WindowEvent::Activated { active: true } => {}
             WindowEvent::KeyUp { .. } => {}
         }
     }
@@ -1574,6 +1572,31 @@ pub(crate) fn restore_uia_focus(store: &mut UiaTreeStore, focus: Option<u64>) {
         node.has_keyboard_focus = true;
         store.set_focus(Some(node.id));
         store.upsert(node);
+    }
+}
+
+/// Computes the Direct2D content opacity used during exit transitions when a DWM
+/// material (GlassAcrylic) suppresses `WS_EX_LAYERED` window alpha.
+/// Entrance keeps `1.0` so startup Frame 0 never allocates an offscreen software D2D layer.
+pub(crate) fn transition_content_alpha(
+    transparent: bool,
+    window_alpha: f32,
+    is_exiting: bool,
+) -> f32 {
+    if transparent && is_exiting && window_alpha < 0.999 {
+        window_alpha.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Scales the Direct2D clear color's alpha by `content_alpha` so the tinted Glass shell
+/// fades cleanly alongside its contents during show/hide transitions.
+pub(crate) fn fade_clear_color(clear: Rgba, content_alpha: f32) -> Rgba {
+    if content_alpha < 0.999 {
+        clear.with_alpha((f32::from(clear.a) * content_alpha.clamp(0.0, 1.0)).round() as u8)
+    } else {
+        clear
     }
 }
 
@@ -1890,15 +1913,36 @@ impl<V: NativeView> NativeViewWindow<V> {
 
     pub fn set_context(&self, mut ctx: ViewContext) {
         let reduced = ctx.reduced_motion;
-        if let Ok(mut state) = self.shared.lock() {
+        let (visible, theme_update) = if let Ok(mut state) = self.shared.lock() {
             if self.hwnd.is_some() {
                 ctx.dpi = state.ctx.dpi;
                 ctx.max_work_height_dip = state.ctx.max_work_height_dip;
             }
+            let bg = ctx.theme.window_shell_bg.with_alpha(255);
+            let is_light = ctx.theme.is_light;
+            let backdrop = ctx.backdrop_mode();
             state.ctx = ctx;
             state.theme_dirty = true;
-        }
+            (state.visible, (bg, is_light, backdrop))
+        } else {
+            return;
+        };
         self.set_reduced_motion(reduced);
+        if visible
+            && let Some(hwnd) = self.hwnd
+            && !hwnd.is_invalid()
+        {
+            if preysense_ui::window::set_theme_for_hwnd(
+                hwnd,
+                theme_update.0,
+                theme_update.1,
+                theme_update.2,
+            ) && let Ok(mut state) = self.shared.lock()
+            {
+                state.theme_dirty = false;
+            }
+            invalidate_all(hwnd);
+        }
     }
 
     pub fn drain_actions(&self) -> Vec<ViewAction> {
@@ -1950,12 +1994,20 @@ impl<V: NativeView> NativeViewWindow<V> {
             {
                 let is_toast = state.ctx.spec.id == WindowSurfaceId::ModeToast;
                 let live_dpi = dpi_for_window(hwnd);
-                state.ctx.dpi = live_dpi;
                 let max_h = work_area_max_dip(work, live_dpi, 16.0).height;
+                let reuse_init = state.ctx.dpi == live_dpi
+                    && (state.ctx.max_work_height_dip - max_h).abs() <= 0.5
+                    && state.last_frame.is_some();
+                state.ctx.dpi = live_dpi;
                 state.ctx.max_work_height_dip = max_h;
-                let frame = state.view.build_frame(&state.ctx, max_h);
-                let px = live_dpi.dip_to_px_size(frame.window_size);
-                state.last_frame = Some(frame);
+                let px = if reuse_init {
+                    live_dpi.dip_to_px_size(state.last_frame.as_ref().unwrap().window_size)
+                } else {
+                    let frame = state.view.build_frame(&state.ctx, max_h);
+                    let px = live_dpi.dip_to_px_size(frame.window_size);
+                    state.last_frame = Some(frame);
+                    px
+                };
                 let pos = if is_toast {
                     crate::views::ModeToastView::bottom_center_position_px(px, work)
                 } else {
@@ -2013,6 +2065,18 @@ impl<V: NativeView> NativeViewWindow<V> {
         if let Some(hwnd) = self.hwnd
             && !hwnd.is_invalid()
         {
+            let already_open = self
+                .shared
+                .lock()
+                .ok()
+                .filter(|state| state.visible && !state.transition.is_exiting && !state.theme_dirty)
+                .map(|state| state.ctx.spec.activates_on_show);
+            if let Some(activates) = already_open {
+                if activates {
+                    bring_window_to_foreground(hwnd);
+                }
+                return true;
+            }
             let (theme_update, activates, is_toast, start_alpha, needs_tick, reshow_pos) = {
                 let Ok(mut state) = self.shared.lock() else {
                     return false;
@@ -2223,6 +2287,16 @@ pub fn draw_title_bar(
     tb.draw(canvas, bar_rect, &ctx.theme, ctx.locale.code())
 }
 
+/// Standard inset header hit/hover band rect for collapsible section cards.
+pub fn expander_header_band_rect(card_rect: DipRect) -> DipRect {
+    DipRect::new(
+        card_rect.x + 6.0,
+        card_rect.y + 4.0,
+        (card_rect.width - 12.0).max(0.0),
+        38.0,
+    )
+}
+
 /// Draws a standard section header with optional muted icon and optional right telemetry pill.
 pub fn draw_section_header(
     canvas: &mut Canvas<'_>,
@@ -2352,7 +2426,7 @@ pub fn draw_capability_badge(
             ctx.tr(StringKey::Diag_Unavailable),
         ),
     };
-    canvas.fill_rounded_rect(rect, 4.0, bg)?;
+    canvas.fill_rounded_rect(rect, RadiiTokens::TELEMETRY_PILL, bg)?;
     let fmt = TextFormatKey::new(
         TypographyTokens::FONT_FAMILY,
         TypographyTokens::FONT_SIZE_CHART_LABEL,
@@ -2481,6 +2555,24 @@ pub fn estimate_wrapped_lines(text: &str, width_dip: f32, avg_char_dip: f32) -> 
         lines += weighted_len.max(1).div_ceil(chars_per_line);
     }
     lines.max(1)
+}
+
+/// Draws a crisp 1px subtle horizontal separator inside a card.
+pub fn draw_separator(
+    canvas: &mut Canvas<'_>,
+    x: f32,
+    y: f32,
+    width: f32,
+    theme: &ThemeTokens,
+) -> Result<(), RenderError> {
+    let sy = y.floor() + 0.5;
+    canvas.draw_line(
+        DipPoint::new(x, sy),
+        DipPoint::new(x + width.max(0.0), sy),
+        theme.separator,
+        1.0,
+        false,
+    )
 }
 
 /// Draws a simple rounded color swatch square with subtle border.
@@ -2841,5 +2933,21 @@ mod tests {
         assert_eq!(cursor_for_control(UiaControlKind::Button, false), CursorKind::Arrow);
         assert_eq!(cursor_for_control(UiaControlKind::ComboBox, false), CursorKind::Arrow);
         assert_eq!(cursor_for_control(UiaControlKind::Edit, false), CursorKind::Arrow);
+    }
+
+    #[test]
+    fn glass_transition_fades_content_and_clear_color_without_affecting_solid() {
+        let base_clear = Rgba::from_rgba(0x14, 0x14, 0x18, 0xA0);
+        // Solid windows keep full D2D content opacity (WS_EX_LAYERED handles window fade).
+        assert_eq!(transition_content_alpha(false, 0.4, true), 1.0);
+        assert_eq!(fade_clear_color(base_clear, 1.0), base_clear);
+        // Entrance on Glass/Acrylic stays opaque so startup never allocates an offscreen layer.
+        assert_eq!(transition_content_alpha(true, 0.35, false), 1.0);
+        // Exit on Glass/Acrylic skips WS_EX_LAYERED, so content and clear tint fade via D2D.
+        assert!((transition_content_alpha(true, 0.5, true) - 0.5).abs() < 0.001);
+        assert_eq!(fade_clear_color(base_clear, 0.5).a, 0x50);
+        assert_eq!(transition_content_alpha(true, 0.0, true), 0.0);
+        assert_eq!(fade_clear_color(base_clear, 0.0).a, 0);
+        assert_eq!(transition_content_alpha(true, 1.0, true), 1.0);
     }
 }

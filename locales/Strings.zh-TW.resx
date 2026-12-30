@@ -1861,14 +1861,8 @@
   <data name="Battery_Chemistry" xml:space="preserve">
     <value>電池種類</value>
   </data>
-  <data name="Metrics_Live_Power" xml:space="preserve">
-    <value>即時功率</value>
-  </data>
   <data name="Metrics_Throttled_By" xml:space="preserve">
     <value>效能受限原因</value>
-  </data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve">
-    <value>閒置</value>
   </data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve">
     <value>臨界溫度</value>
@@ -1968,12 +1962,6 @@
   </data>
   <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
     <value>Acrylic</value>
-  </data>
-  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
-    <value>Mica</value>
-  </data>
-  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
-    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>餘燼</value>
@@ -3268,5 +3256,38 @@
   </data>
   <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
     <value>預設（可執行檔資料夾）</value>
+  </data>
+  <data name="Battery_Management" xml:space="preserve">
+    <value>電池管理</value>
+  </data>
+  <data name="Battery_Live_Telemetry" xml:space="preserve">
+    <value>即時電池遙測</value>
+  </data>
+  <data name="Battery_Health_And_Capacity" xml:space="preserve">
+    <value>電池健康度與容量</value>
+  </data>
+  <data name="Battery_Hardware_Information" xml:space="preserve">
+    <value>電池硬體資訊</value>
+  </data>
+  <data name="Battery_Hardware_Summary" xml:space="preserve">
+    <value>製造商、型號、化學組成與電芯電壓</value>
+  </data>
+  <data name="Battery_Charge_Header" xml:space="preserve">
+    <value>電池電量</value>
+  </data>
+  <data name="Battery_Ac_Connected" xml:space="preserve">
+    <value>已連接電源</value>
+  </data>
+  <data name="Battery_Health_Short" xml:space="preserve">
+    <value>健康度</value>
+  </data>
+  <data name="Battery_Temperature_Short" xml:space="preserve">
+    <value>溫度</value>
+  </data>
+  <data name="Battery_Cycles_Short" xml:space="preserve">
+    <value>循環次數</value>
+  </data>
+  <data name="Details" xml:space="preserve">
+    <value>詳細資料</value>
   </data>
 </root>

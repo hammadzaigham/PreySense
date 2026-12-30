@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use crate::controls::StackText;
 use crate::dpi::{DipPoint, DipRect, DipSize};
 use crate::motion::{
-    AnimatedProperty, DURATION_CHECKBOX, DURATION_HOVER, DURATION_METER, DURATION_TOOLTIP,
-    DURATION_TOOLTIP_CLOSE, Easing, MotionEngine, TOOLTIP_ENTER_OFFSET_Y, TOOLTIP_ENTER_SCALE,
-    TrackKey, anchor_rotation_matrix, anchor_scale_translate_matrix, control_child_node_id,
+    AnimatedProperty, DURATION_CHECKBOX, DURATION_HOVER, DURATION_METER, DURATION_PRESS,
+    DURATION_TOOLTIP, DURATION_TOOLTIP_CLOSE, Easing, MotionEngine, TOOLTIP_ENTER_OFFSET_Y,
+    TOOLTIP_ENTER_SCALE, TrackKey, anchor_rotation_matrix, anchor_scale_translate_matrix,
+    control_child_node_id,
 };
 use crate::renderer::{Canvas, RenderError, TextAlign, TextFormatSpec, TextWeight, VerticalAlign};
 use crate::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
@@ -433,6 +434,31 @@ impl Button {
         }
     }
 
+    /// Target overlay track value for `Primary` (`-1` pressed, `0` idle, `1` hovered)
+    /// and `SubtleDanger` (`0` idle, `1` hovered, `2` pressed — never crosses idle gray).
+    fn overlay_target(self_variant: ButtonVariant, state: InteractionState) -> Option<f32> {
+        if state.disabled {
+            return None;
+        }
+        match self_variant {
+            ButtonVariant::Primary => Some(if state.pressed {
+                -1.0
+            } else if state.hovered {
+                1.0
+            } else {
+                0.0
+            }),
+            ButtonVariant::SubtleDanger => Some(if state.pressed {
+                2.0
+            } else if state.hovered {
+                1.0
+            } else {
+                0.0
+            }),
+            _ => None,
+        }
+    }
+
     /// Triggers press scale (`85 ms` ease-out to `0.97`) and hover color (`120 ms` ease-out).
     /// Disabled controls cancel in-flight interaction tracks and snap immediately.
     pub fn animate_interaction(
@@ -447,38 +473,42 @@ impl Button {
             motion.cancel_node(node_id);
             return;
         }
-        let (from_bg, _) = self.target_colors(prev_state, theme);
-        let (to_bg, _) = self.target_colors(self.state, theme);
-        if from_bg != to_bg {
-            motion.trigger_hover_color(node_id, from_bg, to_bg, now);
+        if self.variant != ButtonVariant::SubtleDanger {
+            let (from_bg, _) = self.target_colors(prev_state, theme);
+            let (to_bg, _) = self.target_colors(self.state, theme);
+            if from_bg != to_bg {
+                motion.trigger_hover_color(node_id, from_bg, to_bg, now);
+            }
         }
         if prev_state.pressed != self.state.pressed || prev_state.disabled != self.state.disabled {
             motion.trigger_press_scale(node_id, self.state.pressed, self.state.disabled, now);
         }
-        if self.variant == ButtonVariant::Primary
-            && (prev_state.hovered != self.state.hovered
-                || prev_state.pressed != self.state.pressed
-                || prev_state.disabled != self.state.disabled)
+        if matches!(
+            self.variant,
+            ButtonVariant::Primary | ButtonVariant::SubtleDanger
+        ) && (prev_state.hovered != self.state.hovered
+            || prev_state.pressed != self.state.pressed
+            || prev_state.disabled != self.state.disabled)
         {
-            let prev_ov = if prev_state.disabled {
-                0.0
-            } else if prev_state.pressed {
-                -1.0
-            } else if prev_state.hovered {
-                1.0
+            let prev_ov = Self::overlay_target(self.variant, prev_state).unwrap_or(0.0);
+            let next_ov = Self::overlay_target(self.variant, self.state).unwrap_or(0.0);
+            if self.variant == ButtonVariant::SubtleDanger {
+                let dur = if self.state.pressed || prev_state.pressed {
+                    DURATION_PRESS
+                } else {
+                    DURATION_HOVER
+                };
+                motion.start_float(
+                    TrackKey::new(node_id, AnimatedProperty::Opacity),
+                    prev_ov,
+                    next_ov,
+                    dur,
+                    Easing::StrongEaseOut,
+                    now,
+                );
             } else {
-                0.0
-            };
-            let next_ov = if self.state.disabled {
-                0.0
-            } else if self.state.pressed {
-                -1.0
-            } else if self.state.hovered {
-                1.0
-            } else {
-                0.0
-            };
-            motion.trigger_hover_opacity(node_id, prev_ov, next_ov, self.state.disabled, now);
+                motion.trigger_hover_opacity(node_id, prev_ov, next_ov, self.state.disabled, now);
+            }
         }
     }
 
@@ -490,16 +520,12 @@ impl Button {
         locale: &str,
     ) -> Result<(), RenderError> {
         let effective = self.state.effective();
-        let (target_bg, _) = self.target_colors(effective, theme);
-        let target_ov = (self.variant == ButtonVariant::Primary && !effective.disabled).then_some(
-            if effective.pressed {
-                -1.0
-            } else if effective.hovered {
-                1.0
-            } else {
-                0.0
-            },
-        );
+        let target_bg = if self.variant == ButtonVariant::SubtleDanger && !effective.disabled {
+            theme.button_main
+        } else {
+            self.target_colors(effective, theme).0
+        };
+        let target_ov = Self::overlay_target(self.variant, effective);
         if let Some((bg, ov, scale)) = crate::motion::with_draw_motion(|motion| {
             let node_id = crate::motion::control_anim_id(
                 0xA000_0000_0000_0000,
@@ -530,8 +556,11 @@ impl Button {
         motion: &MotionEngine,
         node_id: u64,
     ) -> Result<(), RenderError> {
-        let bg_override =
-            motion.current_color(TrackKey::new(node_id, AnimatedProperty::Background));
+        let bg_override = if self.variant == ButtonVariant::SubtleDanger {
+            None
+        } else {
+            motion.current_color(TrackKey::new(node_id, AnimatedProperty::Background))
+        };
         let overlay_state = if motion.animations_allowed() {
             motion.current_float(TrackKey::new(node_id, AnimatedProperty::Opacity))
         } else {
@@ -571,33 +600,56 @@ impl Button {
         }
 
         let effective = self.state.effective();
-        let (default_bg, fg) = self.target_colors(effective, theme);
-        let bg = bg_override.unwrap_or(default_bg);
+        let (default_bg, default_fg) = self.target_colors(effective, theme);
+        let mut fg = default_fg;
 
         let res = (|| -> Result<(), RenderError> {
-            canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
-            if self.variant == ButtonVariant::Primary && !effective.disabled {
-                let ov = overlay_override.unwrap_or(if effective.pressed {
-                    -1.0
-                } else if effective.hovered {
-                    1.0
-                } else {
-                    0.0
-                });
-                if ov < -0.01 {
-                    let a = ((-ov).clamp(0.0, 1.0) * 0x24 as f32).round() as u8;
+            if self.variant == ButtonVariant::SubtleDanger && !effective.disabled {
+                let t = overlay_override
+                    .unwrap_or_else(|| Self::overlay_target(self.variant, effective).unwrap_or(0.0))
+                    .clamp(0.0, 2.0);
+                let hover_t = t.clamp(0.0, 1.0);
+                let press_t = (t - 1.0).clamp(0.0, 1.0);
+                canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, theme.button_main)?;
+                if hover_t > 0.004 {
+                    let hover_red = theme.danger.mix(Rgba::from_rgb(0x18, 0x10, 0x12), 0.14);
+                    let fill_rgb = Rgba::lerp_transition(hover_red, theme.danger_pressed, press_t);
+                    let fill_alpha = (hover_t * (0.90 + 0.10 * press_t) * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
                     canvas.fill_rounded_rect(
                         rect,
                         RadiiTokens::CONTROL,
-                        Rgba::from_rgba(0, 0, 0, a),
+                        fill_rgb.with_alpha(fill_alpha),
                     )?;
-                } else if ov > 0.01 {
-                    let a = (ov.clamp(0.0, 1.0) * 0x18 as f32).round() as u8;
-                    canvas.fill_rounded_rect(
-                        rect,
-                        RadiiTokens::CONTROL,
-                        Rgba::from_rgba(255, 255, 255, a),
-                    )?;
+                }
+                fg = Rgba::lerp_transition(theme.text_primary, Rgba::WHITE, hover_t);
+            } else {
+                let bg = bg_override.unwrap_or(default_bg);
+                canvas.fill_rounded_rect(rect, RadiiTokens::CONTROL, bg)?;
+                if self.variant == ButtonVariant::Primary && !effective.disabled {
+                    let ov = overlay_override.unwrap_or(if effective.pressed {
+                        -1.0
+                    } else if effective.hovered {
+                        1.0
+                    } else {
+                        0.0
+                    });
+                    if ov < -0.01 {
+                        let a = ((-ov).clamp(0.0, 1.0) * 0x24 as f32).round() as u8;
+                        canvas.fill_rounded_rect(
+                            rect,
+                            RadiiTokens::CONTROL,
+                            Rgba::from_rgba(0, 0, 0, a),
+                        )?;
+                    } else if ov > 0.01 {
+                        let a = (ov.clamp(0.0, 1.0) * 0x18 as f32).round() as u8;
+                        canvas.fill_rounded_rect(
+                            rect,
+                            RadiiTokens::CONTROL,
+                            Rgba::from_rgba(255, 255, 255, a),
+                        )?;
+                    }
                 }
             }
 
@@ -1228,7 +1280,7 @@ impl Tooltip {
                 scale,
                 offset_y,
             ));
-            let layer_r = DipRect::new(rect.x - 4.0, rect.y - 4.0, rect.width + 8.0, rect.height + 8.0);
+            let layer_r = DipRect::new(rect.x - 6.0, rect.y - 4.0, rect.width + 12.0, rect.height + 14.0);
             canvas.push_opacity_layer(layer_r, p)
         } else {
             false
@@ -1241,13 +1293,9 @@ impl Tooltip {
             }
         };
         let res = (|| -> Result<(), RenderError> {
+            let shadow_opacity = if layered { 0.7 } else { 0.7 * p };
+            super::settings::DropdownPopup::draw_shadow(canvas, rect, theme, shadow_opacity)?;
             canvas.fill_rounded_rect(rect, RadiiTokens::TOOLTIP, alpha(theme.popup_bg))?;
-            canvas.stroke_rounded_rect(
-                rect,
-                RadiiTokens::TOOLTIP,
-                alpha(theme.popup_border),
-                1.0,
-            )?;
             let tr = DipRect::new(
                 rect.x + Self::PAD_X,
                 rect.y + Self::PAD_Y,
@@ -1984,5 +2032,62 @@ mod tests {
             Tooltip::anchor_below_or_above(right_target, tip, bounds, min_top).x,
             bounds.width - tip.width - 12.0
         );
+    }
+
+    #[test]
+    fn subtle_danger_animates_overlay_without_crossing_idle_or_using_pink() {
+        let mut motion = MotionEngine::new(true);
+        let theme = ThemeTokens::default();
+        let t0 = Instant::now();
+
+        // Danger pressed must be deeper (lower luminance) than hover danger, never salmon pink.
+        assert_ne!(theme.danger, theme.danger_pressed);
+        assert!(theme.danger_pressed.r < theme.danger.r);
+        assert!(theme.danger_pressed.g <= theme.danger.g + 4);
+
+        let mut btn = Button::subtle_danger("Quit");
+        let idle = InteractionState::default();
+        let hover = InteractionState {
+            hovered: true,
+            ..Default::default()
+        };
+        let press = InteractionState {
+            hovered: true,
+            pressed: true,
+            ..Default::default()
+        };
+
+        // Hover starts an Opacity overlay track (0 -> 1) and NO muddy RGB Background track.
+        btn.state = hover;
+        btn.animate_interaction(&mut motion, 77, idle, &theme, t0);
+        assert!(
+            motion
+                .current_color(TrackKey::new(77, AnimatedProperty::Background))
+                .is_none()
+        );
+        let _ = motion.tick(t0 + std::time::Duration::from_millis(40));
+        let mid_hover_ov = motion
+            .current_float(TrackKey::new(77, AnimatedProperty::Opacity))
+            .expect("hover overlay mid");
+        assert!(mid_hover_ov > 0.0 && mid_hover_ov < 1.0, "mid_hover_ov={mid_hover_ov}");
+        let _ = motion.tick(t0 + crate::motion::DURATION_HOVER);
+        assert!(motion.is_idle());
+        assert!(
+            motion
+                .current_float(TrackKey::new(77, AnimatedProperty::Opacity))
+                .is_none()
+        );
+
+        // Transitioning hover -> press stays >= 1.0 (never drops back through idle gray 0.0).
+        let t1 = t0 + std::time::Duration::from_millis(200);
+        btn.state = press;
+        btn.animate_interaction(&mut motion, 77, hover, &theme, t1);
+        let _ = motion.tick(t1 + std::time::Duration::from_millis(30));
+        let mid_ov = motion
+            .current_float(TrackKey::new(77, AnimatedProperty::Opacity))
+            .expect("press overlay mid");
+        assert!(mid_ov > 1.0 && mid_ov <= 2.0, "mid_ov={mid_ov}");
+        let _ = motion.tick(t1 + crate::motion::DURATION_PRESS);
+        assert!(motion.is_idle());
     }
 }

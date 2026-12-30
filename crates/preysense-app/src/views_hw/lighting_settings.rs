@@ -617,20 +617,12 @@ impl HwViewSurface for LightingSettingsView {
             )?;
         }
         draw_separator(canvas, card.x + pad, layout.fn_sep_y, rw, theme)?;
-        let fn_hdr_fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_BODY,
-            TextWeight::SemiBold,
-            loc,
-        )
-        .with_align(TextAlign::Leading, VerticalAlign::Center)
-        .with_ellipsis(true);
-        canvas.draw_text(
-            ctx.tr(StringKey::Lighting_Fn_Brightness_Sync),
+        super::common::draw_section_heading(
+            canvas,
             layout.fn_header_rect,
-            &fn_hdr_fmt,
-            theme.text_primary,
-            None,
+            ctx.tr(StringKey::Lighting_Fn_Brightness_Sync),
+            theme,
+            loc,
         )?;
         for &(device, row_rect) in &layout.fn_rows {
             let follows = self
@@ -914,23 +906,12 @@ impl HwViewSurface for LightingSettingsView {
 
     fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
         if !self.hex_input.focused {
-            if vk == 0x1B {
-                self.pending_actions
-                    .push(HwViewAction::CloseWindow(WindowSurfaceId::LightingSettings));
-                return true;
-            }
             return false;
         }
         match vk {
             0x0D => {
                 let text = self.hex_input.text().to_string();
                 let _ = self.commit_hex_color(&text);
-                self.hex_input.focused = false;
-                true
-            }
-            0x1B => {
-                let cur = self.color_wheel.selected;
-                self.hex_input.set_text(cur.to_rgb_hex());
                 self.hex_input.focused = false;
                 true
             }

@@ -18,10 +18,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use preysense_config::schema::{
-    AccentColorMode, ConfigurationStore, CoverLightingConfig, CustomOverlayPreset,
+    AccentColorMode, ConfigurationStore, CoverLightingConfig,
     DeviceLightingConfig, GameProfile as ConfigGameProfile,
     GameStorePlatform as ConfigGameStorePlatform, KeyboardLightingConfig, ModeKeyBehaviorConfig,
-    ModeTuningProfile, OverlayDesignOverride, OverlayOrientation as ConfigOverlayOrientation,
+    ModeTuningProfile, OverlayOrientation as ConfigOverlayOrientation,
     OverlayPreferences as ConfigOverlayPreferences, OverlaySlot as ConfigOverlaySlot,
     SoftwareFanResponseMode, SparseField, SparseOverride, V4NativeEcStage, V4SoftwareCoolingPoint,
     WindowsPowerMode, pack_native_stages, pack_software_curve, unpack_native_stages,
@@ -141,7 +141,6 @@ use crate::views_hw::common::{
     HwViewAction, HwViewContext, LightingTargetDevice, OverlayHorizontalAnchor, OverlayOrientation,
     OverlayVerticalAnchor,
 };
-use crate::views_hw::metrics::LivePowerSnapshot;
 use crate::window_host_manager::WindowHostManager;
 use crate::window_specs::WindowSurfaceId;
 
@@ -456,6 +455,12 @@ struct TuningProbe {
     thermal: Option<preysense_core::hardware_runtime::CpuProchotStatusSnapshot>,
     gpu_range: Option<(i32, i32)>,
 }
+
+type TuningProbeReply = (
+    bool,
+    TuningProbe,
+    Option<Option<crate::services::factory_limits::FactoryLimits>>,
+);
 
 #[derive(Default)]
 struct EpoUiState {
@@ -791,7 +796,7 @@ fn apply_draft_to_config_profile(target: &mut ConfigGameProfile, draft: &GameCon
     }
     target.apply_cpu_limits = draft.cpu_pl1_watts.is_some()
         || draft.cpu_pl2_watts.is_some()
-        || draft.cpu_tau_seconds.is_some();
+        || draft.cpu_tau_seconds.is_some_and(|t| t > 0);
     if target.apply_cpu_limits {
         target.cpu_pl1_watts = draft
             .cpu_pl1_watts
@@ -926,41 +931,60 @@ fn enabled_gpu_tiles_from_caps(caps: &preysense_gpu::dds::GpuModeCapabilities) -
     out
 }
 
+fn effective_mode_power_source(raw: PowerSourceKind, usb_c_pd_active: bool) -> PowerSourceKind {
+    if raw == PowerSourceKind::Ac && usb_c_pd_active {
+        PowerSourceKind::Battery
+    } else {
+        raw
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AcInletState {
+    Unknown,
+    Barrel,
+    UsbCPd { watts: Option<u32> },
+}
+
+type PowerInletProbeReply = Option<(bool, Option<u32>)>;
+
+struct DashboardSnapshotFlags {
+    auto_refresh_enabled: bool,
+    usb_c_pd_active: bool,
+    battery_is_charging: Option<bool>,
+    battery_is_discharging: Option<bool>,
+}
+
 fn build_dashboard_snapshot(
     state: &AppState,
     supported: &[PowerMode],
     gpu_caps: Option<&preysense_gpu::dds::GpuModeCapabilities>,
     dashboard_gpu_tile: Option<GpuModeTile>,
     accepted_refresh_rate_hz: Option<u32>,
-    auto_refresh_enabled: bool,
     disp: Option<&ActiveDisplaySummary>,
+    flags: DashboardSnapshotFlags,
 ) -> DashboardSnapshot {
     let snap = state.latest_telemetry.as_ref();
-    let battery_state = match state.power_source {
-        PowerSourceKind::Ac => {
-            if snap
-                .and_then(|s| s.battery.power_watts.value)
-                .is_some_and(|w| w > 0.5)
-            {
-                BatteryCardState::Charging
-            } else if snap
-                .and_then(|s| s.battery.power_watts.value)
-                .is_some_and(|w| w < -0.5)
-            {
-                BatteryCardState::DischargingOnAc
-            } else {
-                BatteryCardState::Idle
-            }
+    let power_w = snap.and_then(|s| s.battery.power_watts.value);
+    let charging = flags.battery_is_charging == Some(true) || power_w.is_some_and(|w| w > 0.5);
+    let discharging =
+        flags.battery_is_discharging == Some(true) || power_w.is_some_and(|w| w < -0.5);
+    let battery_state = if charging {
+        BatteryCardState::Charging
+    } else {
+        match state.power_source {
+            PowerSourceKind::Ac if discharging => BatteryCardState::DischargingOnAc,
+            PowerSourceKind::Ac => BatteryCardState::Idle,
+            PowerSourceKind::Battery => BatteryCardState::Discharging,
+            PowerSourceKind::Unknown => BatteryCardState::Unavailable,
         }
-        PowerSourceKind::Battery => BatteryCardState::Discharging,
-        PowerSourceKind::Unknown => BatteryCardState::Unavailable,
     };
     DashboardSnapshot {
         active_mode: state.active_mode,
         supported_modes: supported.to_vec(),
         available_modes: preysense_core::cpu::profile_manager::get_available_modes(
             supported,
-            state.power_source,
+            effective_mode_power_source(state.power_source, flags.usb_c_pd_active),
         ),
         cpu_temp_c: snap.and_then(|s| s.cpu.temp_celsius.value).map(f64::from),
         cpu_power_watts: snap
@@ -986,6 +1010,7 @@ fn build_dashboard_snapshot(
             .and_then(|s| s.battery.power_watts.value)
             .map(f64::from),
         power_source: state.power_source,
+        usb_c_pd_active: flags.usb_c_pd_active,
         battery_state,
         temperature_unit: state.temperature_unit,
         update_available: state.update_available,
@@ -1009,7 +1034,7 @@ fn build_dashboard_snapshot(
             );
             enabled_gpu_tiles_from_caps(&fallback)
         },
-        auto_refresh_enabled,
+        auto_refresh_enabled: flags.auto_refresh_enabled,
         active_adapter_name: disp.and_then(|d| d.adapter_name.clone()),
         refresh_rates_hz: disp
             .filter(|d| !d.refresh_rates_hz.is_empty())
@@ -1167,20 +1192,6 @@ fn pick_win32_file(
     (nul > 0).then(|| PathBuf::from(String::from_utf16_lossy(&file_buf[..nul])))
 }
 
-fn pick_overlay_preset_file(save: bool) -> Option<PathBuf> {
-    pick_win32_file(
-        if save {
-            "Export Overlay Preset\0"
-        } else {
-            "Import Overlay Preset\0"
-        },
-        "Overlay Preset (*.json)\0*.json\0\0",
-        "json\0",
-        if save { "overlay-preset.json" } else { "" },
-        save,
-    )
-}
-
 fn pick_game_executable_file() -> Option<PathBuf> {
     pick_win32_file(
         "Select a game executable\0",
@@ -1265,20 +1276,6 @@ fn pick_win32_folder(title: &str) -> Option<PathBuf> {
     (nul > 0).then(|| PathBuf::from(String::from_utf16_lossy(&path_buf[..nul])))
 }
 
-fn active_overlay_base(
-    ov: &ConfigOverlayPreferences,
-) -> Option<preysense_overlay::OverlayDesignPreset> {
-    if let Some(active) = ov.active_preset.as_deref() {
-        if let Some(custom) = ov.custom_presets.iter().find(|p| p.id == active) {
-            return preysense_overlay::OverlayDesignPreset::from_id(&custom.base_preset);
-        }
-        if let Some(preset) = preysense_overlay::OverlayDesignPreset::from_id(active) {
-            return Some(preset);
-        }
-    }
-    preysense_overlay::OverlayDesignPreset::detect_from(ov)
-}
-
 fn record_active_overlay_override(ov: &mut ConfigOverlayPreferences) {
     let Some(active_id) = ov.active_preset.clone() else {
         return;
@@ -1297,34 +1294,6 @@ fn record_active_overlay_override(ov: &mut ConfigOverlayPreferences) {
         } else {
             ov.preset_overrides.insert(active_id, diff);
         }
-    }
-}
-
-fn next_unique_custom_preset_id(
-    existing: &[CustomOverlayPreset],
-    preferred: Option<&str>,
-) -> String {
-    if let Some(raw) = preferred {
-        let clean: String = raw
-            .trim()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .take(48)
-            .collect();
-        if !clean.is_empty()
-            && preysense_overlay::OverlayDesignPreset::from_id(&clean).is_none()
-            && !existing.iter().any(|p| p.id == clean)
-        {
-            return clean;
-        }
-    }
-    let mut n = 1usize;
-    loop {
-        let candidate = format!("custom-{n}");
-        if !existing.iter().any(|p| p.id == candidate) {
-            return candidate;
-        }
-        n += 1;
     }
 }
 
@@ -1621,9 +1590,9 @@ impl HardwareBackendSlot {
                 let (fresh_rt, fresh_rx) = Self::open_production_lazy_with_product(
                     Arc::clone(store),
                     product,
-                    board,
-                    bios,
-                    ec,
+                    board.clone(),
+                    bios.clone(),
+                    ec.clone(),
                 );
                 *runtime = fresh_rt;
                 *events = fresh_rx;
@@ -1640,7 +1609,23 @@ impl HardwareBackendSlot {
                 runtime
                     .coordinator_mut()
                     .backend_mut()
-                    .refresh_identity(board, bios, ec);
+                    .refresh_identity(board.clone(), bios.clone(), ec.clone());
+            }
+            let effective_product = runtime
+                .coordinator()
+                .backend()
+                .config()
+                .product_name
+                .clone();
+            if let Some(dc) = store.read(|cfg| cfg.calibration.discovery_cache.clone())
+                && dc.matches_identity(
+                    &effective_product,
+                    board.as_deref(),
+                    bios.as_deref(),
+                    ec.as_deref(),
+                )
+            {
+                runtime.seed_discovery_cache(dc.eram_base, dc.mchbar_base, dc.fan_variant_bit);
             }
         }
     }
@@ -1652,9 +1637,10 @@ enum ActiveModalKind {
     Generic,
     RefreshRateConfirm,
     ClearLogsConfirm,
+    BatteryCalibrationConfirm { start: bool },
     GpuModeRebootConfirm(GpuModeTile),
     IgpuOnlyConfirm,
-    RenameAnimation { index: usize },
+    AdapterPowerLimitConfirm { watts: u32 },
 }
 
 const REFRESH_CONFIRM_TIMEOUT: Duration = Duration::from_secs(15);
@@ -1764,6 +1750,7 @@ enum BatteryWriteKind {
     },
     AdapterPowerLimit {
         watts: u32,
+        confirm_on_success: bool,
         revision: u64,
     },
     CpuThermalLimit {
@@ -1909,8 +1896,11 @@ pub struct AppRuntimeCore {
     usb_cutoff_gen: u64,
     pending_lcd_overdrive: Option<bool>,
     lcd_overdrive_gen: u64,
+    pending_boot_animation: Option<bool>,
     boot_animation_gen: u64,
+    pending_cool_boost: Option<bool>,
     cool_boost_gen: u64,
+    pending_battery_calibration: Option<bool>,
     adapter_power_limit_gen: u64,
     cpu_thermal_limit_gen: u64,
     dashboard_sync_pending: bool,
@@ -1924,9 +1914,10 @@ pub struct AppRuntimeCore {
     deferred_g1_actions: Vec<ViewAction>,
     deferred_g2_actions: Vec<HwViewAction>,
     epo_query: OsQuery<EpoProbe>,
+    epo_action_query: OsQuery<(bool, preysense_driver::epo::IntelEpoOverrideOperationResult)>,
     epo_probe: Option<EpoProbe>,
     tuning_probe: TuningProbe,
-    tuning_probe_rx: Option<Receiver<(bool, TuningProbe)>>,
+    tuning_probe_rx: Option<Receiver<TuningProbeReply>>,
     preferred_backdrop: BackdropMode,
     reduced_motion: bool,
     hotkeys_dirty: bool,
@@ -1965,6 +1956,8 @@ pub struct AppRuntimeCore {
     gpu_startup_cap_probe_done: bool,
     /// Defers the startup waking tuning probe if a passive probe is already in flight.
     tuning_probe_wake_pending: bool,
+    /// Mode selected purely for viewing/editing inside the Tuning window.
+    tuning_selected_mode: Option<PowerMode>,
     display_writer: Option<DisplayWriter>,
     display_summary: Option<ActiveDisplaySummary>,
     /// Background summary read tagged with the epoch it started in.
@@ -1981,6 +1974,10 @@ pub struct AppRuntimeCore {
     last_intel_epo_error: Option<String>,
     last_telemetry_demand: TelemetryDemand,
     last_power_source_for_mode: PowerSourceKind,
+    ac_inlet: AcInletState,
+    usb_c_pd_active: bool,
+    usb_c_pd_watts: Option<u32>,
+    power_inlet_probe_rx: Option<Receiver<PowerInletProbeReply>>,
     pending_mode_source: PowerSourceKind,
     mode_key_previous_mode: Option<PowerMode>,
     supported_modes: Vec<PowerMode>,
@@ -2052,7 +2049,12 @@ impl AppRuntimeCore {
         let overlay = OverlayServiceBridge::new(Arc::clone(&store));
         let simulate_mode = options.simulate.is_some();
         if !simulate_mode {
-            let _ = crate::services::acer_model::cached_ram_speed_mhz();
+            // Warm the SMBIOS RAM speed cache off the UI thread so startup never blocks on RSMB.
+            let _ = std::thread::Builder::new()
+                .name("preysense-smbios".to_owned())
+                .spawn(|| {
+                    let _ = crate::services::acer_model::cached_ram_speed_mhz();
+                });
         }
         let (backend, initial_power_source) = match options.simulate {
             Some(scenario) => {
@@ -2090,16 +2092,8 @@ impl AppRuntimeCore {
         // Always follow the Windows client-area animation setting (`SPI_GETCLIENTAREAANIMATION`).
         let reduced_motion = false;
         // Keep the requested material even when this Windows build needs a solid fallback.
-        let preferred_backdrop = match cfg
-            .general
-            .extra
-            .get("BackdropMode")
-            .and_then(|v| v.as_str())
-        {
-            Some("GlassMica" | "Mica") => BackdropMode::Mica,
-            Some("GlassMicaAlt" | "MicaAlt") => BackdropMode::MicaAlt,
-            _ => BackdropMode::GlassAcrylic,
-        };
+        // Default Glass backdrop uses Acrylic.
+        let preferred_backdrop = BackdropMode::GlassAcrylic;
 
         Ok(Self {
             store,
@@ -2177,8 +2171,11 @@ impl AppRuntimeCore {
             usb_cutoff_gen: 0,
             pending_lcd_overdrive: None,
             lcd_overdrive_gen: 0,
+            pending_boot_animation: None,
             boot_animation_gen: 0,
+            pending_cool_boost: None,
             cool_boost_gen: 0,
+            pending_battery_calibration: None,
             adapter_power_limit_gen: 0,
             cpu_thermal_limit_gen: 0,
             dashboard_sync_pending: false,
@@ -2192,6 +2189,7 @@ impl AppRuntimeCore {
             deferred_g1_actions: Vec::new(),
             deferred_g2_actions: Vec::new(),
             epo_query: OsQuery::default(),
+            epo_action_query: OsQuery::default(),
             epo_probe: None,
             tuning_probe: TuningProbe::default(),
             tuning_probe_rx: None,
@@ -2227,6 +2225,7 @@ impl AppRuntimeCore {
             gpu_startup_routing_wake_done: false,
             gpu_startup_cap_probe_done: false,
             tuning_probe_wake_pending: false,
+            tuning_selected_mode: None,
             display_writer: None,
             display_summary: None,
             display_summary_rx: None,
@@ -2240,6 +2239,10 @@ impl AppRuntimeCore {
             last_intel_epo_error: None,
             last_telemetry_demand: TelemetryDemand::NONE,
             last_power_source_for_mode: initial_power_source,
+            ac_inlet: AcInletState::Unknown,
+            usb_c_pd_active: false,
+            usb_c_pd_watts: None,
+            power_inlet_probe_rx: None,
             pending_tuning: None,
             staged_mode: None,
             manual_mode_rx: None,
@@ -2317,14 +2320,6 @@ impl AppRuntimeCore {
             .is_some_and(|w| actively_visible(w.hwnd(), w.is_visible()))
         {
             demand = demand.union(TelemetryDemand::FAN_WINDOW);
-        }
-        if self
-            .windows
-            .metrics
-            .as_ref()
-            .is_some_and(|w| actively_visible(w.hwnd(), w.is_visible()))
-        {
-            demand = demand.union(TelemetryDemand::METRICS_WINDOW);
         }
         if self.has_active_software_fan_curve() {
             demand = demand.union(TelemetryDemand::FAN_CONTROLLER);
@@ -2714,9 +2709,6 @@ impl AppRuntimeCore {
             WindowSurfaceId::Personalization => {
                 self.windows.personalization.as_ref().and_then(|w| w.hwnd())
             }
-            WindowSurfaceId::CustomTheme => {
-                self.windows.custom_theme.as_ref().and_then(|w| w.hwnd())
-            }
             WindowSurfaceId::Hotkeys => self.windows.hotkeys.as_ref().and_then(|w| w.hwnd()),
             WindowSurfaceId::CustomModalDialog => {
                 self.windows.custom_modal.as_ref().and_then(|w| w.hwnd())
@@ -2731,16 +2723,14 @@ impl AppRuntimeCore {
             WindowSurfaceId::Diagnostics => {
                 self.windows.diagnostics.as_ref().and_then(|w| w.hwnd())
             }
-            WindowSurfaceId::ModeSettings => {
+            WindowSurfaceId::ModeSettings | WindowSurfaceId::FanCurve => {
                 self.windows.mode_settings.as_ref().and_then(|w| w.hwnd())
             }
-            WindowSurfaceId::TuningSettings => {
-                self.windows.tuning_settings.as_ref().and_then(|w| w.hwnd())
-            }
-            WindowSurfaceId::FanCurve => self.windows.mode_settings.as_ref().and_then(|w| w.hwnd()),
-            WindowSurfaceId::FanSettings => {
-                self.windows.fan_settings.as_ref().and_then(|w| w.hwnd())
-            }
+            WindowSurfaceId::TuningSettings => self
+                .windows
+                .tuning_settings
+                .as_ref()
+                .and_then(|w| w.hwnd()),
             WindowSurfaceId::NativeEcStageEditor => self
                 .windows
                 .native_ec_stage_editor
@@ -2761,11 +2751,6 @@ impl AppRuntimeCore {
                 self.windows.quick_gaming.as_ref().and_then(|w| w.hwnd())
             }
             WindowSurfaceId::Metrics => self.windows.metrics.as_ref().and_then(|w| w.hwnd()),
-            WindowSurfaceId::OverlaySettings => self
-                .windows
-                .overlay_settings
-                .as_ref()
-                .and_then(|w| w.hwnd()),
         }
     }
 
@@ -2802,7 +2787,13 @@ impl AppRuntimeCore {
         });
         let allow_glass =
             is_glass_backdrop_supported() && self.preferred_backdrop != BackdropMode::Solid;
-        ThemeTokens::resolve(self.state.theme, custom.as_ref(), glass_accent, allow_glass)
+        ThemeTokens::resolve_with_backdrop(
+            self.state.theme,
+            custom.as_ref(),
+            glass_accent,
+            allow_glass,
+            self.preferred_backdrop,
+        )
     }
 
     fn refresh_open_contexts(&self) {
@@ -3686,11 +3677,158 @@ impl AppRuntimeCore {
         sanitize_local_text(&raw)
     }
 
+    fn active_adapter_factory_default_watts(&self) -> Option<u32> {
+        match &self.backend {
+            HardwareBackendSlot::Production { runtime, .. } => {
+                let product = if runtime.is_locally_owned() {
+                    runtime.coordinator().backend().config().product_name.clone()
+                } else {
+                    cached_identity().product_name.trim().to_owned()
+                };
+                preysense_core::diagnostics::actp_profiles::try_get_profile(&product)
+                    .map(|p| p.factory_default_watts.max(0) as u32)
+            }
+            HardwareBackendSlot::Simulator(_) => Some(230),
+        }
+    }
+
+    fn handle_adapter_power_limit_preset(&mut self, preset_idx: usize) {
+        let Some(watts) = self.active_adapter_preset_watts().get(preset_idx).copied() else {
+            return;
+        };
+        if !self.store.read(|cfg| session_restore::adapter_authorized(cfg, watts)) {
+            self.log.logger().warn(&format!(
+                "Refusing unconfirmed {watts} W adapter power limit preset; explicit rated-adapter confirmation required."
+            ));
+            self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+            if self.windows.is_visible(WindowSurfaceId::Battery)
+                || self.windows.is_visible(WindowSurfaceId::TuningSettings)
+                || self.windows.is_visible(WindowSurfaceId::ModeSettings)
+            {
+                if self.windows.is_visible(WindowSurfaceId::Battery) {
+                    self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                }
+                let title = preysense_i18n::get(
+                    self.locale,
+                    preysense_i18n::StringKey::AC_Adapter_Power_Limit,
+                )
+                .to_owned();
+                let watts_label = format!("{watts}");
+                let msg = preysense_i18n::format_key(
+                    self.locale,
+                    preysense_i18n::StringKey::AdapterPreset_ConfirmRatedAdapter,
+                    &[&watts_label],
+                );
+                let confirm =
+                    preysense_i18n::get(self.locale, preysense_i18n::StringKey::OK).to_owned();
+                let cancel =
+                    preysense_i18n::get(self.locale, preysense_i18n::StringKey::Cancel).to_owned();
+                let spec = CustomModalSpec {
+                    kind: ModalKind::Confirm,
+                    subtitle: title,
+                    message: msg,
+                    confirm_label: Some(confirm),
+                    cancel_label: Some(cancel),
+                    show_cancel: true,
+                    is_destructive: false,
+                    ..CustomModalSpec::default()
+                };
+                self.show_custom_modal(
+                    ActiveModalKind::AdapterPowerLimitConfirm { watts },
+                    spec,
+                );
+            }
+            return;
+        }
+        self.submit_adapter_power_limit_preset(watts, false);
+    }
+
+    fn submit_adapter_power_limit_preset(&mut self, watts: u32, confirm_on_success: bool) {
+        let factory_default = self.active_adapter_factory_default_watts();
+        let cfg_confirmed = self
+            .store
+            .read(|cfg| cfg.profiles.adapter_power_limit_confirmed_watts == Some(watts));
+        let rated_ok =
+            confirm_on_success || cfg_confirmed || factory_default.is_some_and(|d| watts <= d);
+        self.adapter_power_limit_gen = self.adapter_power_limit_gen.wrapping_add(1);
+        let revision = self.adapter_power_limit_gen;
+        if let HardwareBackendSlot::Production {
+            runtime,
+            events,
+            identity_loaded,
+        } = &mut self.backend
+        {
+            HardwareBackendSlot::ensure_production_identity(
+                &self.store,
+                runtime,
+                events,
+                identity_loaded,
+            );
+            let id = RequestId(self.next_request_id);
+            self.next_request_id = self.next_request_id.wrapping_add(1);
+            self.battery_write_rx.push(runtime.transaction(move |rt| {
+                let prev_confirmed = rt.set_rated_adapter_confirmed(rated_ok);
+                let resp = rt.handle_command(CommandEnvelope {
+                    request_id: id,
+                    expected_generation: Some(rt.coordinator().state().generation),
+                    supersede_key: Some("adapter_power_limit".into()),
+                    command: HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
+                });
+                rt.set_rated_adapter_confirmed(prev_confirmed);
+                let res = if matches!(
+                    resp.outcome,
+                    CommandOutcome::Applied | CommandOutcome::NoOp
+                ) {
+                    Ok(ControlWriteOutcome::Done)
+                } else {
+                    Err(format!("{:?}", resp.outcome))
+                };
+                (
+                    BatteryWriteKind::AdapterPowerLimit {
+                        watts,
+                        confirm_on_success,
+                        revision,
+                    },
+                    res,
+                )
+            }));
+        } else {
+            let outcome = self.send_command(
+                HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
+                Some("adapter_power_limit"),
+            );
+            if matches!(
+                outcome,
+                Some(CommandOutcome::Applied | CommandOutcome::NoOp)
+            ) {
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
+                    if confirm_on_success {
+                        cfg.profiles.adapter_power_limit_confirmed_watts = Some(watts);
+                    }
+                });
+            } else {
+                self.log.logger().warn(&format!(
+                    "Adapter power limit preset {watts} W did not apply (outcome={outcome:?}); keeping previous config."
+                ));
+            }
+            self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+            self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+            if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+                self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+            }
+        }
+    }
+
     fn active_adapter_preset_watts(&self) -> Vec<u32> {
         match &self.backend {
             HardwareBackendSlot::Production { runtime, .. } => {
-                let rt_cfg = runtime.coordinator().backend().config();
-                preysense_core::diagnostics::actp_profiles::try_get_profile(&rt_cfg.product_name)
+                let product = if runtime.is_locally_owned() {
+                    runtime.coordinator().backend().config().product_name.clone()
+                } else {
+                    cached_identity().product_name.trim().to_owned()
+                };
+                preysense_core::diagnostics::actp_profiles::try_get_profile(&product)
                     .map(|p| p.presets.iter().map(|pr| pr.watts.max(0) as u32).collect())
                     .unwrap_or_default()
             }
@@ -4415,6 +4553,14 @@ impl AppRuntimeCore {
             .as_ref()
             .filter(|w| w.is_visible() && w.with_view(|v| v.editor.playing))
             .map_or(LIGHTING_ANIM_INTERVAL, |_| LIGHTING_EDITOR_PLAYBACK_INTERVAL);
+        if self
+            .windows
+            .keyboard
+            .as_ref()
+            .is_some_and(|w| w.with_view(|v| v.needs_animation_tick() && v.has_uninitialized_animation()))
+        {
+            return Some(now);
+        }
         Some(
             self.last_lighting_anim_tick
                 .map_or(now, |last| last + interval),
@@ -4429,9 +4575,7 @@ impl AppRuntimeCore {
             .and_then(LightingHost::take_error)
         {
             self.observe_lighting_host_error(&err);
-            self.log
-                .logger()
-                .warn(&format!("Lighting host error: {err}"));
+            self.log_lighting_host_error(&err);
         }
         let Some(deadline) = self.lighting_animation_deadline(now) else {
             self.last_lighting_anim_tick = None;
@@ -4514,6 +4658,71 @@ impl AppRuntimeCore {
         }
     }
 
+    fn persist_discovery_cache_if_changed(&self) {
+        let HardwareBackendSlot::Production {
+            runtime,
+            identity_loaded,
+            ..
+        } = &self.backend
+        else {
+            return;
+        };
+        if !*identity_loaded {
+            return;
+        }
+        let cfg_id = runtime.coordinator().backend().config();
+        let product = cfg_id.product_name.trim().to_owned();
+        if product.is_empty() {
+            return;
+        }
+        let (eram_base, mchbar_base, fan_variant_bit) = runtime.discovery_cache_snapshot();
+        if eram_base.is_none() && mchbar_base.is_none() && fan_variant_bit.is_none() {
+            return;
+        }
+        let board = cfg_id.board_product.clone();
+        let bios = cfg_id.bios_version.clone();
+        let ec = cfg_id.ec_version.clone();
+        let needs_write = self.store.read(|cfg| {
+            match cfg.calibration.discovery_cache.as_ref() {
+                Some(dc)
+                    if dc.matches_identity(
+                        &product,
+                        board.as_deref(),
+                        bios.as_deref(),
+                        ec.as_deref(),
+                    ) =>
+                {
+                    let next_eram = eram_base.or(dc.eram_base);
+                    let next_mchbar = mchbar_base.or(dc.mchbar_base);
+                    let next_var = fan_variant_bit.or(dc.fan_variant_bit);
+                    next_eram != dc.eram_base
+                        || next_mchbar != dc.mchbar_base
+                        || next_var != dc.fan_variant_bit
+                }
+                _ => true,
+            }
+        });
+        if !needs_write {
+            return;
+        }
+        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+            let prev = cfg.calibration.discovery_cache.as_ref().filter(|dc| {
+                dc.matches_identity(&product, board.as_deref(), bios.as_deref(), ec.as_deref())
+            });
+            cfg.calibration.discovery_cache =
+                Some(preysense_config::schema::EcDiscoveryCache {
+                    product_name: Some(product.clone()),
+                    board_product: board.clone(),
+                    bios_version: bios.clone(),
+                    ec_version: ec.clone(),
+                    eram_base: eram_base.or_else(|| prev.and_then(|d| d.eram_base)),
+                    mchbar_base: mchbar_base.or_else(|| prev.and_then(|d| d.mchbar_base)),
+                    fan_variant_bit: fan_variant_bit
+                        .or_else(|| prev.and_then(|d| d.fan_variant_bit)),
+                });
+        });
+    }
+
     fn push_cached_telemetry_to_overlay(&self) {
         if !self.overlay.demand_state().is_active() {
             return;
@@ -4572,6 +4781,7 @@ impl AppRuntimeCore {
                 self.sync_effective_software_fan_curve();
             }
             self.refresh_telemetry_for_demand(demand);
+            self.persist_discovery_cache_if_changed();
         }
         if overlay_active {
             self.overlay.tick();
@@ -4606,44 +4816,6 @@ impl AppRuntimeCore {
                 self.trigger_battery_details_refresh(now);
             }
             self.sync_open_window_snapshots(WindowSurfaceId::Battery);
-        }
-        if self.windows.is_visible(WindowSurfaceId::Metrics) {
-            let live_power = self.build_live_power_snapshot();
-            if let Some(win) = self.windows.metrics.as_ref() {
-                win.with_view_mut(|v| {
-                    v.live_power = live_power;
-                });
-                win.invalidate();
-            }
-        }
-    }
-
-    fn build_live_power_snapshot(&self) -> LivePowerSnapshot {
-        let cfg = self.store.shared_snapshot();
-        let mode_key = mode_config_key(self.state.active_mode);
-        let tuning = &cfg.profiles.mode(mode_key).tuning;
-        let t = self.state.latest_telemetry.as_ref();
-        LivePowerSnapshot {
-            cpu_watts: t
-                .and_then(|s| s.cpu.package_power_watts.value)
-                .map(f64::from),
-            cpu_pl1_watts: tuning
-                .cpu_pl1_watts
-                .as_option()
-                .and_then(|&w| i32::try_from(w).ok()),
-            cpu_pl2_watts: tuning
-                .cpu_pl2_watts
-                .as_option()
-                .and_then(|&w| i32::try_from(w).ok()),
-            cpu_throttle_mask: t.and_then(|s| s.cpu.throttle_reasons.value),
-            gpu_watts: t.and_then(|s| s.gpu.power_watts.value).map(f64::from),
-            gpu_limit_watts: tuning
-                .gpu_power_cap_watts
-                .as_option()
-                .map(|&w| f64::from(w)),
-            gpu_throttle_mask: None,
-            gpu_asleep: t.is_some_and(|s| s.gpu.supply == GpuSensorSupply::ConfirmedAsleep),
-            gpu_idle_suppressed: t.is_some_and(|s| s.gpu.supply == GpuSensorSupply::IdleSuppressed),
         }
     }
 
@@ -4761,6 +4933,9 @@ impl AppRuntimeCore {
                 let was_empty = self.last_battery_details.is_none();
                 self.last_battery_details = Some(latest);
                 self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                if self.windows.is_visible(WindowSurfaceId::Dashboard) {
+                    self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                }
                 if was_empty && let Some(win) = self.windows.battery.as_ref() {
                     win.sync_height_to_content_centered();
                 }
@@ -4840,6 +5015,8 @@ impl AppRuntimeCore {
         let gpu_allowed = !self.should_defer_background_nvidia_access()
             && !self.gpu_switch_in_progress()
             && self.state.active_gpu_tile != Some(GpuModeTile::IgpuOnly);
+        let should_probe_factory =
+            self.cached_factory_limits.is_none() && self.can_probe_factory_limits(Instant::now());
         let HardwareBackendSlot::Production {
             runtime,
             events,
@@ -4858,18 +5035,25 @@ impl AppRuntimeCore {
             self.tuning_probe_wake_pending = false;
         }
         self.tuning_probe_rx = Some(runtime.query(move |rt| {
+            let thermal = rt.read_cpu_thermal_limit_status();
+            let gpu_range = if gpu_allowed {
+                rt.probe_gpu_power_cap_range_watts_with_wake(allow_wake)
+            } else {
+                None
+            };
+            let factory_limits = should_probe_factory.then(|| {
+                let (driver, acpi) = rt.open_driver_and_acpi()?;
+                crate::services::factory_limits::read_erm4(driver.as_ref(), acpi.as_ref())
+            });
             (
                 gpu_allowed,
-                TuningProbe {
-                    thermal: rt.read_cpu_thermal_limit_status(),
-                    gpu_range: if gpu_allowed {
-                        rt.probe_gpu_power_cap_range_watts_with_wake(allow_wake)
-                    } else {
-                        None
-                    },
-                },
+                TuningProbe { thermal, gpu_range },
+                factory_limits,
             )
         }));
+        if self.raw_power_source() == PowerSourceKind::Ac {
+            self.request_power_inlet_probe();
+        }
     }
 
     fn request_epo_probe(&mut self) {
@@ -4883,7 +5067,6 @@ impl AppRuntimeCore {
             .epo_config_path
             .clone();
         let service = self.build_intel_epo_override_service();
-        self.epo_probe = None;
         self.epo_query
             .request(self.tray_hwnd_raw, move || EpoProbe::read(service, path));
     }
@@ -4913,29 +5096,65 @@ impl AppRuntimeCore {
             self.frequency_limits = Some(limits);
             self.sync_frequency_limits();
         }
+        if let Some(summary) = take_ready(&mut self.power_inlet_probe_rx) {
+            self.apply_power_inlet_summary(summary);
+        }
         if let Some(Some(supported)) = take_ready(&mut self.cool_boost_probe_rx) {
             self.apply_cool_boost_support(supported);
         }
         if let Some(Some(state)) = take_ready(&mut self.lcd_overdrive_probe_rx) {
             self.apply_lcd_overdrive_restore(state);
         }
-        if let Some((gpu_probed, probe)) = take_ready(&mut self.tuning_probe_rx) {
+        if let Some((gpu_probed, probe, factory_limits_opt)) = take_ready(&mut self.tuning_probe_rx)
+        {
             self.apply_tuning_probe(gpu_probed, probe);
+            if let Some(factory_limits) = factory_limits_opt {
+                self.record_factory_limits_probe_result(&factory_limits, Instant::now());
+            }
             if self.tuning_probe_wake_pending {
                 self.request_tuning_probe_with_wake(true);
             }
-            if self.windows.is_visible(WindowSurfaceId::ModeSettings) {
-                let draft = self.windows.mode_settings.as_ref().map(|win| {
-                    win.with_view(|v| (v.tuning.cpu_frequency_caps(), v.tuning.apply_cpu_policy))
-                });
-                self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                if let (Some(win), Some(([p, e], enabled))) = (&self.windows.mode_settings, draft) {
+            if self.windows.is_visible(WindowSurfaceId::ModeSettings)
+                && self.windows.mode_settings.is_some()
+            {
+                let gpu_range = self.effective_gpu_cap_range();
+                let on_battery = self.live_mode_power_source() == PowerSourceKind::Battery;
+                let active_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
+                let cfg = self.store.shared_snapshot();
+                let gpu_cap = cfg
+                    .profiles
+                    .mode(mode_config_key(active_mode))
+                    .tuning
+                    .gpu_power_cap_watts
+                    .as_option()
+                    .copied();
+                let factory_tau = self.resolve_factory_tau_by_mode(&cfg, false);
+                let (factory_pl1, factory_pl2) = self
+                    .cached_factory_limits
+                    .as_ref()
+                    .and_then(|fl| {
+                        fl.factory_mode_limits
+                            .iter()
+                            .find(|m| m.mode.eq_ignore_ascii_case(mode_config_key(active_mode)))
+                            .map(|m| (m.pl1_watts, m.pl2_watts))
+                    })
+                    .unwrap_or((None, None));
+                if let Some(win) = self.windows.mode_settings.as_ref() {
                     win.with_view_mut(|v| {
-                        v.tuning.apply_cpu_policy = enabled;
-                        v.tuning.set_cpu_frequency_caps(p, e);
+                        v.tuning.on_battery = on_battery;
+                        v.tuning.factory_pl1_readout_watts = factory_pl1;
+                        v.tuning.factory_pl2_readout_watts = factory_pl2;
+                        v.tuning.set_factory_tau(factory_tau);
+                        v.tuning.set_gpu_power_cap_range(
+                            gpu_range.map(|(lo, _)| lo.max(1) as u32),
+                            gpu_range.map(|(_, hi)| hi.max(1) as u32),
+                            gpu_cap,
+                        );
                     });
+                    win.invalidate();
                 }
             }
+            self.sync_open_thermal_limit_snapshots();
             if self.windows.is_visible(WindowSurfaceId::QuickGaming)
                 && self.windows.quick_gaming.is_some()
             {
@@ -5008,6 +5227,9 @@ impl AppRuntimeCore {
                         });
                         self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                         self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                        if self.windows.is_visible(WindowSurfaceId::Dashboard) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                        }
                     }
                 }
                 (BatteryWriteKind::ChargeLimit { revision, .. }, Err(err)) => {
@@ -5018,6 +5240,9 @@ impl AppRuntimeCore {
                         ));
                         self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                         self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                        if self.windows.is_visible(WindowSurfaceId::Dashboard) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                        }
                     }
                 }
                 (BatteryWriteKind::UsbCutoff { snapped, revision }, Ok(ControlWriteOutcome::Done)) => {
@@ -5027,6 +5252,10 @@ impl AppRuntimeCore {
                             cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
                         });
                         self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                        if self.windows.is_visible(WindowSurfaceId::Dashboard) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                        }
                     }
                 }
                 (BatteryWriteKind::UsbCutoff { revision, .. }, Err(err)) => {
@@ -5036,6 +5265,10 @@ impl AppRuntimeCore {
                             "USB Power-Off Charging hardware write failed: {err}"
                         ));
                         self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                        if self.windows.is_visible(WindowSurfaceId::Dashboard) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                        }
                     }
                 }
                 (BatteryWriteKind::LcdOverdrive { enabled, revision }, Ok(ControlWriteOutcome::Done)) => {
@@ -5073,14 +5306,14 @@ impl AppRuntimeCore {
                     BatteryWriteKind::BootAnimation { revision, .. },
                     Ok(ControlWriteOutcome::BootAnim { enabled, cap }),
                 ) => {
-                    if revision == self.boot_animation_gen
-                        && let Some(win) = self.windows.personalization.as_ref()
-                    {
-                        win.with_view_mut(|v| {
-                            v.snapshot.boot_animation_enabled = enabled;
-                            v.snapshot.boot_animation_capability = cap;
-                        });
-                        win.invalidate();
+                    if revision == self.boot_animation_gen {
+                        self.pending_boot_animation = None;
+                        if let Some(win) = self.windows.personalization.as_ref() {
+                            win.with_view_mut(|v| {
+                                v.set_boot_animation_state(enabled, cap);
+                            });
+                            win.invalidate();
+                        }
                     }
                 }
                 (kind @ (BatteryWriteKind::CoolBoost { .. }
@@ -5094,49 +5327,72 @@ impl AppRuntimeCore {
                 }
                 (BatteryWriteKind::CoolBoost { enabled, revision }, Ok(ControlWriteOutcome::Done)) => {
                     if revision == self.cool_boost_gen {
+                        self.pending_cool_boost = None;
                         let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                             cfg.profiles.cool_boost_enabled = SparseField::Value(enabled);
                         });
                         self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                        self.sync_open_window_snapshots(WindowSurfaceId::FanSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
+                        if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                        }
                     }
                 }
                 (BatteryWriteKind::CoolBoost { revision, .. }, Err(err)) => {
                     if revision == self.cool_boost_gen {
+                        self.pending_cool_boost = None;
                         self.log
                             .logger()
                             .warn(&format!("CoolBoost update failed: {err}"));
                         self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                        self.sync_open_window_snapshots(WindowSurfaceId::FanSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
+                        if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                        }
                     }
                 }
                 (
-                    BatteryWriteKind::AdapterPowerLimit { watts, revision },
+                    BatteryWriteKind::AdapterPowerLimit {
+                        watts,
+                        confirm_on_success,
+                        revision,
+                    },
                     Ok(ControlWriteOutcome::Done),
                 ) => {
                     if revision == self.adapter_power_limit_gen {
                         let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                             cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
+                            if confirm_on_success {
+                                cfg.profiles.adapter_power_limit_confirmed_watts = Some(watts);
+                            }
                         });
                         self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                        self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                        if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                        }
                     }
                 }
-                (BatteryWriteKind::AdapterPowerLimit { watts, revision }, Err(err)) => {
+                (BatteryWriteKind::AdapterPowerLimit { watts, revision, .. }, Err(err)) => {
                     if revision == self.adapter_power_limit_gen {
                         self.log.logger().warn(&format!(
                             "Adapter power limit preset {watts} W did not apply ({err}); keeping previous config."
                         ));
                         self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                        self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                        self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                        if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+                            self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                        }
                     }
                 }
                 (BatteryWriteKind::Calibration(enable), Ok(_)) => {
+                    self.pending_battery_calibration = None;
                     self.battery_calibration_active = enable;
                     self.refresh_battery_calibration_cache();
                     self.sync_open_window_snapshots(WindowSurfaceId::Battery);
                 }
                 (BatteryWriteKind::Calibration(_), Err(err)) => {
+                    self.pending_battery_calibration = None;
                     self.log.logger().warn(&format!(
                         "Battery calibration hardware write failed: {err}"
                     ));
@@ -5163,12 +5419,10 @@ impl AppRuntimeCore {
                         );
                         entry.enabled = enabled;
                         entry.target_celsius = target_celsius;
-                        if !enabled {
-                            entry.restore_pending = false;
-                        }
+                        entry.restore_pending = false;
                     });
                     self.request_tuning_probe();
-                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                    self.sync_open_thermal_limit_snapshots();
                 }
                 (
                     BatteryWriteKind::CpuThermalLimit {
@@ -5183,7 +5437,7 @@ impl AppRuntimeCore {
                         "CPU thermal limit commit did not succeed (enabled={enabled}, reset={reset}, err={err})."
                     ));
                     self.request_tuning_probe();
-                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                    self.sync_open_thermal_limit_snapshots();
                 }
                 (BatteryWriteKind::ResetFanProfile, _) => {
                     let _ = self.sync_telemetry_demand();
@@ -5196,6 +5450,7 @@ impl AppRuntimeCore {
 
     fn poll_startup_boot_and_epo_queries(&mut self, allow_hw_sync: bool) {
         if let Some(result) = take_ready(&mut self.boot_animation_rx)
+            && self.pending_boot_animation.is_none()
             && self.windows.is_visible(WindowSurfaceId::Personalization)
             && let Some(win) = self.windows.personalization.as_ref()
         {
@@ -5207,8 +5462,7 @@ impl AppRuntimeCore {
                 Err(_) => (None, RuntimeCapabilityState::Unavailable),
             };
             win.with_view_mut(|v| {
-                v.snapshot.boot_animation_enabled = enabled;
-                v.snapshot.boot_animation_capability = cap;
+                v.set_boot_animation_state(enabled, cap);
             });
             win.invalidate();
         }
@@ -5245,23 +5499,42 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Settings);
             }
         }
+        if allow_hw_sync && let Some((is_apply, res)) = self.epo_action_query.take() {
+            self.finish_intel_epo_action(is_apply, res);
+        }
         if allow_hw_sync && let Some(probe) = self.epo_query.take() {
             self.epo_probe = Some(probe);
-            if self.windows.is_visible(WindowSurfaceId::ModeSettings)
-                && let Some(win) = self.windows.mode_settings.as_ref()
-            {
-                let ui = self.epo_ui();
-                win.with_view_mut(|v| {
-                    let t = &mut v.tuning;
-                    t.intel_epo_supported = ui.supported;
-                    t.intel_epo_blocking = ui.blocking;
-                    t.intel_epo_ownership_enabled = ui.ownership_enabled;
-                    t.intel_epo_override_stale = ui.override_stale;
-                    t.intel_epo_conflict_warning = ui.warning;
-                    t.intel_epo_status_text = ui.status_text;
-                });
-                win.sync_height_to_content();
-                win.invalidate();
+            if !self.epo_action_query.pending() {
+                if self.windows.is_visible(WindowSurfaceId::ModeSettings)
+                    && let Some(win) = self.windows.mode_settings.as_ref()
+                {
+                    let ui = self.epo_ui();
+                    win.with_view_mut(|v| {
+                        let t = &mut v.tuning;
+                        t.intel_epo_supported = ui.supported;
+                        t.intel_epo_blocking = ui.blocking;
+                        t.intel_epo_ownership_enabled = ui.ownership_enabled;
+                        t.intel_epo_override_stale = ui.override_stale;
+                        t.intel_epo_conflict_warning = ui.warning;
+                        t.intel_epo_status_text = ui.status_text;
+                    });
+                    win.sync_height_to_content();
+                    win.invalidate();
+                }
+                if self.windows.is_visible(WindowSurfaceId::TuningSettings)
+                    && let Some(win) = self.windows.tuning_settings.as_ref()
+                {
+                    let ui = self.epo_ui();
+                    win.with_view_mut(|v| {
+                        v.intel_epo_supported = ui.supported;
+                        v.intel_epo_blocking = ui.blocking;
+                        v.set_intel_epo_ownership(ui.ownership_enabled);
+                        v.intel_epo_override_stale = ui.override_stale;
+                        v.intel_epo_status_text = ui.status_text;
+                    });
+                    win.sync_height_to_content();
+                    win.invalidate();
+                }
             }
         }
         if let Some(probe) = self.boot_query.take()
@@ -5334,40 +5607,86 @@ impl AppRuntimeCore {
             self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
             return;
         }
+        if self.epo_action_query.pending() {
+            return;
+        }
+        self.epo_query.invalidate();
         let svc = self.build_intel_epo_override_service();
-        self.apply_intel_epo_override_with(&svc);
+        self.epo_action_query
+            .request(self.tray_hwnd_raw, move || (true, svc.apply(None)));
     }
 
+    fn finish_intel_epo_action(
+        &mut self,
+        is_apply: bool,
+        mut res: preysense_driver::epo::IntelEpoOverrideOperationResult,
+    ) {
+        if !is_apply
+            && res.success
+            && let Err(summary) = self.restore_owned_processor_frequency()
+        {
+            res.success = false;
+            res.message = format!("{} {summary}", res.message);
+        }
+        if let Some(probe) = self.epo_probe.as_mut() {
+            probe.status = res.status;
+            if res.status == preysense_driver::epo::IntelEpoOverrideStatus::ActiveUpToDate {
+                probe.header_ok = true;
+                probe.header_invalid = false;
+            } else if res.status == preysense_driver::epo::IntelEpoOverrideStatus::Inactive {
+                probe.header_ok = false;
+            }
+        }
+        self.request_epo_probe();
+        self.request_frequency_limits();
+        let verb = if is_apply { "apply" } else { "restore" };
+        let past = if is_apply { "applied" } else { "restored" };
+        if res.success {
+            self.last_intel_epo_error = None;
+            self.log
+                .logger()
+                .info(&format!("Intel EPO override {past}: {}", res.message));
+        } else {
+            self.last_intel_epo_error = Some(res.message.clone());
+            self.log.logger().warn(&format!(
+                "Intel EPO override {verb} failed: {}",
+                res.message
+            ));
+        }
+        self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+        if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+            self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+        }
+        if !res.success {
+            self.set_intel_epo_error_on_open_views(&res.message);
+        }
+    }
+
+    fn set_intel_epo_error_on_open_views(&mut self, err: &str) {
+        if let Some(win) = self.windows.mode_settings.as_ref() {
+            win.with_view_mut(|v| {
+                v.tuning.intel_epo_conflict_warning = Some(err.to_owned());
+                v.tuning.intel_epo_status_text = err.to_owned();
+            });
+            win.sync_height_to_content();
+            win.invalidate();
+        }
+        if let Some(win) = self.windows.tuning_settings.as_ref() {
+            win.with_view_mut(|v| {
+                v.intel_epo_status_text = err.to_owned();
+            });
+            win.sync_height_to_content();
+            win.invalidate();
+        }
+    }
+
+    #[cfg(test)]
     fn apply_intel_epo_override_with(
         &mut self,
         svc: &preysense_driver::epo::IntelEpoOverrideService,
     ) {
         let res = svc.apply(None);
-        self.request_epo_probe();
-        if res.success {
-            self.last_intel_epo_error = None;
-            self.log
-                .logger()
-                .info(&format!("Intel EPO override applied: {}", res.message));
-        } else {
-            self.last_intel_epo_error = Some(res.message.clone());
-            self.log
-                .logger()
-                .warn(&format!("Intel EPO override apply failed: {}", res.message));
-        }
-        self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-        if !res.success
-            && let Some(win) = self.windows.mode_settings.as_ref()
-        {
-            let err = res.message;
-            win.with_view_mut(|v| {
-                let v = &mut v.tuning;
-                v.intel_epo_conflict_warning = Some(err.clone());
-                v.intel_epo_status_text = err;
-            });
-            win.sync_height_to_content();
-            win.invalidate();
-        }
+        self.finish_intel_epo_action(true, res);
     }
 
     fn restore_intel_epo_override(&mut self) {
@@ -5382,47 +5701,22 @@ impl AppRuntimeCore {
             self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
             return;
         }
+        if self.epo_action_query.pending() {
+            return;
+        }
+        self.epo_query.invalidate();
         let svc = self.build_intel_epo_override_service();
-        self.restore_intel_epo_override_with(&svc);
+        self.epo_action_query
+            .request(self.tray_hwnd_raw, move || (false, svc.restore()));
     }
 
+    #[cfg(test)]
     fn restore_intel_epo_override_with(
         &mut self,
         svc: &preysense_driver::epo::IntelEpoOverrideService,
     ) {
-        let mut res = svc.restore();
-        if res.success
-            && let Err(summary) = self.restore_owned_processor_frequency()
-        {
-            res.success = false;
-            res.message = format!("{} {summary}", res.message);
-        }
-        self.request_epo_probe();
-        if res.success {
-            self.last_intel_epo_error = None;
-            self.log
-                .logger()
-                .info(&format!("Intel EPO override restored: {}", res.message));
-        } else {
-            self.last_intel_epo_error = Some(res.message.clone());
-            self.log.logger().warn(&format!(
-                "Intel EPO override restore failed: {}",
-                res.message
-            ));
-        }
-        self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-        if !res.success
-            && let Some(win) = self.windows.mode_settings.as_ref()
-        {
-            let err = res.message;
-            win.with_view_mut(|v| {
-                let v = &mut v.tuning;
-                v.intel_epo_conflict_warning = Some(err.clone());
-                v.intel_epo_status_text = err;
-            });
-            win.sync_height_to_content();
-            win.invalidate();
-        }
+        let res = svc.restore();
+        self.finish_intel_epo_action(false, res);
     }
 
     fn refresh_telemetry_for_demand(&mut self, demand: TelemetryDemand) {
@@ -5472,10 +5766,20 @@ impl AppRuntimeCore {
         }
         // Telemetry polling can observe AC <-> Battery before WM_POWERBROADCAST fires;
         // reconcile against the last source that drove power-mode selection so we never
-        // drop an unplug -> Eco transition.
-        let observed = self.state.power_source;
-        if observed != PowerSourceKind::Unknown && observed != self.last_power_source_for_mode {
-            self.reconcile_power_source_mode(observed);
+        // drop an unplug -> Eco transition or bounce while an inlet probe is in flight.
+        let raw_source = self.raw_power_source();
+        if raw_source == PowerSourceKind::Battery {
+            self.ac_inlet = AcInletState::Unknown;
+            self.usb_c_pd_active = false;
+            self.usb_c_pd_watts = None;
+        } else if raw_source == PowerSourceKind::Ac && self.ac_inlet == AcInletState::Unknown {
+            self.request_power_inlet_probe();
+        }
+        let observed_mode_source = self.mode_power_source_for(raw_source);
+        if observed_mode_source != PowerSourceKind::Unknown
+            && observed_mode_source != self.last_power_source_for_mode
+        {
+            self.reconcile_power_source_mode(observed_mode_source);
         }
     }
 
@@ -5511,6 +5815,13 @@ impl AppRuntimeCore {
             }
             return;
         }
+        if prev_source == PowerSourceKind::Ac
+            && live_source == PowerSourceKind::Battery
+            && !self.game_session.is_active()
+            && self.supported_modes.contains(&self.state.active_mode)
+        {
+            self.save_mode_preference(PowerSourceKind::Ac, self.state.active_mode, false);
+        }
         self.last_power_source_for_mode = live_source;
         if live_source == PowerSourceKind::Battery {
             self.mode_key_previous_mode = None;
@@ -5522,7 +5833,11 @@ impl AppRuntimeCore {
             runtime, events, ..
         } = &mut self.backend
         {
-            let _ = runtime.notify_power_source(live_source);
+            let notify_source = match self.state.power_source {
+                PowerSourceKind::Unknown => live_source,
+                physical => physical,
+            };
+            let _ = runtime.notify_power_source(notify_source);
             let now_ms = now_ns() / 1_000_000;
             while let Ok(ev) = events.try_recv() {
                 self.state.apply_hardware_event(ev, now_ms);
@@ -5572,8 +5887,8 @@ impl AppRuntimeCore {
             self.refresh_available_modes(live_source);
         }
         if prev_source != PowerSourceKind::Unknown {
-            // Power source can change without a mode change. Reconcile just the
-            // GPU cap, preserving unrelated CPU limits and game-session ownership.
+            // Power source can change without a mode change. Re-apply the active
+            // mode's saved CPU/Windows/GPU tuning (without touching game-session ownership).
             if self.game_session.is_active() {
                 if let Some(watts) = self.session_applied.gpu_watts {
                     let target = (live_source == PowerSourceKind::Ac).then_some(watts);
@@ -5585,7 +5900,7 @@ impl AppRuntimeCore {
                 let saved = self.store.read(|cfg| {
                     Overrides::from_mode(cfg.profiles.mode(mode_config_key(self.state.active_mode)))
                 });
-                self.apply_mode_gpu_cap(saved);
+                self.apply_tuning_values(self.state.active_mode, saved);
             }
             self.apply_auto_refresh_rate_for_source(live_source);
         }
@@ -5669,7 +5984,7 @@ impl AppRuntimeCore {
         self.dispatch_envelope(env, now_ns() / 1_000_000)
     }
 
-    fn live_mode_power_source(&self) -> PowerSourceKind {
+    fn raw_power_source(&self) -> PowerSourceKind {
         match &self.backend {
             HardwareBackendSlot::Simulator(sim) => sim.power_source,
             HardwareBackendSlot::Production { runtime, .. } => {
@@ -5678,23 +5993,77 @@ impl AppRuntimeCore {
         }
     }
 
-    fn sync_mode_defaults(&self, snapshot: &mut SettingsSnapshot) {
-        use preysense_core::cpu::profile_manager::resolve_fallback_mode;
+    fn mode_power_source_for(&self, raw: PowerSourceKind) -> PowerSourceKind {
+        if raw == PowerSourceKind::Ac
+            && !self.simulate_mode
+            && self.ac_inlet == AcInletState::Unknown
+            && self.power_inlet_probe_rx.is_some()
+        {
+            // While transitioning from Battery to AC, hold at Battery until the async inlet
+            // probe confirms Barrel vs USB-C PD to avoid a Battery -> AC -> USB-C PD bounce.
+            // On startup (before any source is established), wait instead of forcing Eco mode.
+            return if self.last_power_source_for_mode == PowerSourceKind::Battery {
+                PowerSourceKind::Battery
+            } else {
+                PowerSourceKind::Unknown
+            };
+        }
+        effective_mode_power_source(raw, self.usb_c_pd_active)
+    }
 
-        let (ac, battery) = self
-            .store
-            .read(|cfg| (cfg.session.ac_power_mode, cfg.session.battery_power_mode));
-        snapshot.available_modes.clone_from(&self.supported_modes);
-        snapshot.ac_default_mode = resolve_fallback_mode(
-            power_mode_from_u8(ac).unwrap_or(PowerMode::Balanced),
-            &self.supported_modes,
-            PowerSourceKind::Ac,
+    fn live_mode_power_source(&self) -> PowerSourceKind {
+        self.mode_power_source_for(self.raw_power_source())
+    }
+
+    fn request_power_inlet_probe(&mut self) {
+        if self.power_inlet_probe_rx.is_some()
+            || self.raw_power_source() != PowerSourceKind::Ac
+        {
+            return;
+        }
+        let HardwareBackendSlot::Production {
+            runtime,
+            events,
+            identity_loaded,
+        } = &mut self.backend
+        else {
+            return;
+        };
+        HardwareBackendSlot::ensure_production_identity(
+            &self.store,
+            runtime,
+            events,
+            identity_loaded,
         );
-        snapshot.battery_default_mode = resolve_fallback_mode(
-            battery_mode_from_u8(battery),
-            &self.supported_modes,
-            PowerSourceKind::Battery,
-        );
+        self.power_inlet_probe_rx = Some(runtime.query(|rt| rt.read_power_inlet_summary()));
+    }
+
+    fn apply_power_inlet_summary(&mut self, summary: Option<(bool, Option<u32>)>) {
+        let raw_ac = self.raw_power_source() == PowerSourceKind::Ac;
+        let (next_inlet, active, watts) = match (raw_ac, summary) {
+            (false, _) => (AcInletState::Unknown, false, None),
+            (true, Some((true, w))) => (AcInletState::UsbCPd { watts: w }, true, w),
+            (true, Some((false, _))) | (true, None) => (AcInletState::Barrel, false, None),
+        };
+        let changed = self.ac_inlet != next_inlet
+            || self.usb_c_pd_active != active
+            || self.usb_c_pd_watts != watts;
+        self.ac_inlet = next_inlet;
+        self.usb_c_pd_active = active;
+        self.usb_c_pd_watts = watts;
+        let mode_source = self.live_mode_power_source();
+        if mode_source != self.last_power_source_for_mode {
+            self.reconcile_power_source_mode(mode_source);
+        }
+        if changed {
+            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+            if self.windows.is_visible(WindowSurfaceId::Battery) {
+                self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+            }
+            if self.windows.is_visible(WindowSurfaceId::ModeSettings) {
+                self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+            }
+        }
     }
 
     fn save_mode_preference(&self, source: PowerSourceKind, mode: PowerMode, active: bool) {
@@ -5708,9 +6077,18 @@ impl AppRuntimeCore {
                 PowerSourceKind::Unknown => {}
             }
         });
-        // Updating just these rows avoids running the startup-task query on a mode key.
-        if let Some(win) = self.windows.settings.as_ref() {
-            win.with_view_mut(|view| self.sync_mode_defaults(&mut view.snapshot));
+        if let Some(win) = self.windows.battery.as_ref() {
+            let resolved = preysense_core::cpu::profile_manager::resolve_fallback_mode(
+                battery_mode_from_u8(self.store.read(|cfg| cfg.session.battery_power_mode)),
+                &self.supported_modes,
+                PowerSourceKind::Battery,
+            );
+            win.with_view_mut(|view| {
+                let mut snap = view.snapshot.clone();
+                snap.available_battery_modes = self.supported_modes.clone();
+                snap.battery_default_mode = resolved;
+                view.set_snapshot(snap);
+            });
             win.invalidate();
         }
     }
@@ -5721,7 +6099,7 @@ impl AppRuntimeCore {
         {
             return;
         }
-        if source == self.live_mode_power_source() {
+        if source == self.live_mode_power_source() && !self.game_session.is_active() {
             self.request_manual_mode(mode, source);
         } else {
             self.save_mode_preference(source, mode, false);
@@ -5753,12 +6131,43 @@ impl AppRuntimeCore {
         }
     }
 
+    fn request_hotkey_mode(&mut self, mode: PowerMode, source: PowerSourceKind) {
+        if !self.supported_modes.contains(&mode)
+            || (source == PowerSourceKind::Battery && mode.requires_ac())
+        {
+            return;
+        }
+        self.deferred_mode_key = None;
+        self.pending_tuning = None;
+        self.pending_mode_source = source;
+        let now_ms = now_ns() / 1_000_000;
+        if let Some(env) = self.state.request_power_mode(mode, now_ms) {
+            self.stage_hotkey_mode(env, mode, source, now_ms, None);
+        }
+    }
+
+    fn persist_active_game_mode(&mut self, mode: PowerMode) {
+        let Some(active) = self.game_session.active_profile() else {
+            return;
+        };
+        let mode_byte = mode.to_wmi_byte();
+        let mut updated_profile = active.clone();
+        updated_profile.power_mode = mode_byte;
+        self.game_session.update_active_profile(&updated_profile);
+        let game_id = active.id;
+        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+            if let Some(p) = cfg.games.profiles.iter_mut().find(|p| p.id == game_id) {
+                p.power_mode = mode_byte;
+            }
+        });
+    }
+
     fn handle_mode_key(&mut self) {
         self.handle_mode_key_at(Instant::now());
     }
 
     fn handle_mode_key_at(&mut self, now: Instant) {
-        if self.game_session.is_active() || self.suspended || self.shut_down {
+        if self.suspended || self.shut_down {
             return;
         }
         let source = self.live_mode_power_source();
@@ -5784,7 +6193,6 @@ impl AppRuntimeCore {
         };
         if self.suspended
             || self.shut_down
-            || self.game_session.is_active()
             || source != self.live_mode_power_source()
         {
             return;
@@ -5819,10 +6227,11 @@ impl AppRuntimeCore {
             supersede_key: Some("power_mode".into()),
             command: HardwareCommand::SetPowerMode(mode),
         };
-        self.stage_manual_mode(env, mode, source, now_ns() / 1_000_000, previous);
+        self.stage_hotkey_mode(env, mode, source, now_ns() / 1_000_000, previous);
     }
 
-    fn finish_manual_mode(
+    #[allow(clippy::too_many_arguments)]
+    fn finish_manual_mode_inner(
         &mut self,
         mode: PowerMode,
         source: PowerSourceKind,
@@ -5830,6 +6239,7 @@ impl AppRuntimeCore {
         now_ms: u64,
         draft: Option<Overrides>,
         previous: Option<PowerMode>,
+        from_hotkey: bool,
     ) {
         self.state
             .mode_scheduler
@@ -5852,7 +6262,10 @@ impl AppRuntimeCore {
             self.mode_key_previous_mode = previous;
             self.state.active_mode = mode;
             self.state.dashboard_model.active_mode = mode;
-            if source == self.live_mode_power_source() {
+            self.tuning_selected_mode = None;
+            if from_hotkey && self.game_session.is_active() {
+                self.persist_active_game_mode(mode);
+            } else if source == self.live_mode_power_source() {
                 self.save_mode_preference(source, mode, true);
             }
             if let Some(draft) = draft {
@@ -5884,8 +6297,9 @@ impl AppRuntimeCore {
 
     /// Reloads an open tuning workspace that still shows a previous performance mode.
     fn refresh_stale_tuning_workspace(&mut self) -> bool {
+        let target_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
         let stale = self.windows.mode_settings.as_ref().is_some_and(|w| {
-            w.is_visible() && w.with_view(|v| v.selected_mode() != self.state.active_mode)
+            w.is_visible() && w.with_view(|v| v.selected_mode() != target_mode)
         });
         if stale {
             self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
@@ -5924,6 +6338,18 @@ impl AppRuntimeCore {
         let temp_unit = self.state.temperature_unit;
         let reduced_motion = self.reduced_motion;
         let was_visible = self.windows.is_visible(surface);
+        if was_visible
+            && !matches!(
+                surface,
+                WindowSurfaceId::Dashboard
+                    | WindowSurfaceId::CustomModalDialog
+                    | WindowSurfaceId::ModeToast
+                    | WindowSurfaceId::GameConfig
+            )
+            && self.windows.focus_surface(surface)
+        {
+            return;
+        }
 
         let preferred_backdrop = self.preferred_backdrop;
         if !was_visible && !self.simulate_mode {
@@ -5973,11 +6399,13 @@ impl AppRuntimeCore {
                     self.request_epo_probe();
                     self.request_cool_boost_probe();
                 }
+                WindowSurfaceId::TuningSettings => {
+                    self.request_tuning_probe();
+                    self.request_epo_probe();
+                    self.request_cool_boost_probe();
+                }
                 WindowSurfaceId::Diagnostics => {
                     self.factory_limits_retry_after = None;
-                }
-                WindowSurfaceId::FanSettings => {
-                    self.request_cool_boost_probe();
                 }
                 WindowSurfaceId::GameConfig => {
                     self.request_tuning_probe();
@@ -6025,6 +6453,7 @@ impl AppRuntimeCore {
         };
         let was_kb_visible = self.windows.is_visible(WindowSurfaceId::Keyboard);
         if surface == WindowSurfaceId::ModeSettings && !was_visible {
+            self.tuning_selected_mode = None;
             if self.windows.mode_settings.is_none() {
                 self.windows.mode_settings = Some(crate::views_hw::HwViewWindow::new(
                     crate::views_hw::TuningWorkspace::new(),
@@ -6034,12 +6463,13 @@ impl AppRuntimeCore {
             self.sync_open_window_snapshots(surface);
         }
         if surface == WindowSurfaceId::NativeEcStageEditor && !was_visible {
+            let target_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
             let editor = self
                 .windows
                 .mode_settings
                 .as_ref()
                 .and_then(|win| win.with_view(|v| v.fans.stage_editor()))
-                .filter(|v| v.source_mode == Some(self.state.active_mode));
+                .filter(|v| v.source_mode == Some(target_mode));
             let Some(editor) = editor else {
                 return;
             };
@@ -6246,6 +6676,18 @@ impl AppRuntimeCore {
             || charge_percent.is_some()
             || voltage_mv.is_some()
             || d.and_then(|x| x.full_charge_mwh).is_some();
+        let adapter_presets = self.active_adapter_preset_watts();
+        let adapter_active_watts = cfg
+            .profiles
+            .adapter_power_limit_watts
+            .as_option()
+            .copied()
+            .or_else(|| self.active_adapter_factory_default_watts());
+        let resolved_battery_mode = preysense_core::cpu::profile_manager::resolve_fallback_mode(
+            battery_mode_from_u8(cfg.session.battery_power_mode),
+            &self.supported_modes,
+            PowerSourceKind::Battery,
+        );
         BatterySnapshot {
             has_battery,
             charge_percent,
@@ -6253,6 +6695,8 @@ impl AppRuntimeCore {
             power_source: d
                 .and_then(|x| x.power_source)
                 .unwrap_or(self.state.power_source),
+            usb_c_pd_active: self.usb_c_pd_active,
+            usb_c_pd_watts: self.usb_c_pd_watts,
             is_charging: d.and_then(|x| x.is_charging),
             is_discharging: d.and_then(|x| x.is_discharging),
             design_mwh: d.and_then(|x| x.design_mwh),
@@ -6268,7 +6712,20 @@ impl AppRuntimeCore {
             model: d.and_then(|x| x.model.clone()),
             chemistry: d.and_then(|x| x.chemistry.clone()),
             cell_voltages_mv: ec.map(|x| x.cell_voltages_mv.clone()).unwrap_or_default(),
-            charge_limit_enabled: cfg.battery.charge_limit_enabled,
+            charge_limit_enabled: self
+                .pending_charge_limit
+                .unwrap_or(cfg.battery.charge_limit_enabled),
+            usb_charging_cutoff_percent: self.pending_usb_cutoff.unwrap_or_else(|| {
+                cfg.battery
+                    .usb_power_off_charging_cutoff_percent
+                    .min(100) as u8
+            }),
+            can_change_usb_charging: true,
+            can_change_adapter_limit: !adapter_presets.is_empty(),
+            adapter_limit_presets_watts: adapter_presets,
+            adapter_limit_active_watts: adapter_active_watts,
+            available_battery_modes: self.supported_modes.clone(),
+            battery_default_mode: resolved_battery_mode,
             function_list_flags: u32::from(func_flags),
             calibration_capability: cal_cap,
             calibration_active: self.battery_calibration_active,
@@ -6558,10 +7015,10 @@ impl AppRuntimeCore {
         }
         match job {
             GpuJob::PrepareIgpuOnly if switch.is_none() => {
-                if self.active_modal == ActiveModalKind::IgpuOnlyConfirm
-                    && self.windows.is_visible(WindowSurfaceId::CustomModalDialog)
-                {
-                    if let Some(apps) = active_apps.filter(|a| !a.is_empty()) {
+                if let Some(apps) = active_apps.filter(|a| !a.is_empty()) {
+                    if self.active_modal == ActiveModalKind::IgpuOnlyConfirm
+                        && self.windows.is_visible(WindowSurfaceId::CustomModalDialog)
+                    {
                         let title = preysense_i18n::get(
                             self.locale,
                             preysense_i18n::StringKey::GpuMode_ActiveAppsWarningTitle,
@@ -6577,9 +7034,16 @@ impl AppRuntimeCore {
                             win.sync_height_to_content_centered();
                             win.invalidate();
                         }
+                    } else {
+                        self.open_igpu_only_confirm_dialog(Some(apps));
                     }
                 } else {
-                    self.open_igpu_only_confirm_dialog(active_apps);
+                    self.active_modal = ActiveModalKind::Generic;
+                    self.windows.close_surface(
+                        WindowSurfaceId::CustomModalDialog,
+                        &mut self.state.window_coordinator,
+                    );
+                    let _ = self.apply_gpu_mode_tile(GpuModeTile::IgpuOnly);
                 }
             }
             GpuJob::PrepareIgpuOnly if switch.is_some() => {
@@ -6660,12 +7124,11 @@ impl AppRuntimeCore {
         {
             self.request_display_summary();
         }
+        let guard_released =
+            self.display_return_guard.is_engaged() && !self.should_defer_background_nvidia_access();
         if self.windows.is_visible(WindowSurfaceId::Dashboard) {
             self.refresh_gpu_routing(now);
-        } else if self.display_return_guard.is_engaged()
-            && !self.should_defer_background_nvidia_access()
-            && self.any_tuning_window_visible()
-        {
+        } else if guard_released && self.any_tuning_window_visible() {
             self.request_tuning_probe();
         }
     }
@@ -6777,6 +7240,38 @@ impl AppRuntimeCore {
         for report in &reports {
             use preysense_core::display::DisplayRefreshOutcome as O;
             match (&report.write, &report.outcome) {
+                (
+                    DisplayWrite::Manual {
+                        display_id,
+                        refresh_hz,
+                        ..
+                    },
+                    O::Applied { .. },
+                ) => {
+                    if self.preview_monitor.as_ref() == Some(display_id)
+                        && self.state.pending_refresh_rate_hz == Some(*refresh_hz)
+                        && self.refresh_confirm_deadline.is_none()
+                    {
+                        self.refresh_confirm_deadline =
+                            Some(Instant::now() + REFRESH_CONFIRM_TIMEOUT);
+                        self.open_refresh_rate_confirm_dialog();
+                    }
+                }
+                (
+                    DisplayWrite::Manual {
+                        display_id,
+                        refresh_hz,
+                        ..
+                    },
+                    O::NoOp { .. },
+                ) => {
+                    if self.preview_monitor.as_ref() == Some(display_id)
+                        && self.state.pending_refresh_rate_hz == Some(*refresh_hz)
+                        && self.refresh_confirm_deadline.is_none()
+                    {
+                        self.clear_or_revert_pending_refresh_rate(false);
+                    }
+                }
                 (_, O::Applied { .. } | O::NoOp { .. }) => {}
                 (DisplayWrite::Auto(source), outcome) => {
                     let detail = match outcome {
@@ -6878,6 +7373,74 @@ impl AppRuntimeCore {
         })
     }
 
+    fn current_prochot_status(
+        &mut self,
+        cfg: &preysense_config::schema::PreySenseConfigV5,
+    ) -> Option<(
+        crate::tuning_view_state::CpuThermalLimitStatus,
+        preysense_core::hardware_runtime::CpuProchotStatusSnapshot,
+    )> {
+        let saved_thermal = cfg.profiles.cpu_thermal_limit.as_ref();
+        let prochot_snapshot = match &mut self.backend {
+            HardwareBackendSlot::Production { .. } => self.tuning_probe.thermal,
+            HardwareBackendSlot::Simulator(_) => {
+                let factory = 100;
+                let effective = match saved_thermal {
+                    Some(s) if s.enabled => s.target_celsius.unwrap_or(factory),
+                    _ => factory,
+                };
+                Some(preysense_core::hardware_runtime::CpuProchotStatusSnapshot {
+                    tj_max_celsius: 105,
+                    effective_celsius: effective,
+                    factory_celsius: factory,
+                    can_write: true,
+                    locked: false,
+                    minimum_celsius: 70,
+                })
+            }
+        }?;
+        let saved_thermal_enabled = saved_thermal.is_some_and(|s| s.enabled);
+        let saved_factory = saved_thermal
+            .and_then(|s| s.baseline.as_ref())
+            .filter(|b| !b.hardware_key.is_empty() && b.tj_max_celsius == prochot_snapshot.tj_max_celsius)
+            .map(|b| b.tj_max_celsius - b.offset_celsius);
+        let factory_c = saved_factory.unwrap_or(prochot_snapshot.factory_celsius);
+        let status = crate::tuning_view_state::CpuThermalLimitStatus {
+            can_write: prochot_snapshot.can_write,
+            enabled: saved_thermal_enabled || prochot_snapshot.effective_celsius != factory_c,
+            tj_max_celsius: Some(prochot_snapshot.tj_max_celsius),
+            factory_celsius: Some(factory_c),
+            target_celsius: Some(prochot_snapshot.effective_celsius),
+            minimum_celsius: prochot_snapshot.minimum_celsius,
+            requires_reset: prochot_snapshot.effective_celsius != factory_c,
+        };
+        Some((status, prochot_snapshot))
+    }
+
+    fn sync_open_thermal_limit_snapshots(&mut self) {
+        let cfg = self.store.shared_snapshot();
+        let Some((status, p)) = self.current_prochot_status(&cfg) else {
+            return;
+        };
+        if self.windows.is_visible(WindowSurfaceId::ModeSettings)
+            && let Some(win) = self.windows.mode_settings.as_ref()
+        {
+            win.with_view_mut(|v| {
+                v.tuning
+                    .set_thermal_limit_status(status, Some(p.effective_celsius));
+            });
+            win.invalidate();
+        }
+        if self.windows.is_visible(WindowSurfaceId::TuningSettings)
+            && let Some(win) = self.windows.tuning_settings.as_ref()
+        {
+            win.with_view_mut(|v| {
+                v.set_thermal_limit_status(status, Some(p.effective_celsius));
+            });
+            win.invalidate();
+        }
+    }
+
     fn sync_open_window_snapshots(&mut self, surface: WindowSurfaceId) {
         let cfg = self.store.shared_snapshot();
         match surface {
@@ -6894,8 +7457,19 @@ impl AppRuntimeCore {
                         self.last_gpu_capabilities.as_ref(),
                         self.dashboard_gpu_tile(cfg.session.gpu_mode_preference),
                         self.accepted_refresh_rate_hz,
-                        cfg.display.auto_refresh_rate,
                         self.display_summary.as_ref(),
+                        DashboardSnapshotFlags {
+                            auto_refresh_enabled: cfg.display.auto_refresh_rate,
+                            usb_c_pd_active: self.usb_c_pd_active,
+                            battery_is_charging: self
+                                .last_battery_details
+                                .as_ref()
+                                .and_then(|d| d.is_charging),
+                            battery_is_discharging: self
+                                .last_battery_details
+                                .as_ref()
+                                .and_then(|d| d.is_discharging),
+                        },
                     );
                     if let Some(summary) = self.display_summary.as_ref() {
                         let preview = self.state.pending_refresh_rate_hz;
@@ -6914,7 +7488,7 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::Settings => {
                 if let Some(win) = self.windows.settings.as_ref() {
-                    let mut snap = SettingsSnapshot {
+                    let snap = SettingsSnapshot {
                         run_on_startup: self.run_on_startup,
                         can_change_run_on_startup: !cfg!(feature = "experimental"),
                         start_minimized: cfg
@@ -6931,9 +7505,6 @@ impl AppRuntimeCore {
                             .unwrap_or(true),
                         update_frequency: cfg.general.update_check_frequency,
                         update_available: self.state.update_available,
-                        battery_charge_limit_enabled: self
-                            .pending_charge_limit
-                            .unwrap_or(cfg.battery.charge_limit_enabled),
                         lcd_overdrive_available: matches!(
                             cfg.display.lcd_overdrive_supported,
                             SparseField::Value(true)
@@ -6945,15 +7516,8 @@ impl AppRuntimeCore {
                         lcd_overdrive_enabled: self
                             .pending_lcd_overdrive
                             .unwrap_or(cfg.display.lcd_overdrive_enabled),
-                        usb_charging_cutoff_percent: self.pending_usb_cutoff.unwrap_or_else(|| {
-                            cfg.battery
-                                .usb_power_off_charging_cutoff_percent
-                                .min(100) as u8
-                        }),
                         debug_logging_enabled: cfg.general.debug_logging,
-                        ..SettingsSnapshot::default()
                     };
-                    self.sync_mode_defaults(&mut snap);
                     win.with_view_mut(|v| v.set_snapshot(snap));
                     win.sync_height_to_content();
                     win.invalidate();
@@ -7018,6 +7582,9 @@ impl AppRuntimeCore {
                         snap.glass_accent_hex = glass_accent_hex;
                         snap.glass_supported = is_glass_backdrop_supported();
                         snap.reduced_motion = self.reduced_motion;
+                        if let Some(pending) = self.pending_boot_animation {
+                            snap.boot_animation_enabled = Some(pending);
+                        }
                         v.sync_glass_accent_from_snapshot();
                     });
                     win.sync_height_to_content();
@@ -7115,7 +7682,7 @@ impl AppRuntimeCore {
                 if self.windows.mode_settings.is_none() {
                     return;
                 }
-                let active_mode = self.state.active_mode;
+                let active_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
                 let tuning = &cfg.profiles.mode(mode_config_key(active_mode)).tuning;
                 let apply_windows_power_mode = tuning.apply_windows_power_mode
                     && !matches!(
@@ -7217,6 +7784,17 @@ impl AppRuntimeCore {
                 };
                 let saved_thermal_enabled = saved_thermal.is_some_and(|s| s.enabled);
                 let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
+                let active_mode_key = mode_config_key(active_mode);
+                let (factory_pl1_readout, factory_pl2_readout) = self
+                    .cached_factory_limits
+                    .as_ref()
+                    .and_then(|fl| {
+                        fl.factory_mode_limits
+                            .iter()
+                            .find(|m| m.mode.eq_ignore_ascii_case(active_mode_key))
+                            .map(|m| (m.pl1_watts, m.pl2_watts))
+                    })
+                    .unwrap_or((None, None));
                 let gpu_range = self.effective_gpu_cap_range();
                 let ctx = HwViewContext {
                     locale: self.locale,
@@ -7241,21 +7819,30 @@ impl AppRuntimeCore {
                         let v = &mut v.tuning;
                         v.set_reduced_motion(reduced);
                         if let Some(p) = prochot_snapshot {
+                            let saved_factory = saved_thermal
+                                .and_then(|s| s.baseline.as_ref())
+                                .filter(|b| {
+                                    !b.hardware_key.is_empty()
+                                        && b.tj_max_celsius == p.tj_max_celsius
+                                })
+                                .map(|b| b.tj_max_celsius - b.offset_celsius);
+                            let factory_c = saved_factory.unwrap_or(p.factory_celsius);
                             let status = crate::tuning_view_state::CpuThermalLimitStatus {
                                 can_write: p.can_write,
-                                enabled: saved_thermal_enabled
-                                    || p.effective_celsius < p.factory_celsius,
+                                enabled: saved_thermal_enabled || p.effective_celsius != factory_c,
                                 tj_max_celsius: Some(p.tj_max_celsius),
-                                factory_celsius: Some(p.factory_celsius),
+                                factory_celsius: Some(factory_c),
                                 target_celsius: Some(p.effective_celsius),
                                 minimum_celsius: p.minimum_celsius,
-                                requires_reset: p.effective_celsius != p.factory_celsius,
+                                requires_reset: p.effective_celsius != factory_c,
                             };
                             v.set_thermal_limit_status(status, Some(p.effective_celsius));
                         }
                         v.apply_windows_power_mode = apply_windows_power_mode;
                         v.windows_power_mode = windows_power_mode;
                         v.apply_cpu_limits = apply_cpu_limits;
+                        v.factory_pl1_readout_watts = factory_pl1_readout;
+                        v.factory_pl2_readout_watts = factory_pl2_readout;
                         v.set_pl1_manual(pl1);
                         v.set_pl2_manual(pl2);
                         v.set_factory_tau(factory_tau_by_mode);
@@ -7274,7 +7861,9 @@ impl AppRuntimeCore {
                         v.set_adapter_presets(adapter_presets, adapter_watts_effective);
                         v.intel_epo_supported = epo_ui.supported;
                         v.intel_epo_blocking = epo_ui.blocking;
-                        v.intel_epo_ownership_enabled = epo_ui.ownership_enabled;
+                        if !self.epo_action_query.pending() {
+                            v.intel_epo_ownership_enabled = epo_ui.ownership_enabled;
+                        }
                         v.intel_epo_override_stale = epo_ui.override_stale;
                         v.intel_epo_conflict_warning = epo_ui.warning;
                         v.intel_epo_status_text = epo_ui.status_text;
@@ -7282,13 +7871,170 @@ impl AppRuntimeCore {
                     });
                 }
                 self.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
+                if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+                    self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                }
+            }
+            WindowSurfaceId::TuningSettings => {
+                if self.windows.tuning_settings.is_none() {
+                    return;
+                }
+                let _ = cfg
+                    .profiles
+                    .adapter_power_limit_watts
+                    .as_option()
+                    .copied();
+                if let HardwareBackendSlot::Production {
+                    runtime,
+                    events,
+                    identity_loaded,
+                } = &mut self.backend
+                {
+                    HardwareBackendSlot::ensure_production_identity(
+                        &self.store,
+                        runtime,
+                        events,
+                        identity_loaded,
+                    );
+                }
+                let epo_ui = match &self.backend {
+                    HardwareBackendSlot::Production { .. } => self.epo_ui(),
+                    HardwareBackendSlot::Simulator(sim) => {
+                        let sim_active = cfg
+                            .session
+                            .intel_epo_override
+                            .as_ref()
+                            .is_some_and(|s| !s.generated_override_sha256.is_empty());
+                        EpoUiState {
+                            supported: sim.scenario == SimulatorScenario::Phn16s71,
+                            blocking: false,
+                            ownership_enabled: sim_active,
+                            override_stale: false,
+                            warning: self.last_intel_epo_error.clone(),
+                            status_text: self.last_intel_epo_error.clone().unwrap_or_default(),
+                        }
+                    }
+                };
+                let saved_thermal = cfg.profiles.cpu_thermal_limit.as_ref();
+                let prochot_snapshot = match &mut self.backend {
+                    HardwareBackendSlot::Production { .. } => self.tuning_probe.thermal,
+                    HardwareBackendSlot::Simulator(_) => {
+                        let factory = 100;
+                        let effective = match saved_thermal {
+                            Some(s) if s.enabled => s.target_celsius.unwrap_or(factory),
+                            _ => factory,
+                        };
+                        Some(preysense_core::hardware_runtime::CpuProchotStatusSnapshot {
+                            tj_max_celsius: 105,
+                            effective_celsius: effective,
+                            factory_celsius: factory,
+                            can_write: true,
+                            locked: false,
+                            minimum_celsius: 70,
+                        })
+                    }
+                };
+                let saved_thermal_enabled = saved_thermal.is_some_and(|s| s.enabled);
+                let coolboost = self
+                    .pending_cool_boost
+                    .or_else(|| cfg.profiles.cool_boost_enabled.as_option().copied());
+                let fan_method = cfg.profiles.custom_method;
+                let hyst = cfg.profiles.hysteresis_celsius;
+                let response = cfg.profiles.software_response_mode as u8;
+                let supports_coolboost = match &self.backend {
+                    HardwareBackendSlot::Production { runtime, .. } => {
+                        self.cool_boost_supported.unwrap_or_else(|| {
+                            runtime
+                                .coordinator()
+                                .backend()
+                                .config()
+                                .cool_boost_supported
+                        })
+                    }
+                    HardwareBackendSlot::Simulator(_) => true,
+                };
+                let (supports_software, supports_native_ec) = match &mut self.backend {
+                    HardwareBackendSlot::Production { runtime, .. } => {
+                        let pair = runtime.factory_fan_table(self.state.active_mode);
+                        let caps = pair.as_ref().map(|(_, c)| c);
+                        let has_rom = caps.is_none()
+                            && runtime
+                                .rom_fan_curve_or_qualify(self.state.active_mode)
+                                .is_some();
+                        (
+                            caps.is_some_and(|c| {
+                                c.absolute_rpm_supported
+                                    && (c.hybrid_absolute_software_supported
+                                        || c.native_table_software_supported
+                                        || c.firmware_table_supported)
+                            }) || has_rom,
+                            caps.is_some_and(|c| c.firmware_table_supported),
+                        )
+                    }
+                    HardwareBackendSlot::Simulator(sim) => {
+                        (sim.stage_11_qualified, sim.stage_11_qualified)
+                    }
+                };
+                let ctx = HwViewContext {
+                    locale: self.locale,
+                    theme: self.resolve_theme(),
+                    temperature_unit: self.state.temperature_unit,
+                    ..HwViewContext::default()
+                };
+                let reduced = self.reduced_motion;
+                if let Some(win) = self.windows.tuning_settings.as_ref() {
+                    win.with_view_mut(|v| {
+                        v.set_reduced_motion(reduced);
+                        v.intel_epo_supported = epo_ui.supported;
+                        v.intel_epo_blocking = epo_ui.blocking;
+                        if !self.epo_action_query.pending() {
+                            v.set_intel_epo_ownership(epo_ui.ownership_enabled);
+                        }
+                        v.intel_epo_override_stale = epo_ui.override_stale;
+                        v.intel_epo_status_text = epo_ui.status_text;
+                        if let Some(p) = prochot_snapshot {
+                            let saved_factory = saved_thermal
+                                .and_then(|s| s.baseline.as_ref())
+                                .filter(|b| {
+                                    !b.hardware_key.is_empty()
+                                        && b.tj_max_celsius == p.tj_max_celsius
+                                })
+                                .map(|b| b.tj_max_celsius - b.offset_celsius);
+                            let factory_c = saved_factory.unwrap_or(p.factory_celsius);
+                            let status = crate::tuning_view_state::CpuThermalLimitStatus {
+                                can_write: p.can_write,
+                                enabled: saved_thermal_enabled || p.effective_celsius != factory_c,
+                                tj_max_celsius: Some(p.tj_max_celsius),
+                                factory_celsius: Some(factory_c),
+                                target_celsius: Some(p.effective_celsius),
+                                minimum_celsius: p.minimum_celsius,
+                                requires_reset: p.effective_celsius != factory_c,
+                            };
+                            v.set_thermal_limit_status(status, Some(p.effective_celsius));
+                        }
+                        v.supports_coolboost = supports_coolboost;
+                        if let Some(cb) = coolboost {
+                            v.set_coolboost_enabled(cb);
+                        }
+                        v.supports_software_curve = supports_software;
+                        v.supports_native_ec = supports_native_ec;
+                        v.set_fan_method(fan_method);
+                        v.hysteresis_slider.set_value_from_code(f64::from(hyst));
+                        v.response_slider.set_value_from_code(f64::from(response));
+                        v.sync_locale(&ctx);
+                    });
+                    win.sync_height_to_content();
+                    win.invalidate();
+                }
             }
             WindowSurfaceId::FanCurve => {
-                let active_mode = self.state.active_mode;
+                let active_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
                 let fan = &cfg.profiles.mode(mode_config_key(active_mode)).fan;
                 let fan_mode = fan.control_mode;
                 let fan_method = cfg.profiles.custom_method;
-                let coolboost = cfg.profiles.cool_boost_enabled.as_option().copied();
+                let coolboost = self
+                    .pending_cool_boost
+                    .or_else(|| cfg.profiles.cool_boost_enabled.as_option().copied());
                 let hyst = cfg.profiles.hysteresis_celsius;
                 let response = cfg.profiles.software_response_mode as u8;
                 let cpu_boost = fan.wmi_cpu_boost_percent.as_option().copied();
@@ -7308,9 +8054,9 @@ impl AppRuntimeCore {
                 let (factory_tables, factory_caps, rom_curves) = match &mut self.backend {
                     HardwareBackendSlot::Production { runtime, .. } => {
                         let mut caps = None;
+                        let _ = runtime.refresh_live_fan_variant();
                         let tables = core::array::from_fn(|i| {
                             let mode = PowerMode::ALL[i];
-                            let _ = runtime.refresh_live_fan_variant();
                             let pair = runtime.factory_fan_table(mode);
                             if let Some((_, c)) = &pair {
                                 caps.get_or_insert_with(|| c.clone());
@@ -7357,15 +8103,25 @@ impl AppRuntimeCore {
                     win.with_view_mut(|v| {
                         let v = &mut v.fans;
                         v.set_reduced_motion(reduced);
+                        let keep_unsaved_custom = v.unsaved_custom_draft
+                            && v.selected_mode == active_mode
+                            && fan_mode != preysense_contracts::FanControlMode::Custom;
+                        if v.selected_mode != active_mode {
+                            v.unsaved_custom_draft = false;
+                        }
                         v.selected_mode = active_mode;
-                        v.fan_mode = fan_mode;
+                        if !keep_unsaved_custom {
+                            v.fan_mode = fan_mode;
+                        }
                         v.fan_method = fan_method;
                         v.apply_hardware_capabilities(factory_caps.as_ref(), supports_coolboost);
                         v.set_factory_tables_by_mode(factory_tables, factory_caps.as_ref());
                         v.set_rom_curves_by_mode(rom_curves);
-                        v.load_profile_points(fan);
+                        if !keep_unsaved_custom {
+                            v.load_profile_points(fan);
+                        }
                         if let Some(cb) = coolboost {
-                            v.coolboost_enabled = cb;
+                            v.set_coolboost_enabled(cb);
                         }
                         v.hysteresis_slider.set_value_from_code(f64::from(hyst));
                         v.response_slider.set_value_from_code(f64::from(response));
@@ -7376,74 +8132,6 @@ impl AppRuntimeCore {
                         v.sync_locale(&ctx);
                     });
                     win.sync_height_to_content();
-                    win.invalidate();
-                }
-            }
-            WindowSurfaceId::FanSettings => {
-                let coolboost = cfg.profiles.cool_boost_enabled.as_option().copied();
-                let supports_coolboost = match &self.backend {
-                    HardwareBackendSlot::Production { runtime, .. } => {
-                        self.cool_boost_supported.unwrap_or_else(|| {
-                            runtime
-                                .coordinator()
-                                .backend()
-                                .config()
-                                .cool_boost_supported
-                        })
-                    }
-                    HardwareBackendSlot::Simulator(_) => true,
-                };
-                let ctx = HwViewContext {
-                    locale: self.locale,
-                    theme: self.resolve_theme(),
-                    temperature_unit: self.state.temperature_unit,
-                    ..HwViewContext::default()
-                };
-                if let Some(win) = self.windows.fan_settings.as_ref() {
-                    win.with_view_mut(|v| {
-                        v.supports_coolboost = supports_coolboost;
-                        if let Some(cb) = coolboost {
-                            v.coolboost_enabled = cb;
-                        }
-                        v.title_bar.title = ctx
-                            .tr(preysense_i18n::StringKey::AppTitle_Fan_Settings)
-                            .to_string();
-                    });
-                    win.invalidate();
-                }
-            }
-            WindowSurfaceId::TuningSettings => {
-                let adapter_presets = self.active_adapter_preset_watts();
-                let adapter_watts_cfg = cfg
-                    .profiles
-                    .adapter_power_limit_watts
-                    .as_option()
-                    .copied();
-                let adapter_watts_effective = match &self.backend {
-                    HardwareBackendSlot::Production { runtime, .. } => {
-                        let rt_cfg = runtime.coordinator().backend().config();
-                        adapter_watts_cfg.or_else(|| {
-                            preysense_core::diagnostics::actp_profiles::try_get_profile(
-                                &rt_cfg.product_name,
-                            )
-                            .map(|p| p.factory_default_watts.max(0) as u32)
-                        })
-                    }
-                    HardwareBackendSlot::Simulator(_) => adapter_watts_cfg.or(Some(230)),
-                };
-                if let Some(win) = self.windows.tuning_settings.as_ref() {
-                    win.with_view_mut(|v| {
-                        let max_idx = adapter_presets.len().saturating_sub(1);
-                        let sel_idx = adapter_watts_effective
-                            .and_then(|w| adapter_presets.iter().position(|&p| p == w))
-                            .unwrap_or(0)
-                            .min(max_idx);
-                        v.adapter_limit_presets_watts = adapter_presets;
-                        v.adapter_limit_slider.max = max_idx as f64;
-                        v.adapter_limit_slider
-                            .set_value_from_code(sel_idx as f64);
-                        v.can_change_adapter_limit = !v.adapter_limit_presets_watts.is_empty();
-                    });
                     win.invalidate();
                 }
             }
@@ -7510,6 +8198,7 @@ impl AppRuntimeCore {
                 if let Some(win) = self.windows.quick_gaming.as_ref() {
                     win.with_view_mut(|v| {
                         v.set_tuning_context(factory_tau_by_mode, gpu_range);
+                        v.set_available_modes(self.supported_modes.clone());
                         v.hydrate_launcher_from_config_profiles(&cfg.games.profiles);
                     });
                 }
@@ -7543,6 +8232,7 @@ impl AppRuntimeCore {
                             v.set_reduced_motion(reduced);
                             v.set_artwork_cache_active(true);
                             v.set_artwork_path(art);
+                            v.set_available_modes(self.supported_modes.clone());
                             v.set_gpu_power_cap_range(
                                 gpu_range.map(|(lo, _)| lo.max(1) as u32),
                                 gpu_range.map(|(_, hi)| hi.max(1) as u32),
@@ -7556,6 +8246,7 @@ impl AppRuntimeCore {
                         win.with_view_mut(|v| {
                             v.set_reduced_motion(reduced);
                             v.set_artwork_cache_active(true);
+                            v.set_available_modes(self.supported_modes.clone());
                             v.set_gpu_power_cap_range(
                                 gpu_range.map(|(lo, _)| lo.max(1) as u32),
                                 gpu_range.map(|(_, hi)| hi.max(1) as u32),
@@ -7626,24 +8317,8 @@ impl AppRuntimeCore {
                     win.sync_height_to_content();
                 }
             }
-            WindowSurfaceId::OverlaySettings => {
-                let ctx = HwViewContext {
-                    locale: self.locale,
-                    theme: self.resolve_theme(),
-                    temperature_unit: self.state.temperature_unit,
-                    ..HwViewContext::default()
-                };
-                if let Some(win) = self.windows.overlay_settings.as_ref() {
-                    win.with_view_mut(|view| {
-                        sync_overlay_settings_view(view, &cfg.overlay, &ctx);
-                    });
-                    win.sync_height_to_content();
-                    win.invalidate();
-                }
-            }
             WindowSurfaceId::Metrics => {
                 let enabled = self.overlay.is_active();
-                let live_power = self.build_live_power_snapshot();
                 let ctx = HwViewContext {
                     locale: self.locale,
                     theme: self.resolve_theme(),
@@ -7670,7 +8345,6 @@ impl AppRuntimeCore {
                             v.slots = slots;
                         }
                         sync_overlay_settings_view(&mut v.settings, &cfg.overlay, &ctx);
-                        v.live_power = live_power;
                     });
                     win.sync_height_to_content();
                     win.invalidate();
@@ -7885,7 +8559,6 @@ impl AppRuntimeCore {
                         let _ = self.sync_telemetry_demand();
                         self.push_cached_telemetry_to_overlay();
                         self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
-                        self.sync_open_window_snapshots(WindowSurfaceId::OverlaySettings);
                     }
                     HotkeyAction::ModeKey => self.handle_mode_key(),
                     HotkeyAction::LightingBrightness { target, delta } => {
@@ -7897,7 +8570,7 @@ impl AppRuntimeCore {
                         if let Some(raw) = other.power_mode()
                             && let Some(mode) = power_mode_from_u8(raw)
                         {
-                            self.request_manual_mode(mode, self.live_mode_power_source());
+                            self.request_hotkey_mode(mode, self.live_mode_power_source());
                         }
                     }
                 }
@@ -7906,14 +8579,23 @@ impl AppRuntimeCore {
             TrayEvent::DisplayChanged => self.display_changed(Instant::now()),
             TrayEvent::PowerStatusChanged if self.suspended => return false,
             TrayEvent::PowerStatusChanged => {
-                let live_source = self.live_mode_power_source();
+                let raw_source = self.raw_power_source();
+                if raw_source == PowerSourceKind::Battery {
+                    self.ac_inlet = AcInletState::Unknown;
+                    self.usb_c_pd_active = false;
+                    self.usb_c_pd_watts = None;
+                } else if raw_source == PowerSourceKind::Ac {
+                    self.ac_inlet = AcInletState::Unknown;
+                    self.request_power_inlet_probe();
+                }
+                let live_source = self.mode_power_source_for(raw_source);
                 if live_source == self.last_power_source_for_mode
-                    && live_source == self.state.power_source
+                    && raw_source == self.state.power_source
                 {
                     return false;
                 }
                 if self.simulate_mode {
-                    self.state.power_source = live_source;
+                    self.state.power_source = raw_source;
                 }
                 self.reconcile_power_source_mode(live_source);
                 let demand = self.sync_telemetry_demand();
@@ -8035,18 +8717,6 @@ impl AppRuntimeCore {
             ViewAction::OpenWindow(id) => {
                 self.open_window(id);
             }
-            ViewAction::WindowActivated(active) => {
-                if active {
-                    self.focus_loss_hide_deadline = None;
-                    self.visibility.dashboard.record_foreground(Some(true));
-                } else if !self.simulate_mode
-                    && !self.auto_hide_scope.is_suppressed()
-                    && self.windows.is_visible(WindowSurfaceId::Dashboard)
-                {
-                    self.focus_loss_hide_deadline =
-                        Some(Instant::now() + Duration::from_millis(120));
-                }
-            }
             ViewAction::QuitApplication => {
                 return true;
             }
@@ -8108,15 +8778,12 @@ impl AppRuntimeCore {
                 self.preview_monitor = Some(monitor);
                 self.previous_refresh_rate_hz = Some(prev);
                 self.state.pending_refresh_rate_hz = Some(hz);
-                self.refresh_confirm_deadline = Some(Instant::now() + REFRESH_CONFIRM_TIMEOUT);
+                if self.simulate_mode {
+                    self.refresh_confirm_deadline =
+                        Some(Instant::now() + REFRESH_CONFIRM_TIMEOUT);
+                    self.open_refresh_rate_confirm_dialog();
+                }
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
-                self.open_refresh_rate_confirm_dialog();
-            }
-            ViewAction::KeepRefreshRate => {
-                self.keep_pending_refresh_rate();
-            }
-            ViewAction::RevertRefreshRate => {
-                self.revert_pending_refresh_rate();
             }
             ViewAction::SetRunOnStartup(enabled) => {
                 if self.simulate_mode {
@@ -8134,29 +8801,14 @@ impl AppRuntimeCore {
                     self.sync_open_window_snapshots(WindowSurfaceId::Settings);
                 }
             }
-            ViewAction::SetStartMinimized(enabled) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.general.extra.insert(
-                        "StartMinimized".to_owned(),
-                        serde_json::Value::Bool(enabled),
-                    );
-                });
-                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
-            }
-            ViewAction::SetMinimizeToTrayOnClose(enabled) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.general.extra.insert(
-                        "MinimizeToTrayOnClose".to_owned(),
-                        serde_json::Value::Bool(enabled),
-                    );
-                });
-                self.sync_open_window_snapshots(WindowSurfaceId::Settings);
-            }
             ViewAction::SetAcDefaultMode(mode) => {
                 self.set_default_mode(PowerSourceKind::Ac, mode);
             }
             ViewAction::SetBatteryDefaultMode(mode) => {
                 self.set_default_mode(PowerSourceKind::Battery, mode);
+            }
+            ViewAction::SetAdapterPowerLimitPreset(preset_idx) => {
+                self.handle_adapter_power_limit_preset(preset_idx);
             }
             ViewAction::SetLcdOverdrive(enabled) => {
                 self.lcd_overdrive_gen = self.lcd_overdrive_gen.wrapping_add(1);
@@ -8213,62 +8865,35 @@ impl AppRuntimeCore {
                 }
             }
             ViewAction::StartBatteryCalibration | ViewAction::StopBatteryCalibration => {
-                let enable = matches!(action, ViewAction::StartBatteryCalibration);
-                if let HardwareBackendSlot::Production {
-                    runtime,
-                    events,
-                    identity_loaded,
-                } = &mut self.backend
-                {
-                    HardwareBackendSlot::ensure_production_identity(
-                        &self.store,
-                        runtime,
-                        events,
-                        identity_loaded,
-                    );
-                    let id = RequestId(self.next_request_id);
-                    self.next_request_id = self.next_request_id.wrapping_add(1);
-                    self.battery_write_rx.push(runtime.transaction(move |rt| {
-                        let resp = rt.handle_command(CommandEnvelope {
-                            request_id: id,
-                            expected_generation: Some(rt.coordinator().state().generation),
-                            supersede_key: Some("battery_cal".into()),
-                            command: HardwareCommand::SetBatteryCalibration(enable),
-                        });
-                        let res = if matches!(
-                            resp.outcome,
-                            CommandOutcome::Applied | CommandOutcome::NoOp
-                        ) {
-                            Ok(ControlWriteOutcome::Done)
-                        } else {
-                            Err(format!("{:?}", resp.outcome))
-                        };
-                        (BatteryWriteKind::Calibration(enable), res)
-                    }));
-                } else {
-                    let outcome = self.send_command(
-                        HardwareCommand::SetBatteryCalibration(enable),
-                        Some("battery_cal"),
-                    );
-                    if matches!(
-                        outcome,
-                        Some(CommandOutcome::Applied | CommandOutcome::NoOp)
-                    ) {
-                        self.battery_calibration_active = enable;
-                    }
-                    self.refresh_battery_calibration_cache();
-                    self.sync_open_window_snapshots(WindowSurfaceId::Battery);
-                }
-            }
-            ViewAction::RefreshBattery => {
-                let demand = self
-                    .sync_telemetry_demand()
-                    .union(TelemetryDemand::BATTERY_WINDOW);
-                self.refresh_telemetry_for_demand(demand);
-                self.refresh_battery_calibration_cache();
-                self.refresh_battery_ec_cache();
-                self.trigger_battery_details_refresh(Instant::now());
-                self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+                let start = matches!(action, ViewAction::StartBatteryCalibration);
+                use preysense_i18n::StringKey;
+                let tr = |key| preysense_i18n::get(self.locale, key).to_owned();
+                let spec = CustomModalSpec {
+                    kind: ModalKind::Confirm,
+                    subtitle: tr(if start {
+                        StringKey::Battery_Calibration_Start
+                    } else {
+                        StringKey::Battery_Calibration_Stop
+                    }),
+                    message: tr(if start {
+                        StringKey::Battery_Calibration_Confirm
+                    } else {
+                        StringKey::Battery_Calibration_ConfirmStop
+                    }),
+                    confirm_label: Some(tr(if start {
+                        StringKey::Battery_Calibration_Start
+                    } else {
+                        StringKey::Battery_Calibration_Stop
+                    })),
+                    secondary_label: None,
+                    show_cancel: true,
+                    is_destructive: !start,
+                    ..CustomModalSpec::default()
+                };
+                self.show_custom_modal(
+                    ActiveModalKind::BatteryCalibrationConfirm { start },
+                    spec,
+                );
             }
             ViewAction::SetTemperatureUnit(unit) => {
                 self.state.temperature_unit = unit;
@@ -8299,24 +8924,12 @@ impl AppRuntimeCore {
                 let mode_str = match effective {
                     BackdropMode::Solid => "Solid",
                     BackdropMode::GlassAcrylic => "GlassAcrylic",
-                    BackdropMode::Mica => "Mica",
-                    BackdropMode::MicaAlt => "MicaAlt",
                 };
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.general.extra.insert(
                         "BackdropMode".to_owned(),
                         serde_json::Value::String(mode_str.to_owned()),
                     );
-                });
-                self.refresh_open_contexts();
-                self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
-            }
-            ViewAction::SetReducedMotion(enabled) => {
-                self.reduced_motion = enabled;
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.general
-                        .extra
-                        .insert("ReducedMotion".to_owned(), serde_json::Value::Bool(enabled));
                 });
                 self.refresh_open_contexts();
                 self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
@@ -8429,6 +9042,7 @@ impl AppRuntimeCore {
                         cfg.battery.usb_power_off_charging_cutoff_percent = snapped;
                     });
                     self.sync_open_window_snapshots(WindowSurfaceId::Settings);
+                    self.sync_open_window_snapshots(WindowSurfaceId::Battery);
                 }
             }
             action @ (ViewAction::SetUpdateCheckFrequency(_)
@@ -8448,7 +9062,9 @@ impl AppRuntimeCore {
                 });
                 if enabled {
                     let source = self.live_mode_power_source();
-                    self.apply_auto_refresh_rate_for_source(source);
+                    if source == PowerSourceKind::Battery {
+                        self.apply_auto_refresh_rate_for_source(source);
+                    }
                 }
                 self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
             }
@@ -8464,14 +9080,15 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
             }
             ViewAction::ResetCustomTheme => {
+                let default_theme = preysense_config::themes::DEFAULT_APPLICATION_THEME;
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.general.custom_theme = None;
                     if cfg.general.theme == ApplicationTheme::Custom {
-                        cfg.general.theme = ApplicationTheme::Graphite;
+                        cfg.general.theme = default_theme;
                     }
                 });
                 if self.state.theme == ApplicationTheme::Custom {
-                    self.state.theme = ApplicationTheme::Graphite;
+                    self.state.theme = default_theme;
                     self.tray_appearance_dirty = true;
                 }
                 self.refresh_open_contexts();
@@ -8525,17 +9142,22 @@ impl AppRuntimeCore {
                         .logger()
                         .warn(&format!("Failed to reset configuration to defaults: {err}"));
                 }
-                if !self.startup_query_is_write {
-                    self.run_on_startup_rollback = Some(self.run_on_startup);
-                }
-                self.run_on_startup = false;
-                self.startup_query_is_write = true;
                 self.pending_charge_limit = None;
                 self.pending_usb_cutoff = None;
                 self.pending_lcd_overdrive = None;
+                self.pending_boot_animation = None;
+                self.pending_cool_boost = None;
+                self.pending_battery_calibration = None;
                 if !self.simulate_mode {
+                    if !self.startup_query_is_write {
+                        self.run_on_startup_rollback = Some(self.run_on_startup);
+                    }
+                    self.run_on_startup = false;
+                    self.startup_query_is_write = true;
                     self.startup_query
                         .request(self.tray_hwnd_raw, || startup_task(Some(false)));
+                } else {
+                    self.run_on_startup = false;
                 }
                 let cfg = self.store.shared_snapshot();
                 apply_config_to_app_state(&cfg, &mut self.state);
@@ -8574,10 +9196,8 @@ impl AppRuntimeCore {
                     WindowSurfaceId::Hotkeys,
                     WindowSurfaceId::Battery,
                     WindowSurfaceId::ModeSettings,
-                    WindowSurfaceId::FanCurve,
-                    WindowSurfaceId::FanSettings,
                     WindowSurfaceId::TuningSettings,
-                    WindowSurfaceId::OverlaySettings,
+                    WindowSurfaceId::FanCurve,
                     WindowSurfaceId::Metrics,
                     WindowSurfaceId::Keyboard,
                     WindowSurfaceId::LightingSettings,
@@ -8679,91 +9299,6 @@ impl AppRuntimeCore {
                 self.hotkeys_dirty = true;
                 self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
             }
-            ViewAction::SetLightingCustomShortcutsEnabled(enabled) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.hotkeys.lighting.custom_enabled = enabled;
-                    cfg.hotkeys.normalize();
-                });
-                self.hotkeys_dirty = true;
-                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
-            }
-            ViewAction::SetLightingLinkFactoryFnKeys(enabled) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.hotkeys.lighting.link_factory_fn_keys = enabled;
-                });
-                self.hotkeys_dirty = true;
-                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
-            }
-            ViewAction::SetLightingZoneFollowsFn { target, follows } => {
-                let secondary: Vec<&'static str> = self
-                    .available_lighting_brightness_targets()
-                    .into_iter()
-                    .filter(|&t| t != LightingBrightnessTarget::Keyboard)
-                    .map(LightingBrightnessTarget::config_key)
-                    .collect();
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.hotkeys.lighting.set_zone_follows_fn(
-                        target.config_key(),
-                        follows,
-                        &secondary,
-                    );
-                    cfg.hotkeys.normalize();
-                });
-                self.hotkeys_dirty = true;
-                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
-            }
-            ViewAction::SetLightingBrightnessShortcutMode(mode) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.hotkeys.lighting.mode = mode;
-                    cfg.hotkeys.normalize();
-                });
-                self.hotkeys_dirty = true;
-                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
-            }
-            ViewAction::AssignLightingBrightnessShortcut {
-                target,
-                increase,
-                shortcut,
-            } => {
-                let formatted = shortcut.format_display();
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    if target == LightingBrightnessTarget::Linked {
-                        if increase {
-                            cfg.hotkeys.lighting.linked.increase = SparseField::Value(formatted);
-                        } else {
-                            cfg.hotkeys.lighting.linked.decrease = SparseField::Value(formatted);
-                        }
-                    } else {
-                        cfg.hotkeys.lighting.set_device_shortcut(
-                            target.config_key(),
-                            increase,
-                            SparseField::Value(formatted),
-                        );
-                    }
-                    cfg.hotkeys.normalize();
-                });
-                self.hotkeys_dirty = true;
-                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
-            }
-            ViewAction::ClearLightingBrightnessShortcut { target, increase } => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    if target == LightingBrightnessTarget::Linked {
-                        if increase {
-                            cfg.hotkeys.lighting.linked.increase = SparseField::Absent;
-                        } else {
-                            cfg.hotkeys.lighting.linked.decrease = SparseField::Absent;
-                        }
-                    } else {
-                        cfg.hotkeys.lighting.set_device_shortcut(
-                            target.config_key(),
-                            increase,
-                            SparseField::Absent,
-                        );
-                    }
-                });
-                self.hotkeys_dirty = true;
-                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
-            }
             ViewAction::SetModeKeyBehavior(behavior) => {
                 self.mode_key_previous_mode = None;
                 let mapped = mode_key_behavior_to_config(behavior);
@@ -8792,6 +9327,15 @@ impl AppRuntimeCore {
                         &mut self.state.window_coordinator,
                     );
                     self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
+                } else if let ActiveModalKind::BatteryCalibrationConfirm { start } =
+                    self.active_modal
+                {
+                    self.active_modal = ActiveModalKind::Generic;
+                    self.windows.close_surface(
+                        WindowSurfaceId::CustomModalDialog,
+                        &mut self.state.window_coordinator,
+                    );
+                    self.execute_battery_calibration(start);
                 } else if let ActiveModalKind::GpuModeRebootConfirm(tile) = self.active_modal {
                     self.active_modal = ActiveModalKind::Generic;
                     self.windows.close_surface(
@@ -8810,28 +9354,15 @@ impl AppRuntimeCore {
                         &mut self.state.window_coordinator,
                     );
                     let _ = self.apply_gpu_mode_tile(GpuModeTile::IgpuOnly);
-                } else if let ActiveModalKind::RenameAnimation { index } = self.active_modal {
-                    let next_name = self
-                        .windows
-                        .custom_modal
-                        .as_ref()
-                        .map(|w| w.with_view(|v| v.input_text().trim().to_owned()))
-                        .unwrap_or_default();
-                    if next_name.is_empty() {
-                        return false;
-                    }
+                } else if let ActiveModalKind::AdapterPowerLimitConfirm { watts } =
+                    self.active_modal
+                {
                     self.active_modal = ActiveModalKind::Generic;
                     self.windows.close_surface(
                         WindowSurfaceId::CustomModalDialog,
                         &mut self.state.window_coordinator,
                     );
-                    if let Some(win) = self.windows.keyboard.as_ref() {
-                        win.with_view_mut(|v| {
-                            let _ = v.rename_animation_document(index, &next_name);
-                        });
-                        win.invalidate();
-                    }
-                    self.drain_window_actions();
+                    self.submit_adapter_power_limit_preset(watts, true);
                 } else {
                     self.windows.close_surface(
                         WindowSurfaceId::CustomModalDialog,
@@ -8878,11 +9409,9 @@ impl AppRuntimeCore {
                         .warn("Rejected non-HTTPS or unsafe release URL.");
                 }
             }
-            ViewAction::OpenCustomThemeEditor => {
-                self.open_window(WindowSurfaceId::CustomTheme);
-            }
             ViewAction::SetBootAnimationAndSound(enabled) => {
                 // Firmware readback is authoritative: never duplicate in preysense.json.
+                self.boot_animation_rx = None;
                 self.boot_animation_gen = self.boot_animation_gen.wrapping_add(1);
                 let revision = self.boot_animation_gen;
                 if let HardwareBackendSlot::Production {
@@ -8897,6 +9426,7 @@ impl AppRuntimeCore {
                         events,
                         identity_loaded,
                     );
+                    self.pending_boot_animation = Some(enabled);
                     self.battery_write_rx.push(runtime.transaction(move |rt| {
                         let (actual, cap) = match rt.set_boot_animation_and_sound(enabled) {
                             Ok(actual) => (Some(actual), RuntimeCapabilityState::Available),
@@ -8915,14 +9445,16 @@ impl AppRuntimeCore {
                     }));
                     if let Some(win) = self.windows.personalization.as_ref() {
                         win.with_view_mut(|v| {
-                            v.snapshot.boot_animation_enabled = Some(enabled);
+                            v.set_boot_animation_state(
+                                Some(enabled),
+                                v.snapshot.boot_animation_capability,
+                            );
                         });
                         win.invalidate();
                     }
                 } else if let Some(win) = self.windows.personalization.as_ref() {
                     win.with_view_mut(|v| {
-                        v.snapshot.boot_animation_enabled = None;
-                        v.snapshot.boot_animation_capability = RuntimeCapabilityState::Unavailable;
+                        v.set_boot_animation_state(None, RuntimeCapabilityState::Unavailable);
                     });
                 }
             }
@@ -8971,11 +9503,39 @@ impl AppRuntimeCore {
             ViewAction::RestoreCustomBootLogo => match restore_default_boot_logo() {
                 Ok(()) => {
                     self.boot_query.invalidate();
-                    // Preserve current firmware boot-sound setting matching PredatorSense reset.
-                    if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend
-                        && let Ok(current) = runtime.read_boot_animation_and_sound()
+                    // Re-send raw firmware `0x06` byte off the UI thread to match
+                    // PredatorSense 5.2.109's `bootSound.setData(l)` reset sync.
+                    self.boot_animation_rx = None;
+                    self.boot_animation_gen = self.boot_animation_gen.wrapping_add(1);
+                    let revision = self.boot_animation_gen;
+                    if let HardwareBackendSlot::Production {
+                        runtime,
+                        events,
+                        identity_loaded,
+                    } = &mut self.backend
                     {
-                        let _ = runtime.set_boot_animation_and_sound(current);
+                        HardwareBackendSlot::ensure_production_identity(
+                            &self.store,
+                            runtime,
+                            events,
+                            identity_loaded,
+                        );
+                        self.battery_write_rx.push(runtime.transaction(move |rt| {
+                            let (actual, cap) = match rt.resync_boot_animation_and_sound() {
+                                Ok(actual) => (Some(actual), RuntimeCapabilityState::Available),
+                                Err(HardwareBackendError::TemporarilyUnavailable(_)) => {
+                                    (None, RuntimeCapabilityState::TemporarilyInaccessible)
+                                }
+                                Err(_) => (None, RuntimeCapabilityState::Unavailable),
+                            };
+                            (
+                                BatteryWriteKind::BootAnimation { revision },
+                                Ok(ControlWriteOutcome::BootAnim {
+                                    enabled: actual,
+                                    cap,
+                                }),
+                            )
+                        }));
                     }
                     if let Some(win) = self.windows.personalization.as_ref() {
                         win.with_view_mut(|v| {
@@ -8997,9 +9557,6 @@ impl AppRuntimeCore {
                     }
                 }
             },
-            ViewAction::RefreshDiagnostics => {
-                self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
-            }
             ViewAction::GenerateDiagnosticsReport => {
                 self.sync_open_window_snapshots(WindowSurfaceId::Diagnostics);
                 let md = self.sanitized_diagnostics_markdown();
@@ -9041,30 +9598,19 @@ impl AppRuntimeCore {
                 }
             }
             ViewAction::ClearLogs => {
+                use preysense_i18n::StringKey;
+                let tr = |key| preysense_i18n::get(self.locale, key).to_owned();
                 let spec = CustomModalSpec {
                     kind: ModalKind::Confirm,
-                    subtitle: "Clear logs?".to_owned(),
-                    message: "Remove all entries from preysense.log?".to_owned(),
-                    confirm_label: Some("Clear".to_owned()),
+                    subtitle: tr(StringKey::Clear_Logs),
+                    message: tr(StringKey::Clear_all_log_files_question),
+                    confirm_label: Some(tr(StringKey::Clear)),
                     secondary_label: None,
                     show_cancel: true,
                     is_destructive: true,
                     ..CustomModalSpec::default()
                 };
-                self.active_modal = ActiveModalKind::ClearLogsConfirm;
-                self.windows.close_surface(
-                    WindowSurfaceId::CustomModalDialog,
-                    &mut self.state.window_coordinator,
-                );
-                let theme = self.resolve_theme();
-                let mut ctx =
-                    ViewContext::new(WindowSurfaceId::CustomModalDialog, theme, self.locale);
-                ctx.reduced_motion = self.reduced_motion;
-                self.windows.custom_modal = Some(crate::views::common::NativeViewWindow::new(
-                    crate::views::CustomModalView::new(spec),
-                    ctx,
-                ));
-                self.open_window(WindowSurfaceId::CustomModalDialog);
+                self.show_custom_modal(ActiveModalKind::ClearLogsConfirm, spec);
             }
             ViewAction::ToggleDiagnosticsSection(sec) => {
                 let next = !self.state.diagnostics_expansion.is_expanded(sec);
@@ -9078,7 +9624,7 @@ impl AppRuntimeCore {
     }
 
     fn sync_overlay_windows(&mut self) {
-        self.sync_open_window_snapshots(WindowSurfaceId::OverlaySettings);
+        self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
         self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
     }
 
@@ -9196,7 +9742,7 @@ impl AppRuntimeCore {
                 self.open_window(WindowSurfaceId::NativeEcStageEditor);
             }
             HwViewAction::SelectPerformanceMode(mode) => {
-                self.request_manual_mode(mode, self.live_mode_power_source());
+                self.tuning_selected_mode = (mode != self.state.active_mode).then_some(mode);
                 self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
             }
             HwViewAction::SaveTuningProfile {
@@ -9214,7 +9760,6 @@ impl AppRuntimeCore {
                 e_core_max_mhz,
                 apply_gpu_limits,
                 gpu_power_cap_watts,
-                gpu_mode_tile,
             } => {
                 let key = mode_config_key(mode);
                 let pl1_clamped = pl1_watts.and_then(|v| u32::try_from(v).ok()).map(|w| {
@@ -9256,53 +9801,14 @@ impl AppRuntimeCore {
                         .map(|w| w.max(5))
                         .map_or(SparseOverride::Inherit, SparseOverride::Value);
                 });
-                let _ = gpu_mode_tile;
                 if mode == self.state.active_mode {
-                    self.apply_saved_mode_tuning(mode);
-                }
-            }
-            HwViewAction::ApplyTuningProfile {
-                mode,
-                processor_policy,
-                pl1_watts,
-                pl2_watts,
-                tau_seconds,
-                gpu_power_cap_watts,
-                ..
-            } => {
-                if self.game_session.is_active() {
-                    return;
-                }
-                let to_watts = |w: i32| {
-                    u32::try_from(w).ok().map(|v| {
-                        v.clamp(
-                            preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
-                            preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
-                        )
-                    })
-                };
-                let mut draft = processor_policy.unwrap_or_else(|| {
-                    self.store
-                        .read(|cfg| Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode))))
-                });
-                draft.pl1 = pl1_watts.and_then(to_watts);
-                draft.pl2 = pl2_watts.and_then(to_watts);
-                draft.tau = tau_seconds;
-                draft.limits = draft.pl1.is_some() || draft.pl2.is_some() || draft.tau.is_some();
-                if processor_policy.is_some() || gpu_power_cap_watts.is_some() {
-                    draft.gpu = gpu_power_cap_watts.is_some();
-                    draft.gpu_watts = gpu_power_cap_watts;
-                }
-                if mode != self.state.active_mode {
-                    // Never apply a queued draft to the hardware mode that is still active.
-                    self.request_mode_with_tuning(mode, self.live_mode_power_source(), Some(draft));
-                } else if processor_policy.is_some() {
-                    self.apply_tuning_values(mode, draft);
-                } else if let Some(command) = mode_tuning::limit_command(draft) {
-                    if self.simulate_mode {
-                        self.send_command(command, Some("cpu_power_limits"));
+                    if self.game_session.is_active() {
+                        let saved = self.store.read(|cfg| {
+                            Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode)))
+                        });
+                        self.apply_tuning_values(mode, saved);
                     } else {
-                        self.mode_policy = Some((mode, draft, true));
+                        self.apply_saved_mode_tuning(mode);
                     }
                 }
             }
@@ -9313,7 +9819,14 @@ impl AppRuntimeCore {
                 });
                 self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
                 if mode == self.state.active_mode {
-                    self.apply_saved_mode_tuning(mode);
+                    if self.game_session.is_active() {
+                        let saved = self.store.read(|cfg| {
+                            Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode)))
+                        });
+                        self.apply_tuning_values(mode, saved);
+                    } else {
+                        self.apply_saved_mode_tuning(mode);
+                    }
                 }
             }
             HwViewAction::SetIntelEpoOwnership(enabled) => {
@@ -9323,75 +9836,11 @@ impl AppRuntimeCore {
                     self.restore_intel_epo_override();
                 }
             }
-            HwViewAction::ApplyIntelEpoOverride => {
-                self.apply_intel_epo_override();
+            HwViewAction::SetBatteryDefaultMode(mode) => {
+                self.set_default_mode(PowerSourceKind::Battery, mode);
             }
             HwViewAction::SetAdapterPowerLimitPreset(preset_idx) => {
-                let Some(watts) = self.active_adapter_preset_watts().get(preset_idx).copied()
-                else {
-                    return;
-                };
-                if !self.store.read(|cfg| session_restore::adapter_authorized(cfg, watts)) {
-                    self.log.logger().warn(&format!(
-                        "Refusing unconfirmed {watts} W adapter power limit preset; explicit rated-adapter confirmation required."
-                    ));
-                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                    self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
-                    return;
-                }
-                self.adapter_power_limit_gen = self.adapter_power_limit_gen.wrapping_add(1);
-                let revision = self.adapter_power_limit_gen;
-                if let HardwareBackendSlot::Production {
-                    runtime,
-                    events,
-                    identity_loaded,
-                } = &mut self.backend
-                {
-                    HardwareBackendSlot::ensure_production_identity(
-                        &self.store,
-                        runtime,
-                        events,
-                        identity_loaded,
-                    );
-                    let id = RequestId(self.next_request_id);
-                    self.next_request_id = self.next_request_id.wrapping_add(1);
-                    self.battery_write_rx.push(runtime.transaction(move |rt| {
-                        let resp = rt.handle_command(CommandEnvelope {
-                            request_id: id,
-                            expected_generation: Some(rt.coordinator().state().generation),
-                            supersede_key: Some("adapter_power_limit".into()),
-                            command: HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
-                        });
-                        let res = if matches!(
-                            resp.outcome,
-                            CommandOutcome::Applied | CommandOutcome::NoOp
-                        ) {
-                            Ok(ControlWriteOutcome::Done)
-                        } else {
-                            Err(format!("{:?}", resp.outcome))
-                        };
-                        (BatteryWriteKind::AdapterPowerLimit { watts, revision }, res)
-                    }));
-                } else {
-                    let outcome = self.send_command(
-                        HardwareCommand::SetAdapterPowerLimitWatts(Some(watts)),
-                        Some("adapter_power_limit"),
-                    );
-                    if matches!(
-                        outcome,
-                        Some(CommandOutcome::Applied | CommandOutcome::NoOp)
-                    ) {
-                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                            cfg.profiles.adapter_power_limit_watts = SparseField::Value(watts);
-                        });
-                    } else {
-                        self.log.logger().warn(&format!(
-                            "Adapter power limit preset {watts} W did not apply (outcome={outcome:?}); keeping previous config."
-                        ));
-                    }
-                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
-                    self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
-                }
+                self.handle_adapter_power_limit_preset(preset_idx);
             }
             HwViewAction::SetGpuPowerCapWatts(watts) => {
                 self.request_gpu_cap(watts);
@@ -9415,7 +9864,7 @@ impl AppRuntimeCore {
                         .and_then(|s| s.baseline.clone())
                 });
                 if eff_enabled {
-                    let captured_baseline = self.tuning_probe.thermal.map(|p| {
+                    let captured_baseline = self.tuning_probe.thermal.and_then(|p| {
                         let hw_key = match &self.backend {
                             HardwareBackendSlot::Production { runtime, .. } => runtime
                                 .coordinator()
@@ -9424,11 +9873,14 @@ impl AppRuntimeCore {
                                 .unwrap_or_default(),
                             HardwareBackendSlot::Simulator(_) => "sim".to_owned(),
                         };
-                        preysense_config::schema::CpuThermalLimitBaseline {
+                        if hw_key.is_empty() {
+                            return None;
+                        }
+                        Some(preysense_config::schema::CpuThermalLimitBaseline {
                             hardware_key: hw_key,
                             tj_max_celsius: p.tj_max_celsius,
                             offset_celsius: (p.tj_max_celsius - p.factory_celsius).max(0),
-                        }
+                        })
                     });
                     let matches_captured = |saved: &preysense_config::schema::CpuThermalLimitBaseline,
                                             captured: &preysense_config::schema::CpuThermalLimitBaseline| {
@@ -9455,7 +9907,8 @@ impl AppRuntimeCore {
                             },
                         );
                         entry.baseline = effective_baseline;
-                        entry.restore_pending = true;
+                        // PROCHOT is set-and-forget (re-applied on startup/restore/resume, never reverted).
+                        entry.restore_pending = false;
                     });
                 }
                 self.cpu_thermal_limit_gen = self.cpu_thermal_limit_gen.wrapping_add(1);
@@ -9534,9 +9987,7 @@ impl AppRuntimeCore {
                             );
                             entry.enabled = eff_enabled;
                             entry.target_celsius = eff_target;
-                            if !eff_enabled {
-                                entry.restore_pending = false;
-                            }
+                            entry.restore_pending = false;
                         });
                     } else {
                         self.log.logger().warn(&format!(
@@ -9544,7 +9995,7 @@ impl AppRuntimeCore {
                         ));
                     }
                     self.request_tuning_probe();
-                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                    self.sync_open_thermal_limit_snapshots();
                 }
             }
             HwViewAction::SelectFanMode(mode) => {
@@ -9554,9 +10005,10 @@ impl AppRuntimeCore {
                         .warn("Ignored fan mode selection from a stale tuning workspace.");
                     return;
                 }
+                let target_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
                 if mode == preysense_contracts::FanControlMode::Custom {
                     let (_, method, _, profile, _, _) =
-                        self.build_active_fan_profile_spec(self.state.active_mode);
+                        self.build_active_fan_profile_spec(target_mode);
                     let has_curve_authority = match &self.backend {
                         HardwareBackendSlot::Production { runtime, .. } => {
                             runtime.has_complete_custom_fan_authority()
@@ -9578,17 +10030,34 @@ impl AppRuntimeCore {
                         return;
                     }
                 }
-                let key = mode_config_key(self.state.active_mode);
+                let key = mode_config_key(target_mode);
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.profiles.mode_mut(key).fan.control_mode = mode;
                 });
-                self.apply_active_fan_profile();
+                if target_mode == self.state.active_mode {
+                    self.apply_active_fan_profile();
+                }
             }
             HwViewAction::SelectFanMethod(method) => {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.profiles.custom_method = method;
                 });
-                self.sync_effective_software_fan_curve();
+                let active_is_custom = self.store.read(|cfg| {
+                    cfg.profiles
+                        .mode(mode_config_key(self.state.active_mode))
+                        .fan
+                        .control_mode
+                        == preysense_contracts::FanControlMode::Custom
+                });
+                if active_is_custom && self.session_fan_override().is_none() {
+                    self.apply_active_fan_profile();
+                } else {
+                    self.sync_effective_software_fan_curve();
+                }
+                self.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
+                if self.windows.is_visible(WindowSurfaceId::TuningSettings) {
+                    self.sync_open_window_snapshots(WindowSurfaceId::TuningSettings);
+                }
             }
             HwViewAction::SetCoolBoost(enabled) => {
                 self.cool_boost_gen = self.cool_boost_gen.wrapping_add(1);
@@ -9605,6 +10074,7 @@ impl AppRuntimeCore {
                         events,
                         identity_loaded,
                     );
+                    self.pending_cool_boost = Some(enabled);
                     let id = RequestId(self.next_request_id);
                     self.next_request_id = self.next_request_id.wrapping_add(1);
                     self.battery_write_rx.push(runtime.transaction(move |rt| {
@@ -9625,6 +10095,7 @@ impl AppRuntimeCore {
                         (BatteryWriteKind::CoolBoost { enabled, revision }, res)
                     }));
                 } else {
+                    self.pending_cool_boost = None;
                     let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                         cfg.profiles.cool_boost_enabled = SparseField::Value(enabled);
                     });
@@ -9745,9 +10216,11 @@ impl AppRuntimeCore {
                     pack_software_curve(&pts).ok()
                 });
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.profiles.custom_method = method;
-                    cfg.profiles.hysteresis_celsius = u32::from(hysteresis_c.min(126));
-                    cfg.profiles.software_response_mode = resp;
+                    if mode == self.state.active_mode {
+                        cfg.profiles.custom_method = method;
+                        cfg.profiles.hysteresis_celsius = u32::from(hysteresis_c.min(126));
+                        cfg.profiles.software_response_mode = resp;
+                    }
                     let fan = &mut cfg.profiles.mode_mut(key).fan;
                     fan.control_mode = fan_mode;
                     if fan_mode == preysense_contracts::FanControlMode::Custom
@@ -9792,6 +10265,17 @@ impl AppRuntimeCore {
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.profiles.mode_mut(key).fan = Default::default();
                 });
+                if mode != self.state.active_mode {
+                    if let Some(win) = self.windows.mode_settings.as_ref() {
+                        win.with_view_mut(|v| {
+                            if v.selected_mode() == mode {
+                                v.fans.reset_to_factory_defaults();
+                            }
+                        });
+                    }
+                    self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+                    return;
+                }
                 self.disarm_software_fan_loop();
                 if let HardwareBackendSlot::Production {
                     runtime,
@@ -9845,13 +10329,14 @@ impl AppRuntimeCore {
                 custom_cpu_ceiling_rpm,
                 custom_gpu_ceiling_rpm,
             } => {
+                let target_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
                 let qualified = self
                     .windows
                     .native_ec_stage_editor
                     .as_ref()
                     .is_some_and(|w| {
                         w.with_view(|v| {
-                            v.has_qualified_table() && v.source_mode == Some(self.state.active_mode)
+                            v.has_qualified_table() && v.source_mode == Some(target_mode)
                         })
                     });
                 if !qualified || !(11..=12).contains(&stages.len()) {
@@ -9860,7 +10345,7 @@ impl AppRuntimeCore {
                     );
                     return;
                 }
-                let key = mode_config_key(self.state.active_mode);
+                let key = mode_config_key(target_mode);
                 let v4_stages: Vec<V4NativeEcStage> = stages
                     .iter()
                     .map(|s| V4NativeEcStage {
@@ -9881,8 +10366,7 @@ impl AppRuntimeCore {
                     return;
                 };
                 if !win.with_view(|v| {
-                    v.selected_mode() == self.state.active_mode
-                        && v.fans.accepts_firmware_table(&packed)
+                    v.selected_mode() == target_mode && v.fans.accepts_firmware_table(&packed)
                 }) {
                     self.log
                         .logger()
@@ -9902,7 +10386,7 @@ impl AppRuntimeCore {
                         && cfg.profiles.custom_method
                             == preysense_contracts::FanControlMethod::NativeEc
                 });
-                if should_apply {
+                if target_mode == self.state.active_mode && should_apply {
                     self.apply_active_fan_profile();
                 }
             }
@@ -10146,186 +10630,6 @@ impl AppRuntimeCore {
                     self.refresh_overlay_metrics();
                 }
             }
-            HwViewAction::SaveCustomOverlayPreset => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    let base = active_overlay_base(&cfg.overlay)
-                        .unwrap_or(preysense_overlay::ALL_OVERLAY_DESIGN_PRESETS[0]);
-                    let overrides = base.compute_sparse_override(&cfg.overlay);
-                    let id = next_unique_custom_preset_id(&cfg.overlay.custom_presets, None);
-                    let ordinal = id.strip_prefix("custom-").unwrap_or("1");
-                    let name = format!("Custom {ordinal}");
-                    cfg.overlay.custom_presets.push(CustomOverlayPreset {
-                        id: id.clone(),
-                        name,
-                        base_preset: base.spec().id.to_owned(),
-                        overrides,
-                    });
-                    cfg.overlay.active_preset = Some(id);
-                });
-                self.sync_open_window_snapshots(WindowSurfaceId::OverlaySettings);
-            }
-            HwViewAction::ImportOverlayPreset => {
-                if !self.simulate_mode
-                    && let Some(path) = self
-                        .backend
-                        .with_picker(self.suspended, || pick_overlay_preset_file(false))
-                {
-                    let raw_res = read_bounded_utf8_file(
-                        &path,
-                        preysense_overlay::studio::MAX_STUDIO_JSON_BYTES,
-                    );
-                    let raw = match raw_res {
-                        Ok(raw) => raw,
-                        Err(err) => {
-                            self.log
-                                .logger()
-                                .warn(&format!("Failed to read overlay preset: {err}"));
-                            return;
-                        }
-                    };
-                    if let Ok(studio_preset) = preysense_overlay::StudioPreset::parse_json(&raw) {
-                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                            cfg.overlay.extra.insert(
-                                preysense_overlay::STUDIO_PRESET_JSON_EXTRA_KEY.to_owned(),
-                                serde_json::json!(raw),
-                            );
-                            studio_preset.anchor.apply_on_selection(&mut cfg.overlay);
-                            cfg.overlay.active_preset = Some(studio_preset.id);
-                        });
-                        self.refresh_overlay_metrics();
-                        return;
-                    }
-                    // Route through Value so serde_json only instantiates one Deserialize visitor.
-                    let res = serde_json::from_str::<serde_json::Value>(&raw)
-                        .and_then(serde_json::from_value::<CustomOverlayPreset>)
-                        .map_err(|e| e.to_string());
-                    match res {
-                        Ok(mut preset) => {
-                            let mut next_theme = self.state.overlay_appearance.theme;
-                            let base_opt = preysense_overlay::OverlayDesignPreset::from_id(
-                                &preset.base_preset,
-                            );
-                            let mut ok = false;
-                            if let Some(base) = base_opt
-                                && !preset.name.trim().is_empty()
-                                && preset.name.chars().count() <= 64
-                            {
-                                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                                    record_active_overlay_override(&mut cfg.overlay);
-                                    let saved_opacity = cfg.overlay.background_opacity_percent;
-                                    preset.id = next_unique_custom_preset_id(
-                                        &cfg.overlay.custom_presets,
-                                        Some(&preset.id),
-                                    );
-                                    preset.name = preset.name.trim().to_owned();
-                                    let ov = preset.overrides.clone();
-                                    let id = preset.id.clone();
-                                    cfg.overlay.custom_presets.push(preset);
-                                    cfg.overlay.active_preset = Some(id);
-                                    base.apply_with_override(
-                                        &mut cfg.overlay,
-                                        Some(&ov),
-                                        saved_opacity,
-                                    );
-                                    cfg.overlay.normalize_slots();
-                                    next_theme = cfg.overlay.theme;
-                                    ok = true;
-                                });
-                            } else {
-                                self.log.logger().warn(
-                                    "Rejected overlay preset import with unknown base preset or invalid name.",
-                                );
-                            }
-                            if ok {
-                                self.state.overlay_appearance.theme = next_theme;
-                                self.refresh_overlay_metrics();
-                            }
-                        }
-                        Err(err) => {
-                            self.log
-                                .logger()
-                                .warn(&format!("Failed to import overlay preset: {err}"));
-                        }
-                    }
-                }
-            }
-            HwViewAction::ExportOverlayPreset => {
-                if !self.simulate_mode
-                    && let Some(path) = self
-                        .backend
-                        .with_picker(self.suspended, || pick_overlay_preset_file(true))
-                {
-                    let snap = self.store.shared_snapshot();
-                    let base = active_overlay_base(&snap.overlay)
-                        .unwrap_or(preysense_overlay::ALL_OVERLAY_DESIGN_PRESETS[0]);
-                    let export = snap
-                        .overlay
-                        .active_preset
-                        .as_deref()
-                        .and_then(|active| {
-                            snap.overlay
-                                .custom_presets
-                                .iter()
-                                .find(|p| p.id == active)
-                                .cloned()
-                        })
-                        .unwrap_or_else(|| CustomOverlayPreset {
-                            id: base.spec().id.to_owned(),
-                            name: base.spec().display_name.to_owned(),
-                            base_preset: base.spec().id.to_owned(),
-                            overrides: base.compute_sparse_override(&snap.overlay),
-                        });
-                    match serde_json::to_string_pretty(&export) {
-                        Ok(json_text) => {
-                            if let Err(err) = std::fs::write(&path, json_text) {
-                                self.log
-                                    .logger()
-                                    .warn(&format!("Failed to export overlay preset: {err}"));
-                            }
-                        }
-                        Err(err) => {
-                            self.log
-                                .logger()
-                                .warn(&format!("Failed to serialize overlay preset: {err}"));
-                        }
-                    }
-                }
-            }
-            HwViewAction::ResetOverlayDesignDefaults => {
-                let mut next_theme = self.state.overlay_appearance.theme;
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    let saved_opacity = cfg.overlay.background_opacity_percent;
-                    if let Some(active) = cfg.overlay.active_preset.clone() {
-                        if let Some(custom) = cfg
-                            .overlay
-                            .custom_presets
-                            .iter_mut()
-                            .find(|p| p.id == active)
-                        {
-                            custom.overrides = OverlayDesignOverride::default();
-                            if let Some(base) =
-                                preysense_overlay::OverlayDesignPreset::from_id(&custom.base_preset)
-                            {
-                                base.apply_with_override(&mut cfg.overlay, None, saved_opacity);
-                            }
-                        } else {
-                            cfg.overlay.preset_overrides.remove(&active);
-                            if let Some(base) =
-                                preysense_overlay::OverlayDesignPreset::from_id(&active)
-                            {
-                                base.apply_with_override(&mut cfg.overlay, None, saved_opacity);
-                            }
-                        }
-                    } else if let Some(base) = active_overlay_base(&cfg.overlay) {
-                        cfg.overlay.preset_overrides.remove(base.spec().id);
-                        base.apply_with_override(&mut cfg.overlay, None, saved_opacity);
-                    }
-                    cfg.overlay.normalize_slots();
-                    next_theme = cfg.overlay.theme;
-                });
-                self.state.overlay_appearance.theme = next_theme;
-                self.refresh_overlay_metrics();
-            }
             HwViewAction::UpdateSteamGridDbApiKey(raw_key) => {
                 let trimmed = raw_key.trim();
                 let opt = if trimmed.is_empty() {
@@ -10339,7 +10643,7 @@ impl AppRuntimeCore {
                         .warn(&format!("Failed to seal API key: {err}"));
                 }
             }
-            HwViewAction::LaunchGame(game_id) | HwViewAction::RetryGameLaunch(game_id) => {
+            HwViewAction::LaunchGame(game_id) => {
                 if !self.simulate_mode
                     && let Some(profile) = self
                         .store
@@ -10353,12 +10657,24 @@ impl AppRuntimeCore {
                     let tx = self.game_launch_tx.clone();
                     let wake = self.tray_hwnd_raw;
                     let logger = self.log.logger_arc();
+                    let matcher = Arc::clone(&self.game_matcher);
                     let spawned = std::thread::Builder::new()
                         .name("preysense-game-launch".to_owned())
                         .spawn(move || {
                             let mut launcher =
                                 GameLauncher::new(Win32GameProcessLauncher::with_logger(logger));
-                            let res = launcher.launch(&profile, None);
+                            let mut res = launcher.launch(&profile, None);
+                            // Explorer shell COM launches cannot return a PID directly; resolve
+                            // the spawned executable once off the UI thread so game sessions
+                            // attach immediately instead of waiting on a foreground event.
+                            if res.success && res.process_id.is_none() {
+                                res.process_id = crate::services::game_launch_watcher::find_replacement(
+                                    0,
+                                    &matcher,
+                                    &profile.id,
+                                )
+                                .map(|ev| ev.process_id);
+                            }
                             let _ = tx.send((profile.id, res));
                             crate::tray_host::post_tray_wake(wake);
                         });
@@ -10456,6 +10772,37 @@ impl AppRuntimeCore {
                         "Failed to save game configuration: {err}"
                     ));
                 } else {
+                    if self
+                        .game_session
+                        .active_profile()
+                        .is_some_and(|g| g.id == game_id)
+                        && let Some(profile) = self.store.read(|cfg| {
+                            cfg.games
+                                .profiles
+                                .iter()
+                                .find(|g| g.id == game_id)
+                                .cloned()
+                        })
+                    {
+                        let previous = self.current_game_tuning();
+                        let next = GameTuning::read(&profile);
+                        if self.apply_session_tuning(next, false) {
+                            self.game_session
+                                .update_active_profile(&config_profile_to_core(&profile));
+                            self.session_edit = None;
+                            if let Some(win) = &self.windows.quick_gaming {
+                                win.with_view_mut(|v| {
+                                    if let Some(t) = &mut v.tuning {
+                                        t.game_saved(next);
+                                    }
+                                });
+                                win.invalidate();
+                            }
+                            self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                        } else if let Some(prev) = previous {
+                            self.revert_game_edit(prev);
+                        }
+                    }
                     self.sync_game_watcher_lifecycle();
                     self.sync_open_window_snapshots(WindowSurfaceId::Games);
                     self.handle_hw_view_action(HwViewAction::CloseWindow(WindowSurfaceId::GameConfig));
@@ -10721,22 +11068,6 @@ impl AppRuntimeCore {
             HwViewAction::SetLightingBrightness { device, percent } => {
                 self.set_saved_lighting_brightness(device, percent);
             }
-            HwViewAction::SetZoneBrightness { zone, percent } => {
-                let clamped = u32::from(percent.min(100));
-                let idx = usize::from(zone.saturating_sub(1).min(3));
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    let list = cfg
-                        .lighting
-                        .keyboard
-                        .zone_brightness
-                        .get_or_insert_with(|| vec![100; 4]);
-                    if list.len() < 4 {
-                        list.resize(4, 100);
-                    }
-                    list[idx] = clamped;
-                });
-                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
-            }
             HwViewAction::SelectLightingEffect { device, effect_id } => {
                 let is_mode = effect_id.eq_ignore_ascii_case("mode")
                     || effect_id.eq_ignore_ascii_case("HW:Mode");
@@ -10922,12 +11253,6 @@ impl AppRuntimeCore {
                     cfg.lighting.keyboard.overlay_color_hex = hex;
                 });
                 self.submit_typing_overlay_style();
-            }
-            HwViewAction::SetSyncAllZones(sync) => {
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.lighting.keyboard.sync_zones = sync;
-                });
-                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
             }
             HwViewAction::SetSyncAllBarLeds(sync) => {
                 self.edit_lighting_device(LightingTargetDevice::LightBar, |entry, _, _| {
@@ -11204,24 +11529,8 @@ impl AppRuntimeCore {
                     let _ = host.submit(LightingHostCommand::SetDemoAudio(enabled));
                 }
             }
-            HwViewAction::CommitAnimationFrames => {
-                self.submit_lighting_device_from_config(LightingTargetDevice::Keyboard);
-            }
             HwViewAction::CommitAnimation { name, frames, play } => {
                 self.commit_saved_animation(name, frames, play);
-            }
-            HwViewAction::SaveLightingFavorites(favorites) => {
-                let doc_store =
-                    preysense_config::lighting_doc::LightingDocumentStore::beside_config(
-                        self.store.path(),
-                    );
-                let mut doc = doc_store.load().ok().flatten().unwrap_or_default();
-                doc.favorites = favorites;
-                if let Err(err) = doc_store.save(&doc) {
-                    self.log
-                        .logger()
-                        .warn(&format!("Failed to save lighting favorites: {err}"));
-                }
             }
             HwViewAction::SaveCustomSwatches(swatches) => {
                 let doc_store =
@@ -11238,37 +11547,6 @@ impl AppRuntimeCore {
                         .logger()
                         .warn(&format!("Failed to save custom lighting swatches: {err}"));
                 }
-            }
-            HwViewAction::RequestRenameAnimation {
-                index,
-                current_name,
-            } => {
-                let spec = CustomModalSpec {
-                    kind: ModalKind::Info,
-                    subtitle: "Rename Animation".to_owned(),
-                    message: String::new(),
-                    confirm_label: Some("Rename".to_owned()),
-                    secondary_label: None,
-                    show_cancel: true,
-                    is_destructive: false,
-                    input_value: Some(current_name),
-                    input_placeholder: Some("Animation name".to_owned()),
-                    ..CustomModalSpec::default()
-                };
-                self.active_modal = ActiveModalKind::RenameAnimation { index };
-                self.windows.close_surface(
-                    WindowSurfaceId::CustomModalDialog,
-                    &mut self.state.window_coordinator,
-                );
-                let theme = self.resolve_theme();
-                let mut modal_ctx =
-                    ViewContext::new(WindowSurfaceId::CustomModalDialog, theme, self.locale);
-                modal_ctx.reduced_motion = self.reduced_motion;
-                self.windows.custom_modal = Some(crate::views::common::NativeViewWindow::new(
-                    crate::views::CustomModalView::new(spec),
-                    modal_ctx,
-                ));
-                self.open_window(WindowSurfaceId::CustomModalDialog);
             }
             HwViewAction::ImportAnimation => {
                 let picked = if !self.simulate_mode {
@@ -11461,7 +11739,6 @@ impl AppRuntimeCore {
                 let _ = self.sync_telemetry_demand();
                 self.push_cached_telemetry_to_overlay();
                 self.sync_open_window_snapshots(WindowSurfaceId::Metrics);
-                self.sync_open_window_snapshots(WindowSurfaceId::OverlaySettings);
             }
         }
     }
@@ -11476,8 +11753,6 @@ impl AppRuntimeCore {
             let safe_without_hw = matches!(
                 action,
                 ViewAction::SetRunOnStartup(_)
-                    | ViewAction::SetStartMinimized(_)
-                    | ViewAction::SetMinimizeToTrayOnClose(_)
                     | ViewAction::SetDebugLogging(_)
                     | ViewAction::SetUpdateCheckFrequency(_)
                     | ViewAction::UpdateCancel
@@ -11680,12 +11955,10 @@ impl AppRuntimeCore {
         if tile == GpuModeTile::IgpuOnly
             && !bios_discrete
             && self.state.active_gpu_tile != Some(GpuModeTile::IgpuOnly)
+            && !self.simulate_mode
         {
-            // Open the confirmation modal immediately instead of blocking on WMI/NVAPI first;
-            // background validation still populates active-app warnings and guards against refusal.
-            self.open_igpu_only_confirm_dialog(None);
-            if !self.simulate_mode {
-                let _ = self.start_gpu_job(GpuJob::PrepareIgpuOnly);
+            if !self.start_gpu_job(GpuJob::PrepareIgpuOnly) {
+                self.gpu_switch_failed(tile);
             }
             return;
         }
@@ -11745,6 +12018,28 @@ impl AppRuntimeCore {
         spec
     }
 
+    fn show_custom_modal(&mut self, kind: ActiveModalKind, spec: CustomModalSpec) {
+        if kind != ActiveModalKind::RefreshRateConfirm
+            && self.active_modal == ActiveModalKind::RefreshRateConfirm
+            && self.refresh_confirm_deadline.is_some()
+        {
+            self.revert_pending_refresh_rate();
+        }
+        self.active_modal = kind;
+        self.windows.close_surface(
+            WindowSurfaceId::CustomModalDialog,
+            &mut self.state.window_coordinator,
+        );
+        let mut ctx = ViewContext::new(
+            WindowSurfaceId::CustomModalDialog,
+            self.resolve_theme(),
+            self.locale,
+        );
+        ctx.reduced_motion = self.reduced_motion;
+        self.windows.custom_modal = Some(NativeViewWindow::new(CustomModalView::new(spec), ctx));
+        self.open_window(WindowSurfaceId::CustomModalDialog);
+    }
+
     fn gpu_switch_failed(&mut self, tile: GpuModeTile) {
         if self.windows.is_visible(WindowSurfaceId::CustomModalDialog) {
             return;
@@ -11759,14 +12054,7 @@ impl AppRuntimeCore {
             show_cancel: false,
             ..CustomModalSpec::default()
         };
-        self.active_modal = ActiveModalKind::Generic;
-        let ctx = ViewContext::new(
-            WindowSurfaceId::CustomModalDialog,
-            self.resolve_theme(),
-            self.locale,
-        );
-        self.windows.custom_modal = Some(NativeViewWindow::new(CustomModalView::new(spec), ctx));
-        self.open_window(WindowSurfaceId::CustomModalDialog);
+        self.show_custom_modal(ActiveModalKind::Generic, spec);
     }
 
     fn open_igpu_only_confirm_dialog(&mut self, active_apps: Option<Vec<String>>) {
@@ -11782,18 +12070,7 @@ impl AppRuntimeCore {
             ..CustomModalSpec::default()
         };
         let spec = self.with_active_gpu_apps(spec, active_apps);
-        self.active_modal = ActiveModalKind::IgpuOnlyConfirm;
-        self.windows.close_surface(
-            WindowSurfaceId::CustomModalDialog,
-            &mut self.state.window_coordinator,
-        );
-        let ctx = ViewContext::new(
-            WindowSurfaceId::CustomModalDialog,
-            self.resolve_theme(),
-            self.locale,
-        );
-        self.windows.custom_modal = Some(NativeViewWindow::new(CustomModalView::new(spec), ctx));
-        self.open_window(WindowSurfaceId::CustomModalDialog);
+        self.show_custom_modal(ActiveModalKind::IgpuOnlyConfirm, spec);
     }
 
     fn apply_gpu_mode_tile_immediate(&mut self, tile: GpuModeTile) -> Option<CommandOutcome> {
@@ -11841,18 +12118,7 @@ impl AppRuntimeCore {
             ..CustomModalSpec::default()
         };
         let spec = self.with_active_gpu_apps(spec, active_apps);
-        self.active_modal = ActiveModalKind::GpuModeRebootConfirm(tile);
-        self.windows.close_surface(
-            WindowSurfaceId::CustomModalDialog,
-            &mut self.state.window_coordinator,
-        );
-        let ctx = ViewContext::new(
-            WindowSurfaceId::CustomModalDialog,
-            self.resolve_theme(),
-            self.locale,
-        );
-        self.windows.custom_modal = Some(NativeViewWindow::new(CustomModalView::new(spec), ctx));
-        self.open_window(WindowSurfaceId::CustomModalDialog);
+        self.show_custom_modal(ActiveModalKind::GpuModeRebootConfirm(tile), spec);
     }
 
     fn restart_to_apply_gpu_mode(&mut self) {
@@ -11887,18 +12153,51 @@ impl AppRuntimeCore {
             is_destructive: false,
             ..CustomModalSpec::default()
         };
-        self.active_modal = ActiveModalKind::RefreshRateConfirm;
-        self.windows.close_surface(
-            WindowSurfaceId::CustomModalDialog,
-            &mut self.state.window_coordinator,
-        );
-        let ctx = ViewContext::new(
-            WindowSurfaceId::CustomModalDialog,
-            self.resolve_theme(),
-            self.locale,
-        );
-        self.windows.custom_modal = Some(NativeViewWindow::new(CustomModalView::new(spec), ctx));
-        self.open_window(WindowSurfaceId::CustomModalDialog);
+        self.show_custom_modal(ActiveModalKind::RefreshRateConfirm, spec);
+    }
+
+    fn execute_battery_calibration(&mut self, enable: bool) {
+        if let HardwareBackendSlot::Production {
+            runtime,
+            events,
+            identity_loaded,
+        } = &mut self.backend
+        {
+            HardwareBackendSlot::ensure_production_identity(
+                &self.store,
+                runtime,
+                events,
+                identity_loaded,
+            );
+            self.pending_battery_calibration = Some(enable);
+            let id = RequestId(self.next_request_id);
+            self.next_request_id = self.next_request_id.wrapping_add(1);
+            self.battery_write_rx.push(runtime.transaction(move |rt| {
+                let resp = rt.handle_command(CommandEnvelope {
+                    request_id: id,
+                    expected_generation: Some(rt.coordinator().state().generation),
+                    supersede_key: Some("battery_cal".into()),
+                    command: HardwareCommand::SetBatteryCalibration(enable),
+                });
+                let res = if matches!(resp.outcome, CommandOutcome::Applied | CommandOutcome::NoOp)
+                {
+                    Ok(ControlWriteOutcome::Done)
+                } else {
+                    Err(format!("{:?}", resp.outcome))
+                };
+                (BatteryWriteKind::Calibration(enable), res)
+            }));
+        } else {
+            let outcome = self.send_command(
+                HardwareCommand::SetBatteryCalibration(enable),
+                Some("battery_cal"),
+            );
+            if matches!(outcome, Some(CommandOutcome::Applied | CommandOutcome::NoOp)) {
+                self.battery_calibration_active = enable;
+            }
+            self.refresh_battery_calibration_cache();
+            self.sync_open_window_snapshots(WindowSurfaceId::Battery);
+        }
     }
 
     fn keep_pending_refresh_rate(&mut self) {
@@ -11998,6 +12297,7 @@ impl AppRuntimeCore {
             .store(self.session_policy_gen, Ordering::Release);
         self.startup_query.finish_no_drain();
         self.epo_query.finish_no_drain();
+        self.epo_action_query.finish_no_drain();
         self.boot_query.finish_no_drain();
         if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
             runtime.stop();
@@ -12600,7 +12900,15 @@ mod tests {
         );
         assert_eq!(target, PowerMode::Quiet);
         for outcome in [CommandOutcome::Rejected, CommandOutcome::Applied] {
-            core.finish_manual_mode(target, PowerSourceKind::Ac, Some(outcome), 0, None, previous);
+            core.finish_manual_mode_inner(
+                target,
+                PowerSourceKind::Ac,
+                Some(outcome),
+                0,
+                None,
+                previous,
+                false,
+            );
             if outcome == CommandOutcome::Rejected {
                 assert_eq!(core.mode_key_previous_mode, Some(PowerMode::Quiet));
             }
@@ -12695,9 +13003,9 @@ mod tests {
     fn unavailable_mode_cannot_be_saved_or_dispatched_by_shortcut() {
         let (mut core, dir) = simulated_test_core("mode_mask");
         core.supported_modes = vec![PowerMode::Quiet, PowerMode::Balanced];
-        core.open_window(WindowSurfaceId::Settings);
-        core.windows.settings.as_ref().unwrap().with_view(|view| {
-            assert_eq!(view.snapshot.available_modes, core.supported_modes);
+        core.open_window(WindowSurfaceId::Battery);
+        core.windows.battery.as_ref().unwrap().with_view(|view| {
+            assert_eq!(view.snapshot.available_battery_modes, core.supported_modes);
             assert_eq!(view.snapshot.battery_default_mode, PowerMode::Quiet);
         });
         let before = core.store.read(|cfg| cfg.session.battery_power_mode);
@@ -12754,22 +13062,24 @@ mod tests {
             log_dir: Some(dir.clone()),
         };
         let mut core = AppRuntimeCore::open(&opts).expect("open core");
-        core.open_window(WindowSurfaceId::Settings);
+        core.open_window(WindowSurfaceId::Battery);
         let assert_modes = |core: &AppRuntimeCore, ac: PowerMode, battery: PowerMode| {
             core.store.read(|cfg| {
                 assert_eq!(cfg.session.ac_power_mode, ac.to_wmi_byte());
                 assert_eq!(cfg.session.battery_power_mode, battery.to_wmi_byte());
             });
-            core.windows.settings.as_ref().unwrap().with_view(|v| {
-                assert_eq!(v.snapshot.ac_default_mode, ac);
+            core.windows.battery.as_ref().unwrap().with_view(|v| {
                 assert_eq!(v.snapshot.battery_default_mode, battery);
             });
         };
 
         core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Quiet));
         assert_modes(&core, PowerMode::Quiet, PowerMode::Eco);
+        // SelectPerformanceMode in Tuning only updates UI selection, never switches hardware.
         core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(PowerMode::Performance));
         assert_modes(&core, PowerMode::Quiet, PowerMode::Eco);
+        assert_eq!(core.tuning_selected_mode, Some(PowerMode::Performance));
+        core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Performance));
         core.poll_pending_power_mode(core.state.mode_scheduler.cooldown_deadline_ms().unwrap());
         assert_modes(&core, PowerMode::Performance, PowerMode::Eco);
         core.handle_tray_event(TrayEvent::ModeKeyPressed);
@@ -12886,17 +13196,25 @@ mod tests {
         assert!(!core.handle_tray_event(TrayEvent::ModeKeyPressed));
         assert_eq!(core.state.active_mode, PowerMode::Turbo);
 
-        // Independent PL1/PL2 tuning action routes cleanly without clamping PL2 >= PL1
-        // (mode switch to Balanced is queued safely by ManualModeScheduler cooldown).
-        core.handle_hw_view_action(HwViewAction::ApplyTuningProfile {
+        // Independent PL1/PL2 tuning action saves cleanly without clamping PL2 >= PL1,
+        // and switching to Balanced (after ManualModeScheduler cooldown) applies the saved profile.
+        core.handle_hw_view_action(HwViewAction::SaveTuningProfile {
             mode: PowerMode::Balanced,
-            processor_policy: Some(Overrides::default()),
+            apply_windows_power_mode: false,
+            windows_power_mode: 1,
+            apply_cpu_boost: false,
+            cpu_boost_mode: None,
+            apply_cpu_limits: true,
             pl1_watts: Some(120),
             pl2_watts: Some(60),
             tau_seconds: Some(4),
+            apply_cpu_processor_policy: false,
+            p_core_max_mhz: None,
+            e_core_max_mhz: None,
+            apply_gpu_limits: true,
             gpu_power_cap_watts: Some(115),
-            gpu_mode_tile: preysense_contracts::GpuModeTile::Auto,
         });
+        assert!(!core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Balanced)));
         if let Some(at) = core.state.mode_scheduler.cooldown_deadline_ms() {
             core.poll_pending_power_mode(at);
         }
@@ -13057,7 +13375,19 @@ mod tests {
         });
         assert!(core.game_session.is_active());
         assert_eq!(core.state.active_mode, PowerMode::Turbo);
+        // Physical Mode key switches mode during active game and updates the game profile;
+        // explicit dashboard click remains ignored while the game session is active.
         core.handle_tray_event(TrayEvent::ModeKeyPressed);
+        let hotkey_mode = core.state.active_mode;
+        assert_eq!(
+            core.store.read(|cfg| cfg.games.profiles[0].power_mode),
+            hotkey_mode.to_wmi_byte()
+        );
+        // Restore Turbo via Predator chord so subsequent PL1/PL2 assertions match Turbo baseline.
+        core.handle_tray_event(TrayEvent::PredatorChord(HotkeyAction::Turbo));
+        if let Some(at) = core.state.mode_scheduler.cooldown_deadline_ms() {
+            core.poll_pending_power_mode(at);
+        }
         core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Quiet));
         core.persist_state();
         assert_eq!(core.state.active_mode, PowerMode::Turbo);
@@ -13258,7 +13588,6 @@ mod tests {
             e_core_max_mhz: Some(3600),
             apply_gpu_limits: true,
             gpu_power_cap_watts: Some(115),
-            gpu_mode_tile: preysense_contracts::GpuModeTile::Auto,
         });
         let turbo_tuning = core.store.snapshot().profiles.turbo.tuning.clone();
         assert_eq!(turbo_tuning.cpu_pl1_watts, SparseOverride::Value(250));
@@ -13456,7 +13785,7 @@ mod tests {
             DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
         };
         use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
-            GetClientRect, SendMessageW, WM_PRINTCLIENT,
+            GetClientRect, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, WM_PRINTCLIENT,
         };
 
         let _ = enable_per_monitor_v2_dpi_awareness();
@@ -13563,6 +13892,25 @@ mod tests {
                     dump_hwnd(h, name);
                 }
             }
+            // Also capture minimum supported width (`min_width_dip = 720`).
+            if let Some(h) = win.hwnd() {
+                let mut cr = RECT::default();
+                // SAFETY: Valid HWND and stack RECT; resizes proportionally from 996 -> 720 DIP.
+                unsafe {
+                    let _ = GetClientRect(h, &mut cr);
+                    let def_w_px = (cr.right - cr.left).max(1);
+                    let min_w_px = ((def_w_px as f32) * (720.0 / 996.0)).round() as i32;
+                    let cur_h = (cr.bottom - cr.top).max(1);
+                    let _ = SetWindowPos(h, None, 0, 0, min_w_px, cur_h, SWP_NOMOVE | SWP_NOZORDER);
+                }
+                dump_hwnd(h, "Fans-Custom-Min");
+                // SAFETY: Valid HWND and stack RECT; restores original default width.
+                unsafe {
+                    let def_w_px = (cr.right - cr.left).max(1);
+                    let cur_h = (cr.bottom - cr.top).max(1);
+                    let _ = SetWindowPos(h, None, 0, 0, def_w_px, cur_h, SWP_NOMOVE | SWP_NOZORDER);
+                }
+            }
             win.with_view_mut(|v| {
                 v.tuning.tuning_settings_expanded = true;
             });
@@ -13595,6 +13943,13 @@ mod tests {
         }
         core.handle_hw_view_action(HwViewAction::CloseWindow(
             WindowSurfaceId::NativeEcStageEditor,
+        ));
+        core.open_window(WindowSurfaceId::TuningSettings);
+        if let Some(h) = core.windows.tuning_settings.as_ref().and_then(|w| w.hwnd()) {
+            dump_hwnd(h, "TuningSettings-Window");
+        }
+        core.handle_hw_view_action(HwViewAction::CloseWindow(
+            WindowSurfaceId::TuningSettings,
         ));
         if let Some(win) = core.windows.mode_settings.as_ref() {
             use preysense_contracts::FanControlMode;
@@ -13700,15 +14055,6 @@ mod tests {
             dump_hwnd(win.hwnd().expect("quick gaming handle"), name);
             core.handle_tray_event(TrayEvent::PredatorChord(HotkeyAction::Games));
             assert!(!core.windows.is_visible(WindowSurfaceId::QuickGaming));
-        }
-        core.open_window(WindowSurfaceId::OverlaySettings);
-        if let Some(h) = core
-            .windows
-            .overlay_settings
-            .as_ref()
-            .and_then(|w| w.hwnd())
-        {
-            dump_hwnd(h, "Overlay-Settings");
         }
         core.open_window(WindowSurfaceId::Settings);
         if let Some(h) = core.windows.settings.as_ref().and_then(|w| w.hwnd()) {
@@ -14332,15 +14678,20 @@ mod tests {
         core.state.active_gpu_tile = Some(GpuModeTile::Auto);
         core.refresh_gpu_capabilities();
 
-        // iGPU Only asks first, cancelling keeps the NVIDIA GPU, and confirming needs no restart.
+        // In simulate mode (no active NVIDIA apps), iGPU Only switches directly just like
+        // production does when `detect_active_nvidia_apps` returns empty.
         core.request_gpu_mode_tile(GpuModeTile::IgpuOnly);
+        assert_eq!(core.active_modal, ActiveModalKind::Generic);
+        assert_eq!(core.state.active_gpu_tile, Some(GpuModeTile::IgpuOnly));
+        // When active NVIDIA apps are present, the confirm dialog still opens and cancel keeps Auto.
+        core.state.active_gpu_tile = Some(GpuModeTile::Auto);
+        core.refresh_gpu_capabilities();
+        core.open_igpu_only_confirm_dialog(Some(vec!["game.exe".to_owned()]));
         assert_eq!(core.active_modal, ActiveModalKind::IgpuOnlyConfirm);
-        assert_eq!(core.state.active_gpu_tile, Some(GpuModeTile::Auto));
         core.handle_view_action(ViewAction::ModalCancel);
         assert_eq!(core.active_modal, ActiveModalKind::Generic);
         assert_eq!(core.state.active_gpu_tile, Some(GpuModeTile::Auto));
         core.request_gpu_mode_tile(GpuModeTile::IgpuOnly);
-        core.handle_view_action(ViewAction::ModalConfirm);
         assert_eq!(core.active_modal, ActiveModalKind::Generic);
         assert_eq!(core.state.active_gpu_tile, Some(GpuModeTile::IgpuOnly));
         core.request_gpu_mode_tile(GpuModeTile::IgpuOnly);
@@ -14359,6 +14710,91 @@ mod tests {
         assert_eq!(core.refresh_confirm_deadline, None);
         assert_ne!(core.active_modal, ActiveModalKind::RefreshRateConfirm);
 
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn usb_c_pd_switches_to_battery_mode_preserves_ac_mode_and_restores_on_barrel_ac() {
+        let (mut core, dir) = simulated_test_core("usb_c_pd_mode_gating");
+        core.state.power_source = PowerSourceKind::Ac;
+        core.last_power_source_for_mode = PowerSourceKind::Ac;
+        core.store
+            .update(|cfg| cfg.session.battery_power_mode = PowerMode::Eco.to_wmi_byte())
+            .expect("battery mode");
+        core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Turbo));
+        assert_eq!(core.state.active_mode, PowerMode::Turbo);
+
+        core.apply_power_inlet_summary(Some((true, Some(100))));
+        assert!(core.usb_c_pd_active);
+        assert_eq!(core.usb_c_pd_watts, Some(100));
+        assert_eq!(core.live_mode_power_source(), PowerSourceKind::Battery);
+        assert_eq!(core.state.active_mode, PowerMode::Eco);
+        // Selecting a battery-allowed mode while physically on USB-C PD applies cleanly.
+        core.handle_view_action(ViewAction::SetBatteryDefaultMode(PowerMode::Quiet));
+        assert_eq!(core.state.active_mode, PowerMode::Quiet);
+        assert_eq!(
+            core.store.read(|cfg| cfg.session.ac_power_mode),
+            PowerMode::Turbo.to_wmi_byte()
+        );
+        let dash_snap = build_dashboard_snapshot(
+            &core.state,
+            &core.supported_modes,
+            core.last_gpu_capabilities.as_ref(),
+            None,
+            None,
+            None,
+            DashboardSnapshotFlags {
+                auto_refresh_enabled: false,
+                usb_c_pd_active: core.usb_c_pd_active,
+                battery_is_charging: None,
+                battery_is_discharging: None,
+            },
+        );
+        assert!(!dash_snap.available_modes.contains(&PowerMode::Performance));
+        assert!(!dash_snap.available_modes.contains(&PowerMode::Turbo));
+        assert_eq!(dash_snap.power_source, PowerSourceKind::Ac);
+        assert!(dash_snap.usb_c_pd_active);
+
+        // Returning to barrel AC restores the saved AC mode and clears USB-C PD state.
+        core.apply_power_inlet_summary(Some((false, None)));
+        assert!(!core.usb_c_pd_active);
+        assert_eq!(core.usb_c_pd_watts, None);
+        assert_eq!(core.live_mode_power_source(), PowerSourceKind::Ac);
+        assert_eq!(core.state.active_mode, PowerMode::Turbo);
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_inlet_probe_waits_on_startup_and_holds_battery_without_ac_bounce() {
+        let (mut core, dir) = simulated_test_core("pending_inlet_probe_hold");
+        core.simulate_mode = false;
+        core.ac_inlet = AcInletState::Unknown;
+        let (_tx, rx) = std::sync::mpsc::channel();
+        core.power_inlet_probe_rx = Some(rx);
+        // On startup (no prior source established), wait for the inlet probe instead of
+        // switching to Eco mode and its lighting on barrel AC.
+        core.last_power_source_for_mode = PowerSourceKind::Unknown;
+        assert_eq!(
+            core.mode_power_source_for(PowerSourceKind::Ac),
+            PowerSourceKind::Unknown
+        );
+        // After transitioning from Battery, hold at Battery until the inlet probe confirms
+        // Barrel vs USB-C PD instead of bouncing Battery -> AC -> USB-C PD.
+        core.last_power_source_for_mode = PowerSourceKind::Battery;
+        assert_eq!(
+            core.mode_power_source_for(PowerSourceKind::Ac),
+            PowerSourceKind::Battery
+        );
+        // Once the probe confirms barrel AC, mode selection transitions to AC.
+        core.power_inlet_probe_rx = None;
+        core.ac_inlet = AcInletState::Barrel;
+        assert_eq!(
+            core.mode_power_source_for(PowerSourceKind::Ac),
+            PowerSourceKind::Ac
+        );
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
@@ -14774,10 +15210,10 @@ mod tests {
     }
 
     #[test]
-    fn mica_alt_survives_theme_changes_and_restart() {
-        let (mut core, dir) = simulated_test_core("mica_alt");
+    fn acrylic_backdrop_survives_theme_changes_and_restart() {
+        let (mut core, dir) = simulated_test_core("acrylic_backdrop");
         core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Glass));
-        core.handle_view_action(ViewAction::SetBackdropMode(BackdropMode::MicaAlt));
+        core.handle_view_action(ViewAction::SetBackdropMode(BackdropMode::GlassAcrylic));
         core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Dusk));
         core.shutdown();
         drop(core);
@@ -14785,7 +15221,7 @@ mod tests {
         let mut core = open_simulated_core(&dir);
         assert_eq!(core.state.theme, ApplicationTheme::Dusk);
         core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Glass));
-        assert_eq!(core.preferred_backdrop, BackdropMode::MicaAlt);
+        assert_eq!(core.preferred_backdrop, BackdropMode::GlassAcrylic);
         core.shutdown();
         let _ = fs::remove_dir_all(dir);
     }
@@ -14850,6 +15286,161 @@ mod tests {
                 .read(|cfg| cfg.profiles.mode("Balanced").fan.control_mode),
             FanControlMode::Max
         );
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tuning_dropdown_is_ui_only_and_save_applies_only_for_active_mode() {
+        use preysense_contracts::{FanControlMethod, FanControlMode};
+        let (mut core, dir) = simulated_test_core("tuning_dropdown_ui_only");
+        core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Balanced));
+        let active_pl1 = core.backend.simulator().unwrap().cpu_pl1_watts;
+        let active_pl2 = core.backend.simulator().unwrap().cpu_pl2_watts;
+        let active_fan = core.backend.simulator().unwrap().fan_mode;
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+
+        // Opening ModeSettings starts on the active mode.
+        core.open_window(WindowSurfaceId::ModeSettings);
+        assert_eq!(core.tuning_selected_mode, None);
+        let pane_modes = |core: &AppRuntimeCore| {
+            core.windows
+                .mode_settings
+                .as_ref()
+                .expect("workspace")
+                .with_view(|v| (v.selected_mode(), v.tuning.selected_mode, v.fans.selected_mode))
+        };
+        assert_eq!(
+            pane_modes(&core),
+            (PowerMode::Balanced, PowerMode::Balanced, PowerMode::Balanced)
+        );
+
+        // Selecting an inactive mode updates BOTH panes in UI without changing hardware mode.
+        core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(PowerMode::Performance));
+        assert_eq!(core.tuning_selected_mode, Some(PowerMode::Performance));
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        assert_eq!(core.backend.simulator().unwrap().power_mode, PowerMode::Balanced);
+        assert_eq!(
+            pane_modes(&core),
+            (
+                PowerMode::Performance,
+                PowerMode::Performance,
+                PowerMode::Performance
+            )
+        );
+
+        // Saving tuning for the inactive mode persists without switching or applying.
+        core.handle_hw_view_action(HwViewAction::SaveTuningProfile {
+            mode: PowerMode::Performance,
+            apply_windows_power_mode: false,
+            windows_power_mode: 1,
+            apply_cpu_boost: false,
+            cpu_boost_mode: None,
+            apply_cpu_limits: true,
+            pl1_watts: Some(110),
+            pl2_watts: Some(135),
+            tau_seconds: Some(8),
+            apply_cpu_processor_policy: false,
+            p_core_max_mhz: None,
+            e_core_max_mhz: None,
+            apply_gpu_limits: true,
+            gpu_power_cap_watts: Some(120),
+        });
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        {
+            let sim = core.backend.simulator().unwrap();
+            assert_eq!(sim.power_mode, PowerMode::Balanced);
+            assert_eq!((sim.cpu_pl1_watts, sim.cpu_pl2_watts), (active_pl1, active_pl2));
+            assert_eq!(sim.gpu_power_cap_watts, None);
+        }
+        let perf_tuning = core.store.snapshot().profiles.performance.tuning.clone();
+        assert_eq!(perf_tuning.cpu_pl1_watts, SparseOverride::Value(110));
+        assert_eq!(perf_tuning.gpu_power_cap_watts, SparseOverride::Value(120));
+
+        // Selecting fan mode, saving fan, and resetting fan for the inactive mode only persist.
+        core.handle_hw_view_action(HwViewAction::SelectFanMode(FanControlMode::Max));
+        assert_eq!(
+            core.store.snapshot().profiles.performance.fan.control_mode,
+            FanControlMode::Max
+        );
+        assert_eq!(core.backend.simulator().unwrap().fan_mode, active_fan);
+        assert_eq!(
+            pane_modes(&core),
+            (
+                PowerMode::Performance,
+                PowerMode::Performance,
+                PowerMode::Performance
+            )
+        );
+        let _ = core.store.update(|cfg| cfg.profiles.hysteresis_celsius = 6);
+        core.handle_hw_view_action(HwViewAction::SaveFanProfile {
+            mode: PowerMode::Performance,
+            fan_mode: FanControlMode::Max,
+            method: FanControlMethod::Software,
+            cpu_boost_pct: 80,
+            gpu_boost_pct: 80,
+            cpu_curve: vec![],
+            gpu_curve: vec![],
+            native_stages: None,
+            hysteresis_c: 3,
+            response_level: 1,
+        });
+        assert_eq!(core.store.snapshot().profiles.hysteresis_celsius, 6);
+        assert_eq!(core.backend.simulator().unwrap().fan_mode, active_fan);
+        core.handle_hw_view_action(HwViewAction::ResetFanProfile(PowerMode::Performance));
+        assert_eq!(
+            core.store.snapshot().profiles.performance.fan.control_mode,
+            FanControlMode::Auto
+        );
+        assert_eq!(core.backend.simulator().unwrap().fan_mode, active_fan);
+
+        // Unsaved Custom fan tab survives a same-mode snapshot refresh.
+        core.windows.mode_settings.as_ref().unwrap().with_view_mut(|v| {
+            v.fans.select_fan_mode(FanControlMode::Custom);
+        });
+        core.sync_open_window_snapshots(WindowSurfaceId::FanCurve);
+        assert_eq!(
+            core.windows.mode_settings.as_ref().unwrap().with_view(|v| v.fans.fan_mode),
+            FanControlMode::Custom
+        );
+
+        // Selecting the active mode clears tuning_selected_mode; saving applies and persists.
+        core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(PowerMode::Balanced));
+        assert_eq!(core.tuning_selected_mode, None);
+        core.handle_hw_view_action(HwViewAction::SaveTuningProfile {
+            mode: PowerMode::Balanced,
+            apply_windows_power_mode: false,
+            windows_power_mode: 1,
+            apply_cpu_boost: false,
+            cpu_boost_mode: None,
+            apply_cpu_limits: true,
+            pl1_watts: Some(75),
+            pl2_watts: Some(95),
+            tau_seconds: Some(6),
+            apply_cpu_processor_policy: false,
+            p_core_max_mhz: None,
+            e_core_max_mhz: None,
+            apply_gpu_limits: true,
+            gpu_power_cap_watts: Some(90),
+        });
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        {
+            let sim = core.backend.simulator().unwrap();
+            assert_eq!(sim.power_mode, PowerMode::Balanced);
+            assert_eq!((sim.cpu_pl1_watts, sim.cpu_pl2_watts), (75, 95));
+            assert_eq!(sim.gpu_power_cap_watts, Some(90));
+        }
+
+        // Reopening ModeSettings after selecting an inactive mode resets back to active_mode.
+        core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(PowerMode::Eco));
+        core.handle_hw_view_action(HwViewAction::CloseWindow(WindowSurfaceId::ModeSettings));
+        core.open_window(WindowSurfaceId::ModeSettings);
+        assert_eq!(core.tuning_selected_mode, None);
+        assert_eq!(
+            pane_modes(&core),
+            (PowerMode::Balanced, PowerMode::Balanced, PowerMode::Balanced)
+        );
+
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
@@ -15068,7 +15659,12 @@ mod tests {
         assert_eq!((sim.cpu_pl1_watts, sim.cpu_pl2_watts), (90, 140));
         assert_eq!(sim.gpu_power_cap_watts, Some(100));
 
+        // Tuning dropdown selection is UI-only; hardware mode changes come from SetPowerMode.
         core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(PowerMode::Balanced));
+        assert_eq!(core.state.active_mode, PowerMode::Performance);
+        assert_eq!(core.tuning_selected_mode, Some(PowerMode::Balanced));
+
+        core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Balanced));
         core.poll_pending_power_mode(core.state.mode_scheduler.cooldown_deadline_ms().unwrap());
         assert_eq!(core.state.active_mode, PowerMode::Balanced);
         assert_eq!(
@@ -15077,7 +15673,7 @@ mod tests {
         );
         assert!(!core.mode_gpu_cap_applied);
 
-        core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(PowerMode::Performance));
+        core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Performance));
         core.poll_pending_power_mode(core.state.mode_scheduler.cooldown_deadline_ms().unwrap());
         assert_eq!(
             core.backend.simulator().expect("sim").gpu_power_cap_watts,
@@ -15186,6 +15782,7 @@ mod tests {
                 thermal: Some(thermal),
                 gpu_range: None,
             },
+            None,
         ))
         .unwrap();
         core.tuning_probe_rx = Some(rx);
@@ -15203,6 +15800,7 @@ mod tests {
                 thermal: None,
                 gpu_range: Some((60, 115)),
             },
+            None,
         ))
         .unwrap();
         core.tuning_probe_rx = Some(rx);
@@ -15364,14 +15962,14 @@ mod tests {
         core.store
             .update(|cfg| cfg.battery.charge_limit_enabled = false)
             .expect("seed false");
-        core.open_window(WindowSurfaceId::Settings);
+        core.open_window(WindowSurfaceId::Battery);
 
         // User flips ON (gen 1), then rapidly flips OFF (gen 2).
         core.charge_limit_gen = 2;
         core.pending_charge_limit = Some(false);
-        core.sync_open_window_snapshots(WindowSurfaceId::Settings);
-        core.windows.settings.as_ref().unwrap().with_view(|v| {
-            assert!(!v.snapshot.battery_charge_limit_enabled);
+        core.sync_open_window_snapshots(WindowSurfaceId::Battery);
+        core.windows.battery.as_ref().unwrap().with_view(|v| {
+            assert!(!v.snapshot.charge_limit_enabled);
         });
 
         // Stale gen 1 completion claiming ON must be ignored.

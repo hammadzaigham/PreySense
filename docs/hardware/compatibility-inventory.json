@@ -185,17 +185,17 @@
       "ec_sha256": "bb34114fb735f13d3e445930c992465a7f8264429359b873e143f0e8b1571d43",
       "eram_base": "0xFE708500",
       "erm4_base": "0xFE708400",
-      "fan_table_layout": "20 ROM slots at 0x1013C, each 12 x 10 bytes copied to 0x0800. Read only.",
-      "cooling_groups_and_selectors": "0x054E & 3, FANM 0x0554, loaded slot 0x016F, Balanced first",
+      "fan_table_layout": "20 ROM slots at 0x1013C, each 12 x 10 bytes copied to live EC XRAM 0x0800..0x0877 by loader 0x10AE5 (FANM 0x0554 -> slot 0x016F); writable 12 x 10 native table with full 120-byte readback and rollback",
+      "cooling_groups_and_selectors": "0x054E & 3, FANM 0x0554, loaded slot 0x016F, CPU cursor 0x0555 (0..11), GPU cursor 0x054F (0..11), Balanced first",
       "direct_ec_boost": "Applied EFN 0x0549/0x054A with Custom flags, mode and selector readback",
-      "software_fan_control": "Above-factory Software RPM curves using independent EC boost requests",
-      "firmware_fan_control": "Table editing gated",
-      "telemetry_registers": "WMI GetGamingSysInfo",
-      "actp_status": "unverified",
-      "charging_gpu_display_lighting": "Sunrex 05AF:666A FF02 per-key keyboard, Darfon 0D62:BA51 FF01 3-segment Cover Logo, WMI GetGamingLED rear 7-LED lightbar, and WMI SetGamingLEDColor/SetGamingLEDBehavior Base Logo; DDS MUX + BatteryControl supported",
-      "qualification_status": "firmware_qualified_direct_factory_boost",
+      "software_fan_control": "Native 0x0800..0x0877 Software RPM curves (0..5810 CPU / 0..5950 GPU) + direct EC boost",
+      "firmware_fan_control": "Firmware 12-stage native EC XRAM table (0x0800..0x0877) qualified from ZGWB-E EC 1.05 disassembly with 120-byte readback and restoration",
+      "telemetry_registers": "ERAM 0xFE708500 + EC2I 0x5570 + WMI GetGamingSysInfo",
+      "actp_status": "firmware_qualified_0xFE70856D (180/230/330 W via ZGWB-E 0x10128[0x07..0x09], 0x17560..0x175D4 nominal dispatch, factory 330 W 0x09 / XRAM 0x05DE=8064, EUBC 0x0B4D=0x03 barrel staging verified live on Issue #202)",
+      "charging_gpu_display_lighting": "330W barrel adapter + Sunrex 05AF:666A FF02 per-key keyboard, Darfon 0D62:BA51 FF01 3-segment Cover Logo, WMI GetGamingLED rear 7-LED lightbar, and WMI SetGamingLEDColor/SetGamingLEDBehavior Base Logo; DDS MUX + BatteryControl supported",
+      "qualification_status": "firmware_qualified_native_fans_and_actp",
       "blockers": [
-        "Separate CPU/GPU stage cursors require independent table update and rollback ordering."
+        "Physical write/restore verification on live PH16-72 hardware pending."
       ]
     },
     {

@@ -450,6 +450,12 @@ impl NativeFanTableLayout {
             .contains(NativeFanControlMethods::DIRECT_EC_BOOST)
     }
 
+    /// True when the EC's direct-boost arithmetic truncates `(max - baseline) / 100`
+    /// before multiplying by percent (ZGWB-E EC 1.05 and read-only boost-only layouts).
+    pub fn uses_integer_boost_math(&self) -> bool {
+        self.uses_factory_boost() || self.layout_id == "PH16-72-ZGWB-E"
+    }
+
     pub const fn is_live_write_supported(&self) -> bool {
         matches!(
             self.write_capability,
@@ -658,6 +664,7 @@ impl NativeFanTableLayout {
     }
 
     pub const fn etron() -> Self {
+        let base = Self::discovery();
         Self {
             layout_id: "PH16-72-ZGWB-E",
             model_family: "Predator PH16-72 (ZGWB-E EC 1.05)",
@@ -668,31 +675,19 @@ impl NativeFanTableLayout {
             stage_coupling: NativeStageCoupling::IndependentCpuGpu,
             has_filter_flag: false,
             has_terminal_custom_ceiling: true,
-            writable_record_count: 0,
-            lead_in_target_editable: false,
-            supported_control_methods: NativeFanControlMethods::DIRECT_EC_BOOST,
-            write_capability: NativeWriteCapability::OfflineReadOnly,
-            restoration_capability: NativeRestorationCapability::Unverified,
-            lead_in_permissions: readonly_etron_permissions(NativeStageRole::LeadIn),
-            normal_permissions: readonly_etron_permissions(NativeStageRole::Normal),
-            terminal_permissions: readonly_etron_permissions(NativeStageRole::Terminal),
+            writable_record_count: 12,
+            lead_in_target_editable: true,
+            supported_control_methods: NativeFanControlMethods(
+                NativeFanControlMethods::DIRECT_EC_BOOST.0
+                    | NativeFanControlMethods::NATIVE_EC_FAN_TABLE.0
+                    | NativeFanControlMethods::OFFLINE_TABLE_COMPILATION.0,
+            ),
+            write_capability: NativeWriteCapability::FactoryQualifiedRpmTargets,
+            restoration_capability: NativeRestorationCapability::VerifiedXramAndModeRestore,
+            lead_in_permissions: base.lead_in_permissions,
+            normal_permissions: base.normal_permissions,
+            terminal_permissions: base.terminal_permissions,
         }
-    }
-}
-
-const fn readonly_etron_permissions(role: NativeStageRole) -> NativeStageFieldPermissions {
-    NativeStageFieldPermissions {
-        role,
-        cpu_rise: NativeFieldAccess::Protected,
-        cpu_fall: NativeFieldAccess::Protected,
-        gpu_rise: NativeFieldAccess::Protected,
-        gpu_fall: NativeFieldAccess::Protected,
-        cpu_target_rpm: NativeFieldAccess::Protected,
-        gpu_target_rpm: NativeFieldAccess::Protected,
-        transition_counter: NativeFieldAccess::Protected,
-        filter_flag: NativeFieldAccess::Unavailable,
-        is_terminal_custom_ceiling: matches!(role, NativeStageRole::Terminal),
-        is_reachable_in_normal_cooling: true,
     }
 }
 
@@ -815,7 +810,7 @@ impl FactoryFanTable {
         let pct = percent.clamp(0, 100);
         let baseline = self.factory_target_rpm(stage, gpu);
         let maximum = self.max_rpm(gpu);
-        if self.layout.uses_factory_boost() {
+        if self.layout.uses_integer_boost_math() {
             baseline + (maximum - baseline) / 100 * pct
         } else {
             baseline + round_away_from_zero((maximum - baseline) as f64 * pct as f64 / 100.0)
@@ -826,7 +821,7 @@ impl FactoryFanTable {
         let baseline = self.factory_target_rpm(stage, gpu);
         let maximum = self.max_rpm(gpu);
         let mut headroom = maximum - baseline;
-        if self.layout.uses_factory_boost() {
+        if self.layout.uses_integer_boost_math() {
             headroom = (headroom / 100) * 100;
         }
         if headroom <= 0 {
@@ -1004,15 +999,15 @@ impl FanHardwareCapabilities {
         Self {
             model: "Predator PH16-72",
             ec_version: "1.05",
-            max_cpu_rpm: 0,
-            max_gpu_rpm: 0,
+            max_cpu_rpm: 5810,
+            max_gpu_rpm: 5950,
             factory_cpu_lead_in_zero: true,
             factory_gpu_lead_in_zero: true,
-            below_factory_supported: false,
-            absolute_rpm_supported: false,
+            below_factory_supported: true,
+            absolute_rpm_supported: true,
             hybrid_absolute_software_supported: false,
-            native_table_software_supported: false,
-            firmware_table_supported: false,
+            native_table_software_supported: true,
+            firmware_table_supported: true,
             direct_ec_boost_supported: true,
             ec_gpu_temp_telemetry_qualified: false,
         }

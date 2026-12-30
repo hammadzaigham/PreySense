@@ -126,6 +126,7 @@ pub struct QuickGamingView {
     hybrid_cpu: bool,
     factory_tau: [Option<u32>; 5],
     gpu_range: Option<(u32, u32)>,
+    available_modes: Vec<preysense_contracts::PowerMode>,
     reduced_motion: bool,
     pub status_text: Option<String>,
     pub show_retry: bool,
@@ -178,6 +179,7 @@ impl QuickGamingView {
             hybrid_cpu: true,
             factory_tau: [None; 5],
             gpu_range: None,
+            available_modes: preysense_contracts::PowerMode::ALL.to_vec(),
             reduced_motion: false,
             status_text: None,
             show_retry: false,
@@ -321,6 +323,16 @@ impl QuickGamingView {
         }
     }
 
+    pub fn set_available_modes(&mut self, modes: Vec<preysense_contracts::PowerMode>) {
+        if modes.is_empty() || self.available_modes == modes {
+            return;
+        }
+        self.available_modes = modes.clone();
+        if let Some(tuning) = self.tuning.as_mut() {
+            tuning.set_available_modes(modes);
+        }
+    }
+
     pub fn enter_tuning_mode(
         &mut self,
         edit: GameEdit,
@@ -354,6 +366,7 @@ impl QuickGamingView {
         tuning.hybrid_cpu = self.hybrid_cpu;
         tuning.set_cpu_frequency_baselines(p_core, e_core);
         tuning.hydrate_game_tuning_context(self.factory_tau, self.gpu_range);
+        tuning.set_available_modes(self.available_modes.clone());
         tuning.set_motion_allowed(animations_allowed_for(self.reduced_motion));
         self.tuning = Some(Box::new(tuning));
     }
@@ -556,15 +569,6 @@ impl QuickGamingView {
                 self.focus_launcher_search();
                 true
             }
-            0x1B => {
-                if self.search_box.inner.focused && !self.search_box.inner.text().is_empty() {
-                    self.search_box.inner.clear();
-                    self.rebuild_launcher_grid();
-                } else {
-                    self.apply_nav_action(ControllerNavAction::Close);
-                }
-                true
-            }
             _ if self.search_box.inner.focused && {
                 let before = self.search_box.inner.text().to_owned();
                 let handled = self.search_box.inner.handle_key_down(
@@ -579,34 +583,6 @@ impl QuickGamingView {
             } =>
             {
                 true
-            }
-            0x26 => {
-                self.move_focus(-1, 0);
-                true
-            }
-            0x28 => {
-                self.move_focus(1, 0);
-                true
-            }
-            0x25 if !self.search_box.inner.focused => {
-                self.move_focus(0, -1);
-                true
-            }
-            0x27 if !self.search_box.inner.focused => {
-                self.move_focus(0, 1);
-                true
-            }
-            0x0D => {
-                if self.grid.focused_index.is_some() {
-                    self.apply_nav_action(ControllerNavAction::Confirm);
-                    return true;
-                }
-                if self.grid.items.len() == 1 {
-                    self.set_focus_index(Some(0));
-                    self.apply_nav_action(ControllerNavAction::Confirm);
-                    return true;
-                }
-                false
             }
             _ => false,
         }
@@ -1103,12 +1079,11 @@ mod tests {
             v.drain_actions(),
             vec![HwViewAction::OpenGameConfig("3".into())]
         );
-        // Down-Arrow from focused search moves focus to first card.
+        // Down-Arrow does not steal focus from the search box.
         v.focus_launcher_search();
         assert!(v.search_box.inner.focused);
-        assert!(v.handle_key_down(0x28, &ctx));
-        assert_eq!(v.grid.focused_index, Some(0));
-        assert!(!v.search_box.inner.focused);
+        assert!(!v.handle_key_down(0x28, &ctx));
+        assert!(v.search_box.inner.focused);
     }
 
     use crate::controller_input::{RawControllerSample, XINPUT_CONFIRM_A, XINPUT_DOWN};

@@ -57,15 +57,22 @@ impl AppRuntimeCore {
 }
 
 pub(super) fn limit_command(saved: Overrides) -> Option<HardwareCommand> {
-    (saved.limits && (saved.pl1.is_some() || saved.pl2.is_some() || saved.tau.is_some())).then(
-        || HardwareCommand::SetCpuPowerLimits {
-            pl1_watts: saved
-                .pl1
-                .map(|w| w.clamp(preysense_defs::USER_POWER_LIMIT_MIN_WATTS, preysense_defs::USER_POWER_LIMIT_MAX_WATTS)),
-            pl2_watts: saved
-                .pl2
-                .map(|w| w.clamp(preysense_defs::USER_POWER_LIMIT_MIN_WATTS, preysense_defs::USER_POWER_LIMIT_MAX_WATTS)),
-            tau_seconds: saved.tau,
-        },
-    )
+    let tau = saved.tau.filter(|&t| t > 0);
+    (saved.limits && (saved.pl1.is_some() || saved.pl2.is_some() || tau.is_some())).then(|| {
+        HardwareCommand::SetCpuPowerLimits {
+            pl1_watts: saved.pl1.map(|w| {
+                w.clamp(
+                    preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                    preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                )
+            }),
+            pl2_watts: saved.pl2.map(|w| {
+                w.clamp(
+                    preysense_defs::USER_POWER_LIMIT_MIN_WATTS,
+                    preysense_defs::USER_POWER_LIMIT_MAX_WATTS,
+                )
+            }),
+            tau_seconds: tau,
+        }
+    })
 }

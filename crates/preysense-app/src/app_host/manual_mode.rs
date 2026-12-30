@@ -6,9 +6,11 @@ pub(super) struct ModeWork {
     request_id: RequestId,
     mode: PowerMode,
     source: PowerSourceKind,
+    physical_source: PowerSourceKind,
     draft: Option<Overrides>,
     previous: Option<PowerMode>,
     scheduled: bool,
+    from_hotkey: bool,
 }
 
 pub(super) struct ModeReport {
@@ -20,11 +22,34 @@ pub(super) struct ModeReport {
 impl AppRuntimeCore {
     pub(super) fn stage_manual_mode(
         &mut self,
+        env: CommandEnvelope,
+        mode: PowerMode,
+        source: PowerSourceKind,
+        now_ms: u64,
+        previous: Option<PowerMode>,
+    ) {
+        self.stage_manual_mode_inner(env, mode, source, now_ms, previous, false);
+    }
+
+    pub(super) fn stage_hotkey_mode(
+        &mut self,
+        env: CommandEnvelope,
+        mode: PowerMode,
+        source: PowerSourceKind,
+        now_ms: u64,
+        previous: Option<PowerMode>,
+    ) {
+        self.stage_manual_mode_inner(env, mode, source, now_ms, previous, true);
+    }
+
+    fn stage_manual_mode_inner(
+        &mut self,
         mut env: CommandEnvelope,
         mode: PowerMode,
         source: PowerSourceKind,
         now_ms: u64,
         previous: Option<PowerMode>,
+        from_hotkey: bool,
     ) {
         env.request_id = RequestId(self.next_request_id);
         self.next_request_id = self.next_request_id.wrapping_add(1);
@@ -33,16 +58,26 @@ impl AppRuntimeCore {
         let draft = self.pending_tuning.take();
         if self.simulate_mode {
             let outcome = self.dispatch_envelope(env, now_ms);
-            self.finish_manual_mode(mode, source, outcome, now_ms, draft, previous);
+            self.finish_manual_mode_inner(
+                mode,
+                source,
+                outcome,
+                now_ms,
+                draft,
+                previous,
+                from_hotkey,
+            );
             return;
         }
         self.staged_mode = Some(ModeWork {
             request_id: env.request_id,
             mode,
             source,
+            physical_source: self.raw_power_source(),
             draft,
             previous,
             scheduled,
+            from_hotkey,
         });
     }
 
@@ -54,7 +89,7 @@ impl AppRuntimeCore {
         let Some(work) = self.staged_mode.take() else {
             return;
         };
-        if self.game_session.is_active()
+        if (self.game_session.is_active() && !work.from_hotkey)
             || self.suspended
             || self.shut_down
             || (work.scheduled && self.state.mode_scheduler.in_flight_mode() != Some(work.mode))
@@ -73,7 +108,7 @@ impl AppRuntimeCore {
         optimus_guard::install_display_return_guard(runtime, &guard);
         self.manual_mode_rx = Some(runtime.transaction(move |rt| {
             let backend = rt.coordinator_mut().backend_mut();
-            if backend.power_source() != work.source
+            if backend.power_source() != work.physical_source
                 || (work.mode.requires_ac() && work.source != PowerSourceKind::Ac)
             {
                 return ModeReport {
@@ -139,20 +174,21 @@ impl AppRuntimeCore {
             }
         }
         if self.suspended
-            || self.game_session.is_active()
+            || (self.game_session.is_active() && !work.from_hotkey)
             || work.source != self.live_mode_power_source()
         {
             self.state.mode_scheduler.cancel();
             self.state.mode_request_id = None;
             return;
         }
-        self.finish_manual_mode(
+        self.finish_manual_mode_inner(
             work.mode,
             work.source,
             Some(outcome),
             now_ns() / 1_000_000,
             work.draft,
             work.previous,
+            work.from_hotkey,
         );
     }
 }

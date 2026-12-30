@@ -1821,9 +1821,7 @@
   <data name="Battery_Manufacturer" xml:space="preserve"><value>制造商</value></data>
   <data name="Battery_Model" xml:space="preserve"><value>型号</value></data>
   <data name="Battery_Chemistry" xml:space="preserve"><value>电池化学类型</value></data>
-  <data name="Metrics_Live_Power" xml:space="preserve"><value>实时功率</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>限制原因</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>空闲</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>临界温度</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>外部功率限制</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>硬件降速</value></data>
@@ -1894,12 +1892,6 @@
   </data>
   <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
     <value>Acrylic</value>
-  </data>
-  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
-    <value>Mica</value>
-  </data>
-  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
-    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>余烬</value>
@@ -3194,5 +3186,38 @@
   </data>
   <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
     <value>默认（可执行文件目录）</value>
+  </data>
+  <data name="Battery_Management" xml:space="preserve">
+    <value>电池管理</value>
+  </data>
+  <data name="Battery_Live_Telemetry" xml:space="preserve">
+    <value>实时电池遥测</value>
+  </data>
+  <data name="Battery_Health_And_Capacity" xml:space="preserve">
+    <value>电池健康与容量</value>
+  </data>
+  <data name="Battery_Hardware_Information" xml:space="preserve">
+    <value>电池硬件信息</value>
+  </data>
+  <data name="Battery_Hardware_Summary" xml:space="preserve">
+    <value>制造商、型号、化学体系和电芯电压</value>
+  </data>
+  <data name="Battery_Charge_Header" xml:space="preserve">
+    <value>电池电量</value>
+  </data>
+  <data name="Battery_Ac_Connected" xml:space="preserve">
+    <value>已连接电源</value>
+  </data>
+  <data name="Battery_Health_Short" xml:space="preserve">
+    <value>健康度</value>
+  </data>
+  <data name="Battery_Temperature_Short" xml:space="preserve">
+    <value>温度</value>
+  </data>
+  <data name="Battery_Cycles_Short" xml:space="preserve">
+    <value>循环次数</value>
+  </data>
+  <data name="Details" xml:space="preserve">
+    <value>详情</value>
   </data>
 </root>

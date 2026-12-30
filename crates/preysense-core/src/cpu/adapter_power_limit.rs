@@ -2,7 +2,8 @@
 //! inlet independence rules, charger staging verification, and ZPC downshift recovery journal.
 
 use crate::fans::references::{
-    CompassFanReference, DiscoveryFanReference, MacanFanReference, ZpcFanReference, ZpdFanReference,
+    CompassFanReference, DiscoveryFanReference, EtronFanReference, MacanFanReference,
+    ZpcFanReference, ZpdFanReference,
 };
 use crate::fans::registry::FanReferenceResolver;
 use crate::fans::types::FanReferenceIdentity;
@@ -58,7 +59,6 @@ pub struct AdapterPowerLimitProfile {
     pub physical_address: u64,
     pub factory_default_watts: u32,
     pub factory_adapter_spec_summary: &'static str,
-    pub is_live_tested: bool,
     pub uses_charger_staging: bool,
     pub requires_verified_barrel: bool,
     pub presets: &'static [AdapterPowerPreset],
@@ -317,7 +317,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 230,
         factory_adapter_spec_summary: "230 W (19.5 V, 11.8 A)",
-        is_live_tested: true,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: PHN16S71_PRESETS,
@@ -329,7 +328,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 330,
         factory_adapter_spec_summary: "330 W",
-        is_live_tested: true,
         uses_charger_staging: true,
         requires_verified_barrel: false,
         presets: MACAN_PRESETS,
@@ -341,7 +339,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 330,
         factory_adapter_spec_summary: "330 W",
-        is_live_tested: false,
         uses_charger_staging: true,
         requires_verified_barrel: false,
         presets: ZPC_PRESETS,
@@ -353,7 +350,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 400,
         factory_adapter_spec_summary: "400 W",
-        is_live_tested: false,
         uses_charger_staging: true,
         requires_verified_barrel: true,
         presets: ZPD_PRESETS,
@@ -365,10 +361,20 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 230,
         factory_adapter_spec_summary: "230 W",
-        is_live_tested: false,
         uses_charger_staging: true,
         requires_verified_barrel: false,
         presets: ZGRJ_PRESETS,
+    },
+    AdapterPowerLimitProfile {
+        model_id: "PH16-72",
+        platform_name: "Predator Etron ACTP",
+        register_name: "ACTP (0x6D)",
+        physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
+        factory_default_watts: 330,
+        factory_adapter_spec_summary: "330 W",
+        uses_charger_staging: true,
+        requires_verified_barrel: false,
+        presets: DISCOVERY_PRESETS,
     },
     AdapterPowerLimitProfile {
         model_id: "PH16-71",
@@ -377,7 +383,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 330,
         factory_adapter_spec_summary: "330 W",
-        is_live_tested: true,
         uses_charger_staging: true,
         requires_verified_barrel: false,
         presets: DISCOVERY_PRESETS,
@@ -389,7 +394,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 330,
         factory_adapter_spec_summary: "330 W",
-        is_live_tested: false,
         uses_charger_staging: true,
         requires_verified_barrel: false,
         presets: DISCOVERY_PRESETS,
@@ -401,7 +405,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -413,7 +416,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -425,7 +427,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -437,7 +438,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -449,7 +449,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -461,7 +460,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -473,7 +471,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -485,7 +482,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: QUANTA_NITRO_PRESETS,
@@ -497,7 +493,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: COMPAL_PROJECT_HOOK_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: true,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: COMPAL_PROJECT_HOOK_PRESETS,
@@ -509,7 +504,6 @@ pub const ALL_PROFILES: &[AdapterPowerLimitProfile] = &[
         physical_address: COMPAL_PROJECT_HOOK_PHYSICAL_ADDRESS,
         factory_default_watts: 135,
         factory_adapter_spec_summary: "135 W",
-        is_live_tested: false,
         uses_charger_staging: false,
         requires_verified_barrel: false,
         presets: COMPAL_PROJECT_HOOK_PRESETS,
@@ -1150,6 +1144,7 @@ fn matches_identity_gate(model_id: &str, identity: Option<&FanReferenceIdentity>
         "PH16-73" => ZpcFanReference::matches(identity),
         "PH18-73" => ZpdFanReference::matches(identity),
         "PHN16-71" => CompassFanReference::matches(identity),
+        "PH16-72" => EtronFanReference::matches(identity),
         "PH16-71" => {
             DiscoveryFanReference::matches(identity)
                 && identity
@@ -1279,6 +1274,42 @@ mod tests {
         assert_eq!(rolled_back.readback_code, Some(PRESET_330W_CODE));
         assert_eq!(
             mem3.read_physical_byte(ACTP_PHYSICAL_ADDRESS),
+            Some(PRESET_330W_CODE)
+        );
+    }
+
+    #[test]
+    fn etron_ph16_72_actp_matches_identity_verifies_staging_and_rolls_back() {
+        let wrong_id = FanReferenceIdentity::new("Predator PH16-72", Some("V1.10"), Some("1.05"), Some("eTron_RTX"));
+        assert!(AdapterPowerLimitService::for_identity("Predator PH16-72", Some(&wrong_id)).profile().is_none());
+
+        let id = FanReferenceIdentity::new("Predator PH16-72", Some("V1.11"), Some("1.05"), Some("eTron_RTX"));
+        let svc = AdapterPowerLimitService::for_identity("Predator PH16-72", Some(&id));
+        let prof = svc.profile().expect("PH16-72 ACTP profile");
+        assert_eq!(prof.physical_address, QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS);
+        assert_eq!(prof.factory_default_watts, 330);
+        assert!(prof.uses_charger_staging);
+        assert_eq!(qualified_charger_staging("PH16-72", PRESET_180W_CODE), Some(4480));
+        assert_eq!(qualified_charger_staging("PH16-72", PRESET_230W_CODE), Some(5632));
+        assert_eq!(qualified_charger_staging("PH16-72", PRESET_330W_CODE), Some(8064));
+
+        // Wrong staging must fail and restore original ACTP byte.
+        let barrel = EcPowerInletTelemetry {
+            supported: true,
+            inlet: PowerInletKind::Barrel,
+            source_mirror_matches: true,
+            negotiated_watts: None,
+        };
+        let mut mem = FakeMem {
+            phys: HashMap::from([(QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS, PRESET_330W_CODE)]),
+            xram: HashMap::from([(0x05DE, 0x80), (0x05DF, 0x1F)]), // 8064 LE stock
+            chip_id: Some(0x5570),
+        };
+        let failed = svc.apply_preset(&mut mem, Some(barrel), 230, true);
+        assert!(!failed.success);
+        assert_eq!(failed.readback_code, Some(PRESET_330W_CODE));
+        assert_eq!(
+            mem.read_physical_byte(QUANTA_NITRO_ACTP_PHYSICAL_ADDRESS),
             Some(PRESET_330W_CODE)
         );
     }

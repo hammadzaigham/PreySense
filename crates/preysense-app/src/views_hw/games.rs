@@ -786,8 +786,22 @@ struct Layout {
     input: DipRect,
     clear: DipRect,
 }
+fn title_bar_rect(bounds: DipRect) -> DipRect {
+    DipRect::new(
+        bounds.x,
+        bounds.y,
+        bounds.width,
+        SpacingTokens::TITLE_BAR_HEIGHT,
+    )
+}
+
+fn settings_gear_hit_rect(bar: DipRect) -> DipRect {
+    super::common::title_bar_settings_gear_rect(bar)
+}
+
 impl Layout {
     fn new(bounds: DipRect) -> Self {
+        let bar = title_bar_rect(bounds);
         let toolbar = standard_content_rect(
             bounds,
             bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0,
@@ -797,13 +811,13 @@ impl Layout {
         let search = DipRect::new(
             toolbar.x + 12.0,
             y,
-            (toolbar.width - 430.0).max(120.0),
+            (toolbar.width - 390.0).max(120.0),
             34.0,
         );
         let sort = DipRect::new(search.right() + 8.0, y, 150.0, 34.0);
         let import = DipRect::new(sort.right() + 6.0, y, 92.0, 34.0);
         let add = DipRect::new(import.right() + 6.0, y, 106.0, 34.0);
-        let gear = DipRect::new(add.right() + 6.0, y, 34.0, 34.0);
+        let gear = settings_gear_hit_rect(bar);
         let top = toolbar.bottom() + 10.0;
         let grid = DipRect::new(
             bounds.x + 16.0,
@@ -811,7 +825,12 @@ impl Layout {
             bounds.width - 32.0,
             (bounds.bottom() - top - GAMES_WINDOW_BOTTOM_MARGIN_DIP as f32).max(0.0),
         );
-        let pop = DipRect::new(toolbar.right() - 280.0, toolbar.bottom() + 4.0, 280.0, 96.0);
+        let pop = DipRect::new(
+            (bounds.right() - 280.0 - 8.0).max(bounds.x + 8.0),
+            bar.bottom() + 4.0,
+            280.0,
+            96.0,
+        );
         let input = DipRect::new(pop.x + 12.0, pop.y + 12.0, pop.width - 24.0, 30.0);
         let clear = DipRect::new(input.x, input.bottom() + 12.0, input.width, 30.0);
         Self {
@@ -868,11 +887,20 @@ impl Layout {
     }
 
     fn popup(&self, bounds: DipRect, menu: Menu) -> PopupLayout {
-        match menu {
-            Menu::Sort => PopupLayout::new(bounds, self.sort, SORTS.len()),
-            Menu::Import => PopupLayout::new(bounds, self.import, IMPORTS.len()),
-            Menu::EmptyImport => PopupLayout::new(bounds, self.empty_actions()[1], IMPORTS.len()),
-        }
+        let count = match menu {
+            Menu::Sort => SORTS.len(),
+            Menu::Import | Menu::EmptyImport => IMPORTS.len(),
+        };
+        let anchor = match menu {
+            Menu::Sort => self.sort,
+            Menu::Import => self.import,
+            Menu::EmptyImport => self.empty_actions()[1],
+        };
+        let min_width = match menu {
+            Menu::Sort => anchor.width.max(176.0),
+            Menu::Import | Menu::EmptyImport => anchor.width.max(156.0),
+        };
+        PopupLayout::new_with_min_width(bounds, anchor, count, min_width)
     }
 }
 
@@ -1092,6 +1120,11 @@ impl GamesLibraryView {
         self.pointer.reset(&mut self.grid);
         self.flush_steam_grid_db_key();
         self.settings_popover_open = !self.settings_popover_open;
+        self.popup_motion.trigger_popup_open(
+            0x3610,
+            self.settings_popover_open,
+            Instant::now(),
+        );
     }
 
     pub fn update_steam_grid_db_key(&mut self, key: String) {
@@ -1224,6 +1257,10 @@ impl HwViewSurface for GamesLibraryView {
         ctx.tr(StringKey::AppTitle_Games).to_string()
     }
 
+    fn hit_test_title_bar_control(&self, pt: DipPoint, bounds: DipRect) -> bool {
+        settings_gear_hit_rect(title_bar_rect(bounds)).contains(pt)
+    }
+
     fn measure_height_dip(&self, ctx: &HwViewContext) -> f32 {
         // Exact chrome + complete visible rows (up to 3 rows, without trailing row gap)
         // regardless of whether the library is empty, ending with a 16 DIP bottom margin.
@@ -1298,12 +1335,23 @@ impl HwViewSurface for GamesLibraryView {
                 self.flush_steam_grid_db_key();
             }
         }
-        if self.menu.take().is_some() {
+        if let Some(open_menu) = self.menu
+            && !matches!(self.pressed, Some(Target::Item(_)))
+        {
+            self.menu = None;
+            self.popup_motion
+                .trigger_popup_open(0x3600 + open_menu as u64, false, Instant::now());
+            if self.pressed == Some(Target::Menu(open_menu)) {
+                self.pressed = None;
+            }
             return true;
         }
         if self.settings_popover_open {
             if !l.pop.contains(pt) {
                 self.toggle_settings_popover();
+                if self.pressed == Some(Target::Gear) {
+                    self.pressed = None;
+                }
             }
             return true;
         }
@@ -1362,6 +1410,15 @@ impl HwViewSurface for GamesLibraryView {
     }
 
     fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
+        if vk == 0x1B {
+            if self.menu.take().is_some() {
+                return true;
+            }
+            if self.settings_popover_open {
+                self.toggle_settings_popover();
+                return true;
+            }
+        }
         if vk == 0x46 && super::common::is_ctrl_held() {
             self.menu = None;
             if self.settings_popover_open {
@@ -1369,25 +1426,6 @@ impl HwViewSurface for GamesLibraryView {
             }
             self.search_box.inner.focus_for_typing();
             return true;
-        }
-        if vk == 0x1b {
-            if self.settings_popover_open {
-                self.toggle_settings_popover();
-                return true;
-            }
-            if self.menu.take().is_some() {
-                return true;
-            }
-            if self.search_box.inner.focused {
-                if !self.search_box.inner.text().is_empty() {
-                    self.search_box.inner.clear();
-                    self.rebuild_grid();
-                } else {
-                    self.search_box.inner.focused = false;
-                }
-                return true;
-            }
-            return false;
         }
         if self.search_box.inner.focused {
             let before = self.search_box.inner.text().to_owned();
@@ -1736,79 +1774,53 @@ impl HwViewSurface for GamesLibraryView {
             loc,
             ctx.tr(StringKey::Games),
         )?;
+        let _ = super::common::draw_title_bar_settings_gear(
+            canvas,
+            bar,
+            self.hover == Some(Target::Gear) || self.settings_popover_open,
+            self.pressed == Some(Target::Gear),
+            theme,
+        )?;
 
-        // Toolbar card: Search | Sort | Import | Add Game | Settings gear
+        // Toolbar card: Search | Sort | Import | Add Game
         let l = Layout::new(bounds);
         let toolbar = l.toolbar;
         canvas.fill_rounded_rect(toolbar, RadiiTokens::CARD, theme.card_bg)?;
         ctx.draw_game_search(&self.search_box, canvas, l.search)?;
         let sort_rect = l.sort;
-        let color = |m| {
-            if self.hover == Some(Target::Menu(m)) {
-                theme.button_hover
-            } else {
-                theme.button_main
-            }
-        };
-        canvas.fill_rounded_rect(sort_rect, RadiiTokens::CONTROL, color(Menu::Sort))?;
-        let sort_fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_CONTROL,
-            TextWeight::Normal,
-            loc,
-        )
-        .with_align(TextAlign::Leading, VerticalAlign::Center)
-        .with_ellipsis(true);
         let selected = SORTS
             .iter()
             .position(|(s, _)| *s == self.sort_order)
             .unwrap_or(0);
         let sort_label = ctx.tr(SORTS[selected].1);
-        canvas.draw_text(
-            sort_label,
-            DipRect::new(
-                sort_rect.x + 12.0,
-                sort_rect.y,
-                (sort_rect.width - 36.0).max(0.0),
-                sort_rect.height,
-            ),
-            &sort_fmt,
-            theme.text_primary,
-            None,
-        )?;
-        ThemedIcon::stroke("Lucide.ChevronDown").draw(
+        preysense_ui::controls::draw_dropdown_trigger(
             canvas,
-            DipRect::new(
-                sort_rect.right() - 22.0,
-                sort_rect.center_y() - 6.0,
-                12.0,
-                12.0,
-            ),
-            theme.text_secondary,
+            sort_rect,
+            sort_label,
+            self.menu == Some(Menu::Sort),
+            preysense_ui::controls::InteractionState {
+                hovered: self.hover == Some(Target::Menu(Menu::Sort)),
+                pressed: self.pressed == Some(Target::Menu(Menu::Sort)),
+                ..Default::default()
+            },
+            theme,
+            loc,
+            None,
         )?;
         let import_rect = l.import;
-        canvas.fill_rounded_rect(import_rect, RadiiTokens::CONTROL, color(Menu::Import))?;
-        canvas.draw_text(
-            ctx.tr(StringKey::Import),
-            DipRect::new(
-                import_rect.x + 12.0,
-                import_rect.y,
-                (import_rect.width - 32.0).max(0.0),
-                import_rect.height,
-            ),
-            &sort_fmt,
-            theme.text_primary,
-            None,
-        )?;
-        ThemedIcon::stroke("Lucide.ChevronDown").draw(
+        preysense_ui::controls::draw_dropdown_trigger(
             canvas,
-            DipRect::new(
-                import_rect.right() - 20.0,
-                import_rect.center_y() - 6.0,
-                12.0,
-                12.0,
-            ),
-            theme.text_secondary,
+            import_rect,
+            ctx.tr(StringKey::Import),
+            self.menu == Some(Menu::Import),
+            preysense_ui::controls::InteractionState {
+                hovered: self.hover == Some(Target::Menu(Menu::Import)),
+                pressed: self.pressed == Some(Target::Menu(Menu::Import)),
+                ..Default::default()
+            },
+            theme,
+            loc,
+            None,
         )?;
         let mut add_btn = Button::primary(ctx.tr(StringKey::Add_Game));
         add_btn.icon_key = Some("Lucide.Plus");
@@ -1816,12 +1828,6 @@ impl HwViewSurface for GamesLibraryView {
         add_btn.state.hovered = self.hover == Some(Target::Add);
         add_btn.state.pressed = self.pressed == Some(Target::Add);
         add_btn.draw(canvas, l.add, theme, loc)?;
-        let mut gear = Button::new("", ButtonVariant::IconOnly);
-        gear.icon_key = Some("Lucide.Settings");
-        gear.automation_id = "Games.SettingsGear".to_string();
-        gear.state.hovered = self.hover == Some(Target::Gear);
-        gear.state.pressed = self.pressed == Some(Target::Gear);
-        gear.draw(canvas, l.gear, theme, loc)?;
         let grid_origin = DipPoint::new(l.grid.x, l.grid.y);
         if self.grid.items.is_empty() {
             let with_actions = self.all_games.is_empty();
@@ -1864,27 +1870,19 @@ impl HwViewSurface for GamesLibraryView {
                 add_btn.state.hovered = self.hover == Some(Target::EmptyAdd);
                 add_btn.state.pressed = self.pressed == Some(Target::EmptyAdd);
                 add_btn.draw(canvas, add, theme, loc)?;
-                let mut import_btn = Button::new("", ButtonVariant::Standard);
-                import_btn.automation_id = "Games.EmptyImportButton".to_string();
-                import_btn.state.hovered = self.hover == Some(Target::Menu(Menu::EmptyImport));
-                import_btn.state.pressed = self.pressed == Some(Target::Menu(Menu::EmptyImport));
-                import_btn.draw(canvas, import, theme, loc)?;
-                canvas.draw_text(
-                    ctx.tr(StringKey::Import),
-                    DipRect::new(
-                        import.x + 12.0,
-                        import.y,
-                        (import.width - 32.0).max(0.0),
-                        import.height,
-                    ),
-                    &sort_fmt,
-                    theme.text_primary,
-                    None,
-                )?;
-                ThemedIcon::stroke("Lucide.ChevronDown").draw(
+                preysense_ui::controls::draw_dropdown_trigger(
                     canvas,
-                    DipRect::new(import.right() - 20.0, import.center_y() - 6.0, 12.0, 12.0),
-                    theme.text_secondary,
+                    import,
+                    ctx.tr(StringKey::Import),
+                    self.menu == Some(Menu::EmptyImport),
+                    preysense_ui::controls::InteractionState {
+                        hovered: self.hover == Some(Target::Menu(Menu::EmptyImport)),
+                        pressed: self.pressed == Some(Target::Menu(Menu::EmptyImport)),
+                        ..Default::default()
+                    },
+                    theme,
+                    loc,
+                    None,
                 )?;
             }
         } else {
@@ -1903,58 +1901,57 @@ impl HwViewSurface for GamesLibraryView {
             )?;
         }
 
-        // Anchored Library Settings popover
-        if self.settings_popover_open {
+        // Anchored Library Settings popover (150 ms fade + 4 DIP slide)
+        let pop_p = self
+            .popup_motion
+            .popup_progress(0x3610, self.settings_popover_open);
+        if pop_p > 0.001 {
             let pop = l.pop;
-            canvas.fill_rounded_rect(pop, RadiiTokens::POPUP, theme.popup_bg)?;
-            canvas.stroke_rounded_rect(pop, RadiiTokens::POPUP, theme.popup_border, 1.0)?;
-            let input = l.input;
-            let key_box = &self.steam_grid_db_key_box;
-            let placeholder = key_box
-                .secret()
-                .is_empty()
-                .then(|| ctx.tr(StringKey::SteamGridDB_API_Key));
-            key_box.draw_with_placeholder(canvas, input, theme, loc, placeholder)?;
-            let clear_hovered = self.hover == Some(Target::Clear);
-            let clear_pressed = self.pressed == Some(Target::Clear);
-            let clear_bg = if clear_pressed {
-                theme.button_second
-            } else if clear_hovered {
-                theme.button_hover
+            let animated = pop_p < 0.999;
+            let slide_y = -4.0 * (1.0 - pop_p);
+            let layered = if animated {
+                canvas.push_transform(
+                    preysense_ui::motion::anchor_scale_translate_matrix(
+                        pop.center_x(),
+                        pop.y,
+                        1.0,
+                        slide_y,
+                    ),
+                );
+                let layer_r = DipRect::new(pop.x - 8.0, pop.y - 6.0, pop.width + 16.0, pop.height + 18.0);
+                canvas.push_opacity_layer(layer_r, pop_p)
             } else {
-                theme.button_main.mix(theme.text_primary, 0.08)
+                false
             };
-            canvas.fill_rounded_rect(l.clear, RadiiTokens::CONTROL, clear_bg)?;
-            canvas.stroke_rounded_rect(l.clear, RadiiTokens::CONTROL, theme.border_subtle, 1.0)?;
-            let clear_fmt = TextFormatKey::new(
-                TypographyTokens::FONT_FAMILY,
-                TypographyTokens::FONT_SIZE_CONTROL,
-                TextWeight::Medium,
-                loc,
-            )
-            .with_align(TextAlign::Center, VerticalAlign::Center)
-            .with_ellipsis(true);
-            let clear_label = ctx.tr(StringKey::Clear_Cache);
-            let icon_size = 14.0;
-            let icon_gap = 6.0;
-            let text_w = canvas
-                .text_cache_mut()
-                .measure_text(clear_label, &clear_fmt, l.clear.width, l.clear.height, None)?
-                .width;
-            let group_w = icon_size + icon_gap + text_w;
-            let gx = l.clear.center_x() - group_w * 0.5;
-            ThemedIcon::stroke("Lucide.RotateCcw").draw(
-                canvas,
-                DipRect::new(gx, l.clear.center_y() - icon_size * 0.5, icon_size, icon_size),
-                theme.text_primary,
-            )?;
-            canvas.draw_text(
-                clear_label,
-                DipRect::new(gx + icon_size + icon_gap, l.clear.y, text_w + 2.0, l.clear.height),
-                &clear_fmt,
-                theme.text_primary,
-                None,
-            )?;
+            let pop_res = (|| -> Result<(), RenderError> {
+                preysense_ui::controls::DropdownPopup::draw_shadow(canvas, pop, theme, 1.0)?;
+                preysense_ui::controls::DropdownPopup::draw_surface(
+                    canvas,
+                    pop,
+                    theme.popup_bg,
+                    theme.popup_border,
+                )?;
+                let input = l.input;
+                let key_box = &self.steam_grid_db_key_box;
+                let placeholder = key_box
+                    .secret()
+                    .is_empty()
+                    .then(|| ctx.tr(StringKey::SteamGridDB_API_Key));
+                key_box.draw_with_placeholder(canvas, input, theme, loc, placeholder)?;
+                let mut clear_btn = Button::new(ctx.tr(StringKey::Clear_Cache), ButtonVariant::Standard);
+                clear_btn.icon_key = Some("Lucide.RotateCcw");
+                clear_btn.automation_id = "Games.ClearArtworkCache".to_string();
+                clear_btn.state.hovered = self.hover == Some(Target::Clear);
+                clear_btn.state.pressed = self.pressed == Some(Target::Clear);
+                clear_btn.draw(canvas, l.clear, theme, loc)
+            })();
+            if layered {
+                canvas.pop_opacity_layer();
+            }
+            if animated {
+                canvas.pop_transform();
+            }
+            pop_res?;
         }
         if let Some(menu) = self.menu {
             let hovered = if let Some(Target::Item(i)) = self.hover {
@@ -2446,7 +2443,12 @@ mod tests {
         assert_eq!(l.sort.height, 34.0);
         assert_eq!(l.import.height, 34.0);
         assert_eq!(l.add.height, 34.0);
-        assert_eq!(l.gear.height, 34.0);
+        assert_eq!(l.gear.y, bounds.y);
+        assert_eq!(l.gear.height, SpacingTokens::TITLE_BAR_HEIGHT);
+        assert!(view.hit_test_title_bar_control(
+            DipPoint::new(l.gear.center_x(), l.gear.center_y()),
+            bounds
+        ));
         assert_eq!(l.search.y, l.sort.y);
 
         // Open popover, focus key box, type key, and dismiss without pressing Enter.

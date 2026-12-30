@@ -94,7 +94,7 @@ impl FanSettingsView {
 
 impl HwViewSurface for FanSettingsView {
     fn surface_id(&self) -> WindowSurfaceId {
-        WindowSurfaceId::FanSettings
+        WindowSurfaceId::FanCurve
     }
 
     fn title(&self, ctx: &HwViewContext) -> String {
@@ -162,13 +162,8 @@ impl HwViewSurface for FanSettingsView {
         self.motion.set_animations_allowed(allowed);
     }
 
-    fn handle_key_down(&mut self, vk: u16, _: &HwViewContext) -> bool {
-        if vk != 0x1b {
-            return false;
-        }
-        self.pending_actions
-            .push(HwViewAction::CloseWindow(self.surface_id()));
-        true
+    fn handle_key_down(&mut self, _vk: u16, _: &HwViewContext) -> bool {
+        false
     }
 
     fn cancel_pointer(&mut self) {
@@ -349,7 +344,7 @@ mod tests {
     #[test]
     fn fan_settings_spec_and_capability_gate() {
         let mut view = FanSettingsView::new();
-        assert_eq!(view.spec().width_dip, 460);
+        assert_eq!(view.spec().width_dip, 560);
         assert!(view.spec().show_in_taskbar);
         view.set_coolboost(true);
         assert!(view.drain_actions().is_empty());

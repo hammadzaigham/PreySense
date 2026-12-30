@@ -1641,6 +1641,16 @@
           "minimum": 5,
           "maximum": 1000
         },
+        "DiscoveryCache": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/EcDiscoveryCache"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "FactoryDefaults": {
           "type": "object",
           "additionalProperties": {
@@ -1706,6 +1716,58 @@
           }
         }
       ]
+    },
+    "EcDiscoveryCache": {
+      "type": "object",
+      "properties": {
+        "ProductName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "BoardProduct": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "BiosVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EcVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EramBase": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "MchbarBase": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "FanVariantBit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 7
+        }
+      },
+      "additionalProperties": false
     },
     "ProcessorPolicyOwnedValueState": {
       "type": "object",

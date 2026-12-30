@@ -4305,10 +4305,10 @@ impl FanHardwareAdapter for LiveDiscoveryFanAdapter {
     }
 }
 
-/// Strictly lazy live Etron (`PH16-72 eTron_RTX ZGWB-E EC 1.05`) adapter matching C#
-/// `EtronFanAdapter.cs`. ZGWB-E owns its firmware table: table writes remain strictly disabled;
-/// only `EFN1`/`EFN2` headroom boost bytes and live `0x054E & 3` cooling-group qualification are
-/// exposed. Performs ZERO hardware I/O on construction.
+/// Strictly lazy live Etron (`PH16-72 eTron_RTX ZGWB-E EC 1.05`) adapter supporting both
+/// native 12x10 EC XRAM (`0x0800..0x0877`) Software/Firmware tables (copied from ROM `0x1013C`
+/// by loader `0x10AE5`) and `EFN1`/`EFN2` headroom boost bytes.
+/// Performs ZERO hardware I/O on construction.
 pub struct LiveEtronFanAdapter {
     identity: FanReferenceIdentity,
     get_driver: DriverResolver,
@@ -4316,11 +4316,22 @@ pub struct LiveEtronFanAdapter {
     state: Mutex<EtronAdapterState>,
 }
 
+#[derive(Debug, Clone)]
+struct EtronOwnedTable {
+    mode: u8,
+    group: i32,
+    fanm: u8,
+    slot: u8,
+    baseline: Vec<u8>,
+    expected: Vec<u8>,
+}
+
 #[derive(Debug, Default)]
 struct EtronAdapterState {
     qualified_driver_ptr: usize,
     qualified_group: Option<i32>,
     active_mode: Option<u8>,
+    owned: Option<EtronOwnedTable>,
 }
 
 struct EtronDriverMem<'a>(&'a DriverBackend);
@@ -4368,7 +4379,11 @@ impl LiveEtronFanAdapter {
         }
     }
 
-    fn read_factory(&self, driver: &DriverBackend, mode: u8) -> Result<i32, String> {
+    fn read_snapshot_checked(
+        &self,
+        driver: &DriverBackend,
+        mode: u8,
+    ) -> Result<(i32, u8, u8, Vec<u8>), String> {
         let (selectors, bytes) = QuantaEcSnapshotReader::try_read_coherent_snapshot(
             || {
                 let current = (self.try_get_power_mode)()
@@ -4390,10 +4405,62 @@ impl LiveEtronFanAdapter {
         )?;
         let (selector, fanm, slot) = selectors;
         let group = i32::from(selector & 3);
+        if QuantaFanSlotMapping::balanced_first().slot_for_mode(mode) != Some(fanm)
+            || slot != (group as u8) * 5 + fanm
+        {
+            return Err("ZGWB-E selector/FANM/slot mismatch.".to_string());
+        }
+        Ok((group, fanm, slot, bytes))
+    }
+
+    fn verify_driver_ready(&self) -> Result<Arc<DriverBackend>, String> {
+        if !EtronFanReference::matches(Some(&self.identity)) {
+            return Err("ZGWB-E identity, ERAM or active factory slot unverified.".to_string());
+        }
+        let driver = (self.get_driver)()
+            .filter(|d| d.is_initialized())
+            .ok_or_else(|| "Driver not initialized.".to_string())?;
+        if driver
+            .try_read_ite_ec_chip_id()
+            .is_none_or(|info| info.chip_id != EXPECTED_ITE_CHIP_ID)
+        {
+            return Err("Expected ITE IT5570 EC chip ID for ZGWB-E.".to_string());
+        }
+        if !has_predator_signature_for_telemetry(&EtronDriverMem(driver.as_ref()), ERAM_PHN16_71_BASE)
+        {
+            return Err("ZGWB-E ERAM signature at 0xFE708400 unverified.".to_string());
+        }
+        Ok(driver)
+    }
+
+    fn read_factory(&self, driver: &DriverBackend, mode: u8) -> Result<i32, String> {
+        let (group, fanm, slot, bytes) = self.read_snapshot_checked(driver, mode)?;
         if !EtronFanReference::matches_factory(mode, group, fanm, slot, &bytes) {
             return Err("ZGWB-E factory slot verification failed.".to_string());
         }
         Ok(group)
+    }
+
+    fn rollback_bytes(driver: &DriverBackend, current: &[u8], baseline: &[u8]) -> bool {
+        let mut ok = true;
+        for (i, (&cur, &orig)) in current.iter().zip(baseline.iter()).enumerate() {
+            if cur != orig
+                && driver
+                    .try_write_ite_ec_xram_bytes(
+                        QUANTA_TABLE_BASE.wrapping_add(i as u16),
+                        &[orig],
+                        Some(EXPECTED_ITE_CHIP_ID),
+                    )
+                    .is_err()
+            {
+                ok = false;
+            }
+        }
+        if !ok {
+            return false;
+        }
+        let mut rb = vec![0u8; baseline.len()];
+        read_it5570_xram_bytes(driver, QUANTA_TABLE_BASE, &mut rb).is_ok() && rb == baseline
     }
 
     /// Strictly read-only qualification verifying identity, ITE IT5570 chip ID, verified
@@ -4478,7 +4545,7 @@ impl FanHardwareAdapter for LiveEtronFanAdapter {
     }
 
     fn has_owned_table(&self) -> bool {
-        false
+        try_lock_unpoisoned(&self.state).is_some_and(|st| st.owned.is_some())
     }
 
     fn requires_resume_ownership_proof(&self) -> bool {
@@ -4494,21 +4561,28 @@ impl FanHardwareAdapter for LiveEtronFanAdapter {
         wmi_mode: u8,
         variant_bit: i32,
     ) -> Result<FactoryFanTable, String> {
-        self.try_verify_factory_table(wmi_mode, variant_bit)?;
+        let driver = self.verify_driver_ready()?;
+        let (group, fanm, slot, bytes) = self.read_snapshot_checked(driver.as_ref(), wmi_mode)?;
+        let owned_ok = try_lock_unpoisoned(&self.state).is_some_and(|st| {
+            st.owned.as_ref().is_some_and(|o| {
+                o.mode == wmi_mode && o.group == group && o.fanm == fanm && o.slot == slot && o.expected == bytes
+            })
+        });
+        if !owned_ok && !EtronFanReference::matches_factory(wmi_mode, group, fanm, slot, &bytes) {
+            return Err("ZGWB-E factory slot verification failed.".to_string());
+        }
+        if group != variant_bit {
+            return Err("ZGWB-E cooling group changed.".to_string());
+        }
         EtronFanReference::get_factory_table(wmi_mode, variant_bit)
             .ok_or_else(|| "ZGWB-E factory table unverified.".to_string())
     }
 
     fn try_verify_factory_table(&mut self, wmi_mode: u8, variant_bit: i32) -> Result<(), String> {
-        let driver = (self.get_driver)()
-            .filter(|d| d.is_initialized())
-            .ok_or_else(|| "Driver not initialized.".to_string())?;
-        let ptr = Arc::as_ptr(&driver) as usize;
-        let qualified = try_lock_unpoisoned(&self.state)
-            .is_some_and(|st| st.qualified_group == Some(variant_bit) && st.qualified_driver_ptr == ptr);
-        if !qualified {
-            return Err("ZGWB-E factory table unverified.".to_string());
+        if self.has_owned_table() {
+            return Err("ZGWB-E table currently owned.".to_string());
         }
+        let driver = self.verify_driver_ready()?;
         let current = self.read_factory(driver.as_ref(), wmi_mode)?;
         if current != variant_bit {
             return Err("ZGWB-E cooling group changed.".to_string());
@@ -4516,8 +4590,75 @@ impl FanHardwareAdapter for LiveEtronFanAdapter {
         Ok(())
     }
 
-    fn try_apply_table(&mut self, _wmi_mode: u8, _table132: &[u8]) -> Result<(), String> {
-        Err("ZGWB-E table writes are disabled.".to_string())
+    fn try_apply_table(&mut self, wmi_mode: u8, table132: &[u8]) -> Result<(), String> {
+        let body = if table132.len() == SNAPSHOT_SIZE_BYTES {
+            &table132[..EtronFanReference::TABLE_LENGTH]
+        } else {
+            table132
+        };
+        if !EtronFanReference::is_valid_candidate(body) {
+            return Err("Invalid ZGWB-E 12x10 native table candidate.".to_string());
+        }
+        let driver = self.verify_driver_ready()?;
+        let (group, fanm, slot, live) = self.read_snapshot_checked(driver.as_ref(), wmi_mode)?;
+        let baseline = {
+            let st = try_lock_unpoisoned(&self.state)
+                .ok_or_else(|| "ZGWB-E adapter lock busy.".to_string())?;
+            if let Some(owned) = st.owned.as_ref()
+                && owned.mode == wmi_mode
+                && owned.group == group
+                && owned.fanm == fanm
+                && owned.slot == slot
+                && owned.expected == live
+            {
+                owned.baseline.clone()
+            } else if EtronFanReference::matches_factory(wmi_mode, group, fanm, slot, &live) {
+                live.clone()
+            } else {
+                return Err("ZGWB-E live XRAM table does not match factory or owned state.".to_string());
+            }
+        };
+
+        let mut staged = live.clone();
+        for (i, &target_byte) in body.iter().enumerate() {
+            if staged[i] == target_byte {
+                continue;
+            }
+            let addr = QUANTA_TABLE_BASE.wrapping_add(i as u16);
+            if let Err(err) = driver.try_write_ite_ec_xram_bytes(addr, &[target_byte], Some(EXPECTED_ITE_CHIP_ID)) {
+                let _ = Self::rollback_bytes(driver.as_ref(), &staged, &baseline);
+                return Err(format!("ZGWB-E XRAM write failed at 0x{addr:04X}: {err}"));
+            }
+            staged[i] = target_byte;
+        }
+        let (_, _, _, readback) = match self.read_snapshot_checked(driver.as_ref(), wmi_mode) {
+            Ok(snap) => snap,
+            Err(err) => {
+                let _ = Self::rollback_bytes(driver.as_ref(), &staged, &baseline);
+                return Err(format!("ZGWB-E post-write readback failed: {err}"));
+            }
+        };
+        if readback != body {
+            let restored = Self::rollback_bytes(driver.as_ref(), &readback, &baseline);
+            return Err(if restored {
+                "ZGWB-E post-write readback mismatch; factory table restored.".to_string()
+            } else {
+                "ZGWB-E post-write readback mismatch; rollback unconfirmed.".to_string()
+            });
+        }
+        if let Some(mut st) = try_lock_unpoisoned(&self.state) {
+            st.qualified_driver_ptr = Arc::as_ptr(&driver) as usize;
+            st.qualified_group = Some(group);
+            st.owned = Some(EtronOwnedTable {
+                mode: wmi_mode,
+                group,
+                fanm,
+                slot,
+                baseline,
+                expected: body.to_vec(),
+            });
+        }
+        Ok(())
     }
 
     fn try_restore_factory_table(
@@ -4525,24 +4666,82 @@ impl FanHardwareAdapter for LiveEtronFanAdapter {
         wmi_mode: u8,
         variant_bit: i32,
     ) -> Result<(), String> {
-        self.try_verify_factory_table(wmi_mode, variant_bit)
+        let owned = try_lock_unpoisoned(&self.state).and_then(|st| st.owned.clone());
+        let Some(owned) = owned else {
+            return self.try_verify_factory_table(wmi_mode, variant_bit);
+        };
+        let driver = self.verify_driver_ready()?;
+        let (_, _, _, current) = self.read_snapshot_checked(driver.as_ref(), owned.mode)?;
+        if !Self::rollback_bytes(driver.as_ref(), &current, &owned.baseline) {
+            return Err("ZGWB-E factory table restoration could not be verified.".to_string());
+        }
+        if let Some(mut st) = try_lock_unpoisoned(&self.state) {
+            st.owned = None;
+        }
+        Ok(())
     }
 
     fn try_encode_firmware_profile(
         &self,
-        _profile: &FanCurveProfile,
-        _factory: &FactoryFanTable,
+        profile: &FanCurveProfile,
+        factory: &FactoryFanTable,
     ) -> Result<Vec<u8>, String> {
-        Err("ZGWB-E table writes are disabled.".to_string())
+        EtronFanReference::try_compile(&profile.resolve_native_stages(factory))
+    }
+
+    fn supports_software_rpm_targets(&self) -> bool {
+        true
+    }
+
+    fn try_read_software_factory_table(
+        &mut self,
+        wmi_mode: u8,
+    ) -> Option<Result<FactoryFanTable, String>> {
+        let group = try_lock_unpoisoned(&self.state)?.qualified_group.unwrap_or(0);
+        Some(self.try_read_live_factory_table(wmi_mode, group))
+    }
+
+    fn check_software_table_ownership(&mut self) -> bool {
+        let Some(owned) = try_lock_unpoisoned(&self.state).and_then(|st| st.owned.clone()) else {
+            return false;
+        };
+        let Ok(driver) = self.verify_driver_ready() else {
+            return false;
+        };
+        self.read_snapshot_checked(driver.as_ref(), owned.mode)
+            .is_ok_and(|(group, fanm, slot, bytes)| {
+                group == owned.group && fanm == owned.fanm && slot == owned.slot && bytes == owned.expected
+            })
+    }
+
+    fn try_apply_software_rpm_targets(
+        &mut self,
+        _wmi_mode: u8,
+        cpu_rpm: i32,
+        gpu_rpm: i32,
+        _stage: usize,
+        _preserve_cooling_demand: bool,
+        factory: &FactoryFanTable,
+    ) -> Result<Option<Vec<u8>>, String> {
+        EtronFanReference::build_software_targets(factory, cpu_rpm, gpu_rpm).map(Some)
     }
 
     fn verify_owned_table_after_resume(
         &mut self,
-        _wmi_mode: u8,
-        _variant_bit: i32,
-        _expected_table132: &[u8],
+        wmi_mode: u8,
+        variant_bit: i32,
+        expected_table132: &[u8],
     ) -> bool {
-        false
+        let body = if expected_table132.len() == SNAPSHOT_SIZE_BYTES {
+            &expected_table132[..EtronFanReference::TABLE_LENGTH]
+        } else {
+            expected_table132
+        };
+        let Ok(driver) = self.verify_driver_ready() else {
+            return false;
+        };
+        self.read_snapshot_checked(driver.as_ref(), wmi_mode)
+            .is_ok_and(|(group, _, _, bytes)| group == variant_bit && bytes == body)
     }
 }
 
@@ -4609,7 +4808,12 @@ pub fn build_production_fan_adapter(
             deps.try_get_power_mode,
             deps.read_both_fans_auto,
         ))),
-        FanFamilyId::Etron | FanFamilyId::Compal => None,
+        FanFamilyId::Etron => Some(Box::new(LiveEtronFanAdapter::new(
+            identity,
+            deps.get_driver,
+            deps.try_get_power_mode,
+        ))),
+        FanFamilyId::Compal => None,
     }
 }
 
@@ -5229,7 +5433,7 @@ mod tests {
             );
         }
 
-        // Etron is OfflineReadOnly -> MUST refuse live fan adapter, while direct EC boost qualifies.
+        // Etron ZGWB-E EC 1.05 qualifies for both native 12x10 tables and direct EC boost.
         let etron_id = FanReferenceIdentity::new(
             "Predator PH16-72",
             Some("V1.11"),
@@ -5237,9 +5441,11 @@ mod tests {
             Some("eTron_RTX"),
         );
         let etron_profile = FanHardwareProfileRegistry::try_resolve(Some(&etron_id)).unwrap();
-        assert!(!etron_profile.layout.is_live_write_supported());
+        assert!(etron_profile.layout.is_live_write_supported());
+        assert!(etron_profile.capabilities.firmware_table_supported);
+        assert!(etron_profile.capabilities.native_table_software_supported);
         assert!(
-            build_production_fan_adapter(&etron_profile, etron_id.clone(), mk_deps()).is_none()
+            build_production_fan_adapter(&etron_profile, etron_id.clone(), mk_deps()).is_some()
         );
         assert!(
             build_production_direct_ec_wmi_adapter(
@@ -5250,11 +5456,45 @@ mod tests {
             .is_some()
         );
 
-        // Even a synthetic Etron/Compal profile with ProductionVerifiedWritable MUST be refused.
-        let mut fake_etron = etron_profile.clone();
-        fake_etron.layout.write_capability = NativeWriteCapability::ProductionVerifiedWritable;
-        fake_etron.capabilities.firmware_table_supported = true;
-        assert!(build_production_fan_adapter(&fake_etron, etron_id, mk_deps()).is_none());
+        // Live Etron native 12x10 XRAM write, readback, and exact factory restoration.
+        {
+            let mut ops = FakeDriverDeviceOps::new_running();
+            ops.enable_ite_super_io(EXPECTED_ITE_CHIP_ID, false);
+            ops.physical_bytes
+                .extend((0..8).map(|i| (ERAM_PHN16_71_BASE - 0x100 + i as u64, b"Predator"[i])));
+            ops.ec_xram.insert(VARIANT_SELECTOR_ADDR, 0x30); // group 0
+            ops.ec_xram.insert(FANM_ADDR, 0x00); // Balanced
+            ops.ec_xram.insert(LOADED_SLOT_ADDR, 0x00);
+            let stock = EtronFanReference::get_raw_slot(0).unwrap();
+            seed_xram_slice(&mut ops, QUANTA_TABLE_BASE, &stock);
+            let shared_ops = Arc::new(Mutex::new(ops));
+            let drv = Arc::new(
+                DriverBackend::new(DEFAULT_SERVICE_NAME, shared_ops.clone(), None).unwrap(),
+            );
+            drv.initialize(false).unwrap();
+            let mut adapter = LiveEtronFanAdapter::new(
+                etron_id.clone(),
+                Arc::new(move || Some(Arc::clone(&drv))),
+                Arc::new(|| Some(0x01)),
+            );
+            let factory = adapter.try_read_live_factory_table(0x01, 0).unwrap();
+            let custom = adapter
+                .try_apply_software_rpm_targets(0x01, 3100, 3200, 2, false, &factory)
+                .unwrap()
+                .unwrap();
+            adapter.try_apply_table(0x01, &custom).unwrap();
+            assert!(adapter.has_owned_table());
+            assert_eq!(
+                read_xram_slice(&shared_ops.lock().unwrap(), QUANTA_TABLE_BASE, stock.len()),
+                custom
+            );
+            adapter.try_restore_factory_table(0x01, 0).unwrap();
+            assert!(!adapter.has_owned_table());
+            assert_eq!(
+                read_xram_slice(&shared_ops.lock().unwrap(), QUANTA_TABLE_BASE, stock.len()),
+                stock
+            );
+        }
 
         let mut static_only_neo = FanHardwareProfileRegistry::try_get(FanFamilyId::Neo16S).unwrap();
         static_only_neo.layout = NativeFanTableLayout {

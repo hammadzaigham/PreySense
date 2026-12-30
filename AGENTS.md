@@ -20,7 +20,7 @@
 
 - Whenever changing hardware control, telemetry, discovery, safety, or recovery for one model, check every compatible firmware family in `docs/hardware/compatibility-inventory.json`, `compatibility-matrix.md`, and `equivalence-evidence.md` in the same pass, and record the outcome.
 - Reuse shared code where handler semantics match (not from chip ID or register address alone). Keep distinct protocols separate (e.g., direct EFN vs. native-table Software).
-- When firmware evidence fully establishes identity, layout, offsets, encoding, stage semantics, ownership, readback, and safe rollback/restoration, implement native support in the same pass.
+- When firmware evidence fully establishes identity, layout, offsets, encoding, stage semantics, ownership, readback, and safe rollback/restoration, implement full native EC writes in the same pass without requiring a prior live probe.
 - Require verified ownership, applied readback, safe ordering, partial-write recovery, and factory restoration for new/changed writers. Never perform speculative EC writes, treat out-of-range ERAM bytes (e.g., Panther Lake `1536/4096`) as valid power readings, add a Keep dGPU Awake toggle, or change NVIDIA/NVAPI/PCF/DDS lifetimes without evidence.
 
 ## Configuration & Logging

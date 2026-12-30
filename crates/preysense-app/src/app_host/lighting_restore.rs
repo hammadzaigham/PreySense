@@ -205,6 +205,20 @@ impl AppRuntimeCore {
         }
     }
 
+    pub(super) fn log_lighting_host_error(&self, error: &str) {
+        if error.starts_with("Keyboard backlight timeout was not acknowledged") {
+            if self.log.logger().is_debug_enabled() {
+                self.log
+                    .logger()
+                    .debug(&format!("Lighting host: {error}"));
+            }
+            return;
+        }
+        self.log
+            .logger()
+            .warn(&format!("Lighting host error: {error}"));
+    }
+
     /// Records a `LightingHost` error so resume verification can retry.
     pub(super) fn observe_lighting_host_error(&mut self, error: &str) {
         if matches!(self.lighting_restore.phase, Phase::Idle) {
@@ -258,9 +272,7 @@ impl AppRuntimeCore {
             .filter(|_| !matches!(self.lighting_restore.phase, Phase::Idle))
             .and_then(LightingHost::take_error)
         {
-            self.log
-                .logger()
-                .warn(&format!("Lighting host error: {error}"));
+            self.log_lighting_host_error(&error);
             self.observe_lighting_host_error(&error);
         }
         self.finish_animation_load();
@@ -510,10 +522,6 @@ impl AppRuntimeCore {
                 continuous,
             };
         } else {
-            // Firmware may still be settling after the launch mode restore.
-            let at = now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY;
-            self.mode_lighting_restore_at = Some(at);
-            self.lighting_restore.startup_repaint = Some((at, self.lighting_restore.user_edits));
             if self.log.logger().is_debug_enabled() {
                 self.log
                     .logger()
@@ -2629,10 +2637,7 @@ mod tests {
             assert!(writes.iter().any(|w| w == expected), "{writes:?}");
         }
         assert_eq!(writes.last().map(String::as_str), Some("timeout:40"));
-        assert_eq!(
-            f.core.mode_lighting_restore_at,
-            Some(t0 + ModeKeyLighting::EC_MODE_TRANSITION_DELAY)
-        );
+        assert_eq!(f.core.mode_lighting_restore_at, None);
         f.core.begin_startup_lighting_restore(t0);
         f.core.poll_lighting_restore(t0);
         assert!(f.settle().is_empty());

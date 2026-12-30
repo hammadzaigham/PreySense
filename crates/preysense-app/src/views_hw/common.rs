@@ -195,16 +195,6 @@ pub enum HwViewAction {
         e_core_max_mhz: Option<u32>,
         apply_gpu_limits: bool,
         gpu_power_cap_watts: Option<u32>,
-        gpu_mode_tile: GpuModeTile,
-    },
-    ApplyTuningProfile {
-        mode: PowerMode,
-        processor_policy: Option<crate::game_tuning::Overrides>,
-        pl1_watts: Option<i32>,
-        pl2_watts: Option<i32>,
-        tau_seconds: Option<u32>,
-        gpu_power_cap_watts: Option<u32>,
-        gpu_mode_tile: GpuModeTile,
     },
     ResetTuningProfile(PowerMode),
     CommitCpuThermalLimit {
@@ -213,7 +203,7 @@ pub enum HwViewAction {
         reset: bool,
     },
     SetIntelEpoOwnership(bool),
-    ApplyIntelEpoOverride,
+    SetBatteryDefaultMode(PowerMode),
     SetAdapterPowerLimitPreset(usize),
     SetGpuPowerCapWatts(Option<u32>),
     SetGpuModeTile(GpuModeTile),
@@ -252,10 +242,6 @@ pub enum HwViewAction {
         device: LightingTargetDevice,
         percent: u8,
     },
-    SetZoneBrightness {
-        zone: u8,
-        percent: u8,
-    },
     SelectLightingEffect {
         device: LightingTargetDevice,
         effect_id: String,
@@ -285,7 +271,6 @@ pub enum HwViewAction {
     },
     SetTypingOverlayAutoColor(bool),
     SetTypingOverlayColor(Rgba),
-    SetSyncAllZones(bool),
     SetSyncAllBarLeds(bool),
     SetRandomColors {
         device: LightingTargetDevice,
@@ -311,20 +296,14 @@ pub enum HwViewAction {
         follows: bool,
     },
     SetDemoBeat(bool),
-    CommitAnimationFrames,
     CommitAnimation {
         name: String,
         frames: Vec<AnimationCommitFrame>,
         play: bool,
     },
-    SaveLightingFavorites(Vec<String>),
     SaveCustomSwatches(Vec<u32>),
     ImportAnimation,
     ExportAnimation(String),
-    RequestRenameAnimation {
-        index: usize,
-        current_name: String,
-    },
     RenameAnimation {
         old_name: String,
         new_name: String,
@@ -334,7 +313,6 @@ pub enum HwViewAction {
 
     // Games, Config, Discovery & QuickGaming
     LaunchGame(String),
-    RetryGameLaunch(String),
     ToggleFavorite(String),
     AddGameManual,
     SaveGameConfig {
@@ -375,10 +353,6 @@ pub enum HwViewAction {
     SetOverlaySlots(Vec<OverlayMetricSlot>),
     ApplyOverlayDesignPreset(preysense_overlay::OverlayDesignPreset),
     ApplyCustomOverlayPreset(String),
-    SaveCustomOverlayPreset,
-    ImportOverlayPreset,
-    ExportOverlayPreset,
-    ResetOverlayDesignDefaults,
     MoveOverlaySlot {
         index: usize,
         delta: isize,
@@ -407,6 +381,12 @@ pub trait HwViewSurface {
     fn register_uia(&self, store: &mut UiaTreeStore, ctx: &HwViewContext, origin_px: PxRect);
 
     fn handle_uia_edit(&mut self, _id: &str, _value: Option<&str>) -> bool {
+        false
+    }
+
+    /// Handles UIA `RangeValuePattern.SetValue` directly so sliders with coarse pointer
+    /// drag snapping (e.g. 5 W power-limit snaps) still honor exact 1 W / stop values.
+    fn handle_uia_range_value(&mut self, _id: &str, _value: f64, _ctx: &HwViewContext) -> bool {
         false
     }
 
@@ -534,6 +514,59 @@ pub fn title_bar_for(window_automation_id: &str) -> preysense_ui::controls::Wind
         close_automation_id: format!("{window_automation_id}.BtnClose"),
         ..Default::default()
     }
+}
+
+/// Canonical Windows `PERFBOOSTMODE` (`0..=6`) localization keys shared across
+/// Tuning and Game Configuration dropdowns.
+pub const CPU_BOOST_MODE_KEYS: [StringKey; 7] = [
+    StringKey::Disabled,
+    StringKey::Enabled,
+    StringKey::Aggressive,
+    StringKey::Efficient_Enabled,
+    StringKey::Efficient_Aggressive,
+    StringKey::Aggressive_At_Guaranteed,
+    StringKey::Efficient_Aggressive_At_Guaranteed,
+];
+
+/// Hit rect for a `Lucide.Settings` button immediately left of the title-bar close (`X`) button.
+pub fn title_bar_settings_gear_rect(bar: DipRect) -> DipRect {
+    DipRect::new(
+        bar.right() - SpacingTokens::CLOSE_BUTTON_WIDTH * 2.0,
+        bar.y,
+        SpacingTokens::CLOSE_BUTTON_WIDTH,
+        SpacingTokens::TITLE_BAR_HEIGHT,
+    )
+}
+
+/// Draws the shared title-bar `Lucide.Settings` gear button beside the close (`X`) button.
+pub fn draw_title_bar_settings_gear(
+    canvas: &mut Canvas<'_>,
+    bar: DipRect,
+    hovered: bool,
+    pressed: bool,
+    theme: &ThemeTokens,
+) -> Result<DipRect, RenderError> {
+    let gear_hit = title_bar_settings_gear_rect(bar);
+    if pressed {
+        canvas.fill_rect(gear_hit, theme.button_second)?;
+    } else if hovered {
+        canvas.fill_rect(gear_hit, theme.button_hover)?;
+    }
+    preysense_ui::controls::ThemedIcon::stroke("Lucide.Settings").draw(
+        canvas,
+        DipRect::new(
+            gear_hit.center_x() - 8.0,
+            gear_hit.center_y() - 8.0,
+            16.0,
+            16.0,
+        ),
+        if hovered {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        },
+    )?;
+    Ok(gear_hit)
 }
 
 /// Draws `title_bar`, substituting `localized_title` whenever `title_bar.title`
@@ -832,7 +865,58 @@ pub fn draw_section_heading(
     canvas.draw_text(title, rect, &fmt, theme.text_primary, None)
 }
 
-/// Draws subtle horizontal separator inside a card.
+/// Draws a standard section heading with a leading 14×14 Lucide icon (`20` DIP advance).
+pub fn draw_section_heading_with_icon(
+    canvas: &mut Canvas<'_>,
+    rect: DipRect,
+    icon_key: &'static str,
+    title: &str,
+    icon_color: Rgba,
+    theme: &ThemeTokens,
+    locale: &str,
+) -> Result<(), RenderError> {
+    preysense_ui::controls::ThemedIcon::stroke(icon_key).draw(
+        canvas,
+        DipRect::new(rect.x, rect.center_y() - 7.0, 14.0, 14.0),
+        icon_color,
+    )?;
+    let title_rect = DipRect::new(
+        rect.x + 20.0,
+        rect.y,
+        (rect.width - 20.0).max(0.0),
+        rect.height,
+    );
+    draw_section_heading(canvas, title_rect, title, theme, locale)
+}
+
+/// Draws a quiet elevated status/metadata pill using `RadiiTokens::TELEMETRY_PILL`.
+pub fn draw_pill(
+    canvas: &mut Canvas<'_>,
+    rect: DipRect,
+    text: &str,
+    fg: Rgba,
+    bg: Rgba,
+    locale: &str,
+) -> Result<(), RenderError> {
+    canvas.fill_rounded_rect(rect, preysense_ui::theme::RadiiTokens::TELEMETRY_PILL, bg)?;
+    let fmt = TextFormatKey::new(
+        TypographyTokens::FONT_FAMILY,
+        TypographyTokens::FONT_SIZE_CAPTION,
+        TextWeight::SemiBold,
+        locale,
+    )
+    .with_tabular(true)
+    .with_align(TextAlign::Center, VerticalAlign::Center)
+    .with_ellipsis(true);
+    canvas.draw_text(text, rect, &fmt, fg, None)
+}
+
+/// Standard 22 DIP slider header rect positioned directly above `track`.
+pub fn slider_header_rect(track: DipRect) -> DipRect {
+    DipRect::new(track.x, track.y - 22.0, track.width, 22.0)
+}
+
+/// Draws a crisp 1px subtle horizontal separator inside a card.
 pub fn draw_separator(
     canvas: &mut Canvas<'_>,
     x: f32,
@@ -840,9 +924,10 @@ pub fn draw_separator(
     width: f32,
     theme: &ThemeTokens,
 ) -> Result<(), RenderError> {
+    let sy = y.floor() + 0.5;
     canvas.draw_line(
-        DipPoint::new(x, y),
-        DipPoint::new(x + width.max(0.0), y),
+        DipPoint::new(x, sy),
+        DipPoint::new(x + width.max(0.0), sy),
         theme.separator,
         1.0,
         false,

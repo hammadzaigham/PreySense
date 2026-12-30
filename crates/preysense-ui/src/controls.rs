@@ -36,7 +36,7 @@ pub use settings::{
     CpuFrequencySliderRow, CpuPowerLimitSliderRow, DropdownPopup, DropdownPopupState,
     RectangularSwitch, SettingActionRow,
     SettingDropdownRow, SettingProgressIndicator, SettingSliderRow, SettingSwitchRow,
-    SettingValueRow,
+    SettingValueRow, draw_dropdown_trigger,
 };
 pub use tabs::{CompactModeTile, LabeledTabSwitcher, ModeTile, SegmentedTabs};
 

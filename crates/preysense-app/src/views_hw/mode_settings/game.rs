@@ -77,7 +77,7 @@ impl ModeSettingsView {
         self.hardware_tuning_enabled = t.enabled;
         self.selected_mode = t.mode;
         let idx = power_mode_to_index(t.mode);
-        self.mode_dropdown.selected_index = idx;
+        self.mode_dropdown.selected_index = self.selector_index(t.mode);
         let o = t.overrides;
         let mode = game.modes[idx];
         self.apply_windows_power_mode = o.windows.is_some();
@@ -130,10 +130,8 @@ impl ModeSettingsView {
         if !game.edit.tuning.enabled || !game.edit.tuning.overrides.boost {
             self.boost_open = false;
         }
-        if game.edit.tuning.enabled && old.enabled {
-            self.pending_actions
-                .push(HwViewAction::ApplyQuickTuningSession(game.edit.clone()));
-        }
+        self.pending_actions
+            .push(HwViewAction::ApplyQuickTuningSession(game.edit.clone()));
         let before = old.overrides;
         let after = game.edit.tuning.overrides;
         for (node, prev, next) in [
@@ -223,11 +221,12 @@ impl ModeSettingsView {
             Item(i) => {
                 let boost = self.boost_open;
                 self.dismiss_popup();
+                let picked_mode = self.available_modes.get(i).copied();
                 self.game_change(|t| {
                     if boost {
                         t.overrides.boost_mode = Some(i as u8);
-                    } else {
-                        t.mode = power_mode_from_index(i);
+                    } else if let Some(mode) = picked_mode {
+                        t.mode = mode;
                     }
                 });
             }

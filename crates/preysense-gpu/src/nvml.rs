@@ -704,6 +704,16 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
             max_watts: max_mw as f64 / 1000.0,
         })
     }
+
+    pub fn get_vbios_version(&self, gpu_index: u32) -> Option<String> {
+        let mut access = self.manager.access()?;
+        self.check_power()?;
+        let st = access.state.as_mut()?;
+        let dev = NvmlManager::resolve_device_locked(st, gpu_index)?;
+        self.check_power()?;
+        let vbios = st.api.get_vbios_version(dev)?;
+        (self.generation == self.manager.leases().generation).then_some(vbios)
+    }
 }
 
 impl<A: NvmlApi> Drop for NvmlLease<'_, A> {

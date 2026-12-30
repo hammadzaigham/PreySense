@@ -376,6 +376,12 @@ impl SharedHwViewState<dyn HwViewSurface> {
                         if node.control_type != UiaControlKind::Slider {
                             continue;
                         }
+                        if let UiaAction::SetRangeValue(_, value) = act
+                            && self.view.handle_uia_range_value(&node.automation_id, value, ctx)
+                        {
+                            changed = true;
+                            continue;
+                        }
                         let Some(x) = node
                             .range_value
                             .and_then(|range| uia_slider_x(&act, range, rect))
@@ -695,12 +701,16 @@ impl WindowEventHandler for HwViewHandler {
                     state.motion.set_suspended_for_theme_change(true);
                 }
                 let transparent = host.backdrop_report().material_applied;
-                let clear = if transparent {
-                    state.ctx.theme.window_shell_bg
-                } else {
-                    state.ctx.theme.window_shell_bg.with_alpha(255)
-                };
                 let tr = state.transition;
+                let content_alpha = crate::views::common::transition_content_alpha(
+                    transparent,
+                    tr.window_alpha,
+                    tr.is_exiting,
+                );
+                let clear = crate::views::common::fade_clear_color(
+                    host.backdrop_clear_color(&state.ctx.theme),
+                    content_alpha,
+                );
                 let close_hovered = state.close_hovered;
                 let close_pressed = state.close_pressed;
                 let hwnd = host.hwnd();
@@ -712,6 +722,7 @@ impl WindowEventHandler for HwViewHandler {
                     transparent,
                     clear,
                     |canvas| {
+                        let pushed_opacity = canvas.push_opacity_layer(bounds, content_alpha);
                         let has_transform =
                             (tr.scale - 1.0).abs() > 0.0005 || tr.offset_y.abs() > 0.05;
                         if has_transform {
@@ -744,6 +755,9 @@ impl WindowEventHandler for HwViewHandler {
                         })();
                         if has_transform {
                             canvas.pop_transform();
+                        }
+                        if pushed_opacity {
+                            canvas.pop_opacity_layer();
                         }
                         res
                     },
@@ -1175,17 +1189,29 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
     }
 
     pub fn set_context(&self, mut ctx: HwViewContext) {
-        let reduced = {
+        let (reduced, visible, theme_update) = {
             let mut state = self.shared.borrow_mut();
             if self.hwnd.is_some() {
                 ctx.dpi = state.ctx.dpi;
                 ctx.work_area = state.ctx.work_area;
             }
+            let bg = ctx.theme.window_shell_bg.with_alpha(255);
+            let is_light = ctx.theme.is_light;
+            let backdrop = ctx.backdrop_mode();
             state.ctx = ctx;
             state.theme_dirty = true;
-            state.reduced_motion
+            (state.reduced_motion, state.visible, (bg, is_light, backdrop))
         };
         self.set_reduced_motion(reduced);
+        if visible {
+            if let Some(hwnd) = self.hwnd
+                && !hwnd.is_invalid()
+                && set_theme_for_hwnd(hwnd, theme_update.0, theme_update.1, theme_update.2)
+            {
+                self.shared.borrow_mut().theme_dirty = false;
+            }
+            self.invalidate();
+        }
     }
 
     pub fn invalidate(&self) {
@@ -1360,6 +1386,17 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
         if let Some(hwnd) = self.hwnd
             && !hwnd.is_invalid()
         {
+            let already_open = {
+                let state = self.shared.borrow();
+                (state.visible && !state.transition.is_exiting && !state.theme_dirty)
+                    .then(|| state.view.spec().activates_on_show)
+            };
+            if let Some(activates) = already_open {
+                if activates {
+                    bring_window_to_foreground(hwnd);
+                }
+                return true;
+            }
             let (
                 theme_update,
                 activates,
@@ -1656,7 +1693,7 @@ mod tests {
 
         let tuning = spec_for(WindowSurfaceId::ModeSettings);
         let wide = clamp_hw_window_size_to_work(tuning, 800.0, DipSize::new(1400.0, 900.0));
-        assert_eq!(wide.width, 996.0);
+        assert_eq!(wide.width, 1056.0);
         let narrow = clamp_hw_window_size_to_work(tuning, 800.0, DipSize::new(800.0, 600.0));
         assert_eq!(narrow.width, 800.0);
         assert_eq!(narrow.height, 600.0);

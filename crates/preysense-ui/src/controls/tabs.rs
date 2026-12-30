@@ -158,6 +158,32 @@ impl LabeledTabSwitcher {
         }
     }
 
+    /// Centralized tab synchronizer: animates both the active selection underline
+    /// and per-segment hover/press transitions without caller-side state tracking.
+    pub fn sync_motion(
+        &self,
+        motion: &mut MotionEngine,
+        rect: DipRect,
+        node_id: u64,
+        theme: &ThemeTokens,
+        now: Instant,
+    ) {
+        let target_x = self.underline_x_for(rect, self.selected_index);
+        motion.sync_tab_selection(node_id, self.selected_index, target_x, now);
+        for (i, st) in [self.left_state, self.right_state].into_iter().enumerate() {
+            let selected = i == self.selected_index;
+            let (bg, _) = tab_colors(st, selected, Rgba::TRANSPARENT, theme);
+            motion.sync_button(
+                control_child_node_id(node_id, i),
+                bg,
+                st.pressed,
+                st.disabled,
+                None,
+                now,
+            );
+        }
+    }
+
     pub fn indicator_x(&self, rect: DipRect, motion: &MotionEngine, node_id: u64) -> f32 {
         motion
             .indicator_x(node_id)
@@ -406,6 +432,35 @@ impl SegmentedTabs {
         }
     }
 
+    /// Centralized tab synchronizer: animates both the active selection underline
+    /// and per-segment hover/press transitions without caller-side state tracking.
+    pub fn sync_motion(
+        &self,
+        motion: &mut MotionEngine,
+        rect: DipRect,
+        node_id: u64,
+        idle_bg: Rgba,
+        theme: &ThemeTokens,
+        now: Instant,
+    ) {
+        if let Some(target_x) = self.underline_x_for(rect, self.selected_index) {
+            motion.sync_tab_selection(node_id, self.selected_index, target_x, now);
+        }
+        for i in 0..self.labels.len() {
+            let st = self.states.get(i).copied().unwrap_or_default();
+            let selected = i == self.selected_index;
+            let (bg, _) = tab_colors(st, selected, idle_bg, theme);
+            motion.sync_button(
+                control_child_node_id(node_id, i),
+                bg,
+                st.pressed,
+                st.disabled,
+                None,
+                now,
+            );
+        }
+    }
+
     pub fn indicator_x(&self, rect: DipRect, motion: &MotionEngine, node_id: u64) -> Option<f32> {
         motion
             .indicator_x(node_id)
@@ -533,6 +588,32 @@ impl SegmentedTabs {
         locale: &str,
         icons: &[Option<&'static str>],
     ) -> Result<(), RenderError> {
+        self.draw_track_with_icons_inner(canvas, rect, theme, locale, icons, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_track_with_icons_with_motion(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: DipRect,
+        theme: &ThemeTokens,
+        locale: &str,
+        icons: &[Option<&'static str>],
+        motion: &MotionEngine,
+        node_id: u64,
+    ) -> Result<(), RenderError> {
+        self.draw_track_with_icons_inner(canvas, rect, theme, locale, icons, Some((motion, node_id)))
+    }
+
+    fn draw_track_with_icons_inner(
+        &self,
+        canvas: &mut Canvas<'_>,
+        rect: DipRect,
+        theme: &ThemeTokens,
+        locale: &str,
+        icons: &[Option<&'static str>],
+        motion_ctx: Option<(&MotionEngine, u64)>,
+    ) -> Result<(), RenderError> {
         let count = self.labels.len();
         if count == 0 {
             return Ok(());
@@ -547,49 +628,88 @@ impl SegmentedTabs {
         let seg_w = track.width / count as f32;
         let fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_BODY,
+            TypographyTokens::FONT_SIZE_CONTROL,
             TextWeight::Medium,
             locale,
         )
         .with_align(TextAlign::Center, VerticalAlign::Center)
         .with_ellipsis(true);
+        let sliding_ul_x = motion_ctx.and_then(|(motion, node_id)| motion.indicator_x(node_id));
         for i in 0..count {
             let seg = DipRect::new(track.x + i as f32 * seg_w, track.y, seg_w, track.height);
             let st = self.states.get(i).copied().unwrap_or_default();
             let selected = i == self.selected_index;
-            let (bg, fg) = tab_colors(st, selected, Rgba::TRANSPARENT, theme);
-            if bg.a > 0 {
-                canvas.fill_rounded_rect(seg, RadiiTokens::CONTROL, bg)?;
-            }
-            if let Some(icon_key) = icons.get(i).copied().flatten() {
-                let m = canvas
-                    .text_cache_mut()
-                    .measure_text_spec(&self.labels[i], fmt, seg.width, seg.height, None)?;
-                let total_w = 16.0 + 8.0 + m.width;
-                let sx = seg.center_x() - total_w * 0.5;
-                ThemedIcon::stroke(icon_key).draw(
-                    canvas,
-                    DipRect::new(sx, seg.center_y() - 8.0, 16.0, 16.0),
-                    fg,
-                )?;
-                let tr = DipRect::new(sx + 24.0, seg.y, m.width + 2.0, seg.height);
-                canvas.draw_text_spec(&self.labels[i], tr, fmt, fg, None)?;
+            let (default_bg, fg) = tab_colors(st, selected, Rgba::TRANSPARENT, theme);
+            let (bg, scale) = if let Some((motion, node_id)) = motion_ctx {
+                let child_id = control_child_node_id(node_id, i);
+                (
+                    motion
+                        .current_color(TrackKey::new(child_id, AnimatedProperty::Background))
+                        .unwrap_or(default_bg),
+                    motion.press_scale(child_id, st.pressed, st.disabled),
+                )
             } else {
-                canvas.draw_text_spec(&self.labels[i], seg, fmt, fg, None)?;
+                (default_bg, 1.0)
+            };
+            let scaled = (scale - 1.0).abs() > 0.0005;
+            if scaled {
+                canvas.push_transform(anchor_scale_translate_matrix(
+                    seg.center_x(),
+                    seg.center_y(),
+                    scale,
+                    0.0,
+                ));
             }
-            draw_selection_underline(
-                canvas,
-                seg,
-                theme.accent,
-                if selected { 1.0 } else { 0.0 },
-            )?;
-            draw_focus_ring(
-                canvas,
-                seg,
-                RadiiTokens::CONTROL,
-                theme,
-                st.effective().keyboard_focused,
-            )?;
+            let res = (|| -> Result<(), RenderError> {
+                if bg.a > 0 {
+                    canvas.fill_rounded_rect(seg, RadiiTokens::CONTROL, bg)?;
+                }
+                if let Some(icon_key) = icons.get(i).copied().flatten() {
+                    let m = canvas
+                        .text_cache_mut()
+                        .measure_text_spec(&self.labels[i], fmt, seg.width, seg.height, None)?;
+                    let total_w = 16.0 + 8.0 + m.width;
+                    let sx = seg.center_x() - total_w * 0.5;
+                    ThemedIcon::stroke(icon_key).draw(
+                        canvas,
+                        DipRect::new(sx, seg.center_y() - 8.0, 16.0, 16.0),
+                        fg,
+                    )?;
+                    let tr = DipRect::new(sx + 24.0, seg.y, m.width + 2.0, seg.height);
+                    canvas.draw_text_spec(&self.labels[i], tr, fmt, fg, None)?;
+                } else {
+                    canvas.draw_text_spec(&self.labels[i], seg, fmt, fg, None)?;
+                }
+                if sliding_ul_x.is_none() {
+                    draw_selection_underline(
+                        canvas,
+                        seg,
+                        theme.accent,
+                        if selected { 1.0 } else { 0.0 },
+                    )?;
+                }
+                draw_focus_ring(
+                    canvas,
+                    seg,
+                    RadiiTokens::CONTROL,
+                    theme,
+                    st.effective().keyboard_focused,
+                )
+            })();
+            if scaled {
+                canvas.pop_transform();
+            }
+            res?;
+        }
+        if let Some((motion, node_id)) = motion_ctx
+            && let Some(ul) = motion.indicator_rect(
+                node_id,
+                track.bottom() - SpacingTokens::UNDERLINE_HEIGHT - 3.0,
+                SpacingTokens::UNDERLINE_WIDTH,
+                SpacingTokens::UNDERLINE_HEIGHT,
+            )
+        {
+            canvas.fill_rounded_rect(ul, RadiiTokens::UNDERLINE, theme.accent)?;
         }
         Ok(())
     }

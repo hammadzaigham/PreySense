@@ -242,7 +242,8 @@ impl CustomThemePalette {
 pub struct TypographyTokens;
 
 impl TypographyTokens {
-    pub const FONT_FAMILY: &'static str = "Segoe UI";
+    pub const FONT_FAMILY: &'static str = "Segoe UI Variable Text";
+    pub const FALLBACK_FONT_FAMILY: &'static str = "Segoe UI";
     pub const DISPLAY_FONT_FAMILY: &'static str = "Segoe UI Variable Display";
     pub const FONT_SIZE_TITLE: f32 = 14.0;
     pub const FONT_SIZE_SECTION: f32 = 13.0;
@@ -581,6 +582,17 @@ fn builtin_seed(theme: ApplicationTheme) -> ThemeSeed {
             chart_cpu: rgb(0x2F6F5E),
             chart_gpu: rgb(0x7C3AED),
         },
+        ApplicationTheme::Glass => ThemeSeed {
+            background: rgb(0x202024),
+            surface: rgb(0x2A2A2F),
+            control: rgb(0x33333A),
+            text: rgb(0xF2F2F7),
+            secondary: rgb(0x98989F),
+            border: rgb(0x46464F),
+            accent: rgb(0xC8C8D0),
+            chart_cpu: rgb(0xDFDFE6),
+            chart_gpu: rgb(0x98989F),
+        },
         _ => ThemeSeed {
             background: rgb(0x000000),
             surface: rgb(0x080808),
@@ -611,7 +623,27 @@ impl ThemeTokens {
         glass_accent_override: Option<Rgba>,
         glass_supported: bool,
     ) -> Self {
-        let glass = theme == ApplicationTheme::Glass && glass_supported;
+        Self::resolve_with_backdrop(
+            theme,
+            custom,
+            glass_accent_override,
+            glass_supported,
+            crate::window::BackdropMode::GlassAcrylic,
+        )
+    }
+
+    /// Resolves semantic tokens tuned for the active DWM backdrop mode following
+    /// Desktop Acrylic (`DWMSBT_TRANSIENTWINDOW`) guidelines.
+    pub fn resolve_with_backdrop(
+        theme: ApplicationTheme,
+        custom: Option<&CustomThemePalette>,
+        glass_accent_override: Option<Rgba>,
+        glass_supported: bool,
+        backdrop: crate::window::BackdropMode,
+    ) -> Self {
+        let glass = theme == ApplicationTheme::Glass
+            && glass_supported
+            && backdrop != crate::window::BackdropMode::Solid;
         let base_seed = if theme == ApplicationTheme::Custom {
             if let Some(c) = custom.filter(|p| {
                 Rgba::from_hex(&p.background).is_some()
@@ -645,13 +677,13 @@ impl ThemeTokens {
                 && base_seed.background.relative_luminance() > 0.179);
 
         let accent = if glass {
-            glass_accent_override.unwrap_or(rgb(0x00AEC7))
+            glass_accent_override.unwrap_or(rgb(0xC8C8D0))
         } else {
             base_seed.accent
         };
 
-        let on_accent = if glass && glass_accent_override.is_none() {
-            rgb(0x061317)
+        let on_accent = if theme == ApplicationTheme::Glass && glass_accent_override.is_none() {
+            rgb(0x141418)
         } else if theme == ApplicationTheme::Light {
             Rgba::WHITE
         } else if theme == ApplicationTheme::Dark || theme == ApplicationTheme::Glass {
@@ -689,36 +721,69 @@ impl ThemeTokens {
             separator,
             input_focus_bg,
         ) = if glass {
+            // Apple Liquid Glass / Desktop Acrylic (`TintColor #141418`,
+            // `TintLuminosityOpacity 0.55`, subtle hairlines without specular rim).
             (
-                argb(0x520A0C10),
-                argb(0x3814161C),
-                argb(0x44181B22),
-                argb(0x4A1B1E26),
-                argb(0x3812141A),
-                argb(0x66242832),
-                argb(0x34FFFFFF),
-                argb(0x1EFFFFFF),
-                rgb(0xF5F6FA),
-                rgb(0xB6BCC8),
-                rgb(0x8B92A0),
-                rgb(0xE8ECF2),
-                rgb(0x8B92A0),
-                argb(0x501E222A),
-                argb(0x402A2E38),
-                rgb(0xE8ECF2),
+                argb(0x8C141418),
+                argb(0x15FFFFFF),
+                argb(0x1CFFFFFF),
+                argb(0x12FFFFFF),
+                argb(0x28FFFFFF),
+                argb(0x1CFFFFFF),
+                argb(0x1CFFFFFF),
+                argb(0x12FFFFFF),
+                rgb(0xF2F2F7),
+                rgb(0xC2C2CA),
+                rgb(0xA8A8B0),
+                rgb(0xF2F2F7),
+                rgb(0xA8A8B0),
+                argb(0x1CFFFFFF),
+                argb(0x0DFFFFFF),
+                rgb(0xF2F2F7),
                 Rgba::WHITE,
-                Rgba::BLACK,
-                accent.with_alpha(0x48),
-                argb(0xE00A0C10),
-                argb(0xEB0F1117),
-                argb(0x38FFFFFF),
-                argb(0x20FFFFFF),
+                argb(0x33000000),
+                if glass_accent_override.is_none() {
+                    argb(0x38FFFFFF)
+                } else {
+                    accent.with_alpha(0x42)
+                },
+                argb(0xCC141418),
+                argb(0x80424247),
+                argb(0x30FFFFFF),
+                argb(0x15FFFFFF),
+                argb(0x14FFFFFF),
                 argb(0x22FFFFFF),
-                argb(0x66242832),
             )
-        } else if theme == ApplicationTheme::Dark
-            || (theme == ApplicationTheme::Glass && !glass_supported)
-        {
+        } else if theme == ApplicationTheme::Glass && !glass_supported {
+            // Fallback matching Taskbar Mod `FallbackColor #202024`.
+            (
+                rgb(0x202024),
+                rgb(0x2A2A2F),
+                rgb(0x33333A),
+                rgb(0x33333A),
+                rgb(0x46464F),
+                rgb(0x3D3D46),
+                rgb(0x46464F),
+                rgb(0x33333A),
+                rgb(0xF2F2F7),
+                rgb(0xC2C2CA),
+                rgb(0xA8A8B0),
+                rgb(0xF2F2F7),
+                rgb(0xA8A8B0),
+                rgb(0x33333A),
+                rgb(0x26262C),
+                rgb(0xF2F2F7),
+                Rgba::WHITE,
+                rgb(0x141418),
+                accent.with_alpha(0x3D),
+                rgb(0x202024),
+                rgb(0x3C3C44),
+                rgb(0x5A5A66),
+                argb(0x15FFFFFF),
+                rgb(0x33333A),
+                rgb(0x33333A),
+            )
+        } else if theme == ApplicationTheme::Dark {
             (
                 rgb(0x000000),
                 rgb(0x080808),
@@ -740,8 +805,8 @@ impl ThemeTokens {
                 Rgba::BLACK,
                 rgb(0x142C33),
                 rgb(0x080808),
-                rgb(0x101010),
-                rgb(0x2A2A2A),
+                rgb(0x1C1C20),
+                rgb(0x36363E),
                 argb(0x18FFFFFF),
                 rgb(0x1A1A1A),
                 rgb(0x181818),
@@ -800,7 +865,11 @@ impl ThemeTokens {
                 s.background,
                 selected,
                 s.surface,
-                if is_light { Rgba::WHITE } else { s.control },
+                if is_light {
+                    Rgba::WHITE
+                } else {
+                    s.control.mix(s.text, 0.06)
+                },
                 s.border,
                 if is_light {
                     argb(0x14000000)
@@ -874,9 +943,19 @@ impl ThemeTokens {
             input_focus_bg,
             surface_overlay_light,
             popup_bg,
-            popup_border: Rgba::lerp_transition(popup_border, text_primary, 0.12),
-            popup_item_hover: button_hover,
-            popup_item_selected: control_selected,
+            popup_border: Rgba::lerp_transition(popup_border, text_primary, 0.14),
+            popup_item_hover: if glass {
+                argb(0x24FFFFFF)
+            } else if is_light {
+                button_hover
+            } else {
+                popup_bg.mix(text_primary, 0.09)
+            },
+            popup_item_selected: if glass {
+                argb(0x14FFFFFF)
+            } else {
+                control_selected
+            },
             success: rgb(0x2ECC71),
             success_surface,
             success_text,
@@ -886,7 +965,7 @@ impl ThemeTokens {
             warning_surface_subtle,
             warning_text,
             danger: rgb(0xE81123),
-            danger_pressed: rgb(0xF1707A),
+            danger_pressed: rgb(0xB21422),
             chart_cpu: base_seed.chart_cpu,
             chart_gpu: base_seed.chart_gpu,
             mode_eco: rgb(0x10FF10),
@@ -951,7 +1030,24 @@ mod tests {
                 "{theme:?} secondary text vs card bg contrast = {:.2}",
                 t.text_secondary.contrast_ratio(t.card_bg)
             );
+            assert!(
+                t.text_primary.meets_wcag_aa(t.popup_bg),
+                "{theme:?} primary text vs popup bg contrast = {:.2}",
+                t.text_primary.contrast_ratio(t.popup_bg)
+            );
+            assert_ne!(
+                t.popup_bg, t.button_main,
+                "{theme:?} popup_bg should elevate above button_main"
+            );
+            assert_ne!(
+                t.popup_item_hover, t.popup_bg,
+                "{theme:?} popup_item_hover must be distinct from popup_bg"
+            );
         }
+        let glass_active = ThemeTokens::resolve(ApplicationTheme::Glass, None, None, true);
+        assert_ne!(glass_active.popup_bg, glass_active.button_main);
+        assert_ne!(glass_active.popup_item_hover, glass_active.popup_bg);
+        assert_ne!(glass_active.popup_item_hover, glass_active.popup_item_selected);
     }
 
     #[test]
@@ -965,6 +1061,34 @@ mod tests {
         assert!(supported.is_glass_active);
         assert_eq!(supported.window_host_bg, Rgba::TRANSPARENT);
         assert!(supported.window_shell_bg.a < 255);
+    }
+
+    #[test]
+    fn glass_acrylic_tokens_and_popup_contrast_are_valid() {
+        use crate::window::{BackdropMode, backdrop_clear_color};
+
+        let acrylic = ThemeTokens::resolve_with_backdrop(
+            ApplicationTheme::Glass,
+            None,
+            None,
+            true,
+            BackdropMode::GlassAcrylic,
+        );
+        assert!(acrylic.is_glass_active);
+        assert!(acrylic.window_shell_bg.a < 255);
+        assert_eq!(
+            backdrop_clear_color(BackdropMode::GlassAcrylic, &acrylic, true),
+            acrylic.window_shell_bg
+        );
+        assert_eq!(
+            backdrop_clear_color(BackdropMode::GlassAcrylic, &acrylic, false),
+            acrylic.window_shell_bg.with_alpha(255)
+        );
+        assert!(
+            acrylic
+                .text_primary
+                .meets_wcag_aa(acrylic.popup_bg.with_alpha(255))
+        );
     }
 
     #[test]

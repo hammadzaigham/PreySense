@@ -659,6 +659,37 @@ mod fans {
     }
 
     #[test]
+    fn seeded_discovery_cache_verifies_signature_and_falls_back_when_stale() {
+        let mut fake = FakeDriverDeviceOps::new_running();
+        fake.seed_physical_bytes(ERM4, b"Predator");
+        fake.seed_physical_bytes(ERAM + 0x58, &[52]);
+        fake.seed_physical_bytes(ERAM + 0x5c, &1800u16.to_be_bytes());
+        fake.seed_physical_bytes(ERAM + 0x6a, &1700u16.to_be_bytes());
+        let (driver, ops) = fake_driver(fake);
+        let mut runtime = backend(NEO, Some(driver));
+        runtime.seed_discovery_cache(Some(ERAM), None, Some(0));
+        ops.lock().unwrap().recorded_ioctls.clear();
+        let sample = runtime.sample_telemetry(TelemetryDemand::MAIN_WINDOW, 1);
+        assert_eq!(sample.cpu.temp_celsius.value, Some(52));
+        assert_eq!(runtime.discovery_cache_snapshot().0, Some(ERAM));
+        assert!(physical_reads(&ops).contains(&ERM4));
+        assert_read_only(&ops);
+
+        // Stale seeded base must fall back to verified discovery instead of failing permanently.
+        let mut fake2 = FakeDriverDeviceOps::new_running();
+        fake2.seed_physical_bytes(ERM4, b"Predator");
+        fake2.seed_physical_bytes(ERAM + 0x58, &[53]);
+        fake2.seed_physical_bytes(ERAM + 0x5c, &1900u16.to_be_bytes());
+        fake2.seed_physical_bytes(ERAM + 0x6a, &1800u16.to_be_bytes());
+        let (driver2, _ops2) = fake_driver(fake2);
+        let mut runtime2 = backend(NEO, Some(driver2));
+        runtime2.seed_discovery_cache(Some(ERAM + 0x1000), None, None);
+        let sample2 = runtime2.sample_telemetry(TelemetryDemand::MAIN_WINDOW, 2);
+        assert_eq!(sample2.cpu.temp_celsius.value, Some(53));
+        assert_eq!(runtime2.discovery_cache_snapshot().0, Some(ERAM));
+    }
+
+    #[test]
     fn zero_stage_11_round_trip_orders_targets_before_lowering_and_after_raising() {
         let factory = FactoryFanReference::get_table(1, 0).unwrap();
         let original = Native::encode_factory_table(&factory);

@@ -78,5 +78,6 @@ Use the ignored `.artifacts/dev/` directory for disposable output. Runtime captu
 - `Monitor-Window.ps1` — process health, HWNDs, and crash logs
 - `Capture-Window.ps1` — DPI-aware `PrintWindow` PNG capture with shadow cropping
 - `Inspect-UiTree.ps1` — UI Automation dump (`-Sliders`, `-Switches`, `-Buttons`)
+- `Test-PreySenseFunctionalAudit.ps1` — disposable-config, cycle-safe UIA functional & optional screenshot audit across every window (`-Theme`, `-Simulate`, `-Exhaustive`, `-CaptureDir`, `-ExecutablePath`)
 - `UiAutomation.ps1` — low-level UIA navigation, inspection, selection, and `-Diagnostic`
 - `Test-PreySenseNavigation.ps1` — full visible-window navigation, reuse, and close/reopen report

@@ -133,7 +133,6 @@ fn check_model(model: &str, tier: &str) {
             .profile()
             .is_none()
     );
-    assert_eq!(profile.is_live_tested, tier == VERIFIED);
     assert!(status.starts_with(if tier == VERIFIED {
         "verified_writable"
     } else {

@@ -1817,9 +1817,7 @@
   <data name="Battery_Manufacturer" xml:space="preserve"><value>Manufacturer</value></data>
   <data name="Battery_Model" xml:space="preserve"><value>Model</value></data>
   <data name="Battery_Chemistry" xml:space="preserve"><value>Chemistry</value></data>
-  <data name="Metrics_Live_Power" xml:space="preserve"><value>Live Power</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Limiting Reason</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>Idle</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Critical Temperature</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Power Brake</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Hardware Slowdown</value></data>
@@ -1891,12 +1889,6 @@
   <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
     <value>Acrylic</value>
   </data>
-  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
-    <value>Mica</value>
-  </data>
-  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
-    <value>Mica Alt</value>
-  </data>
   <data name="Ember" xml:space="preserve">
     <value>Ember</value>
   </data>
@@ -1928,7 +1920,7 @@
     <value>In progress</value>
   </data>
   <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
-    <value>Last calibrated</value>
+    <value>Last Calibrated</value>
   </data>
   <data name="Battery_Calibration_Never" xml:space="preserve">
     <value>Never</value>
@@ -3190,5 +3182,38 @@ Max 35 MB, under 32-bit color</value>
   </data>
   <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
     <value>Default (executable folder)</value>
+  </data>
+  <data name="Battery_Management" xml:space="preserve">
+    <value>Battery Management</value>
+  </data>
+  <data name="Battery_Live_Telemetry" xml:space="preserve">
+    <value>Live Battery Telemetry</value>
+  </data>
+  <data name="Battery_Health_And_Capacity" xml:space="preserve">
+    <value>Battery Health &amp; Capacity</value>
+  </data>
+  <data name="Battery_Hardware_Information" xml:space="preserve">
+    <value>Battery Hardware Information</value>
+  </data>
+  <data name="Battery_Hardware_Summary" xml:space="preserve">
+    <value>Manufacturer, model, chemistry and cell voltages</value>
+  </data>
+  <data name="Battery_Charge_Header" xml:space="preserve">
+    <value>Battery Charge</value>
+  </data>
+  <data name="Battery_Ac_Connected" xml:space="preserve">
+    <value>AC Connected</value>
+  </data>
+  <data name="Battery_Health_Short" xml:space="preserve">
+    <value>Health</value>
+  </data>
+  <data name="Battery_Temperature_Short" xml:space="preserve">
+    <value>Temperature</value>
+  </data>
+  <data name="Battery_Cycles_Short" xml:space="preserve">
+    <value>Cycles</value>
+  </data>
+  <data name="Details" xml:space="preserve">
+    <value>Details</value>
   </data>
 </root>

@@ -53,9 +53,7 @@ pub use light_bar_artwork::{
     LIGHT_BAR_WIDTH, LightBarTransform,
 };
 pub use lighting_settings::LightingSettingsView;
-pub use metrics::{
-    FormattedLivePower, LivePowerSnapshot, MetricsTab, MetricsView, OverlayHudFlags,
-};
+pub use metrics::{MetricsTab, MetricsView, OverlayHudFlags};
 pub use mode_settings::ModeSettingsView;
 pub use native_ec_stage_editor::{
     NativeEcStageEditorView, NativeStageFirmwareProfile, StageFieldPermissions,
@@ -94,7 +92,7 @@ mod tests {
             SurfaceCheck {
                 view: Box::new(TuningWorkspace::new()),
                 id: WindowSurfaceId::ModeSettings,
-                width_dip: 996,
+                width_dip: 1056,
                 show_in_taskbar: true,
                 automation_id: automation_ids::tuning::WINDOW,
                 root_uia_id: 1001,
@@ -114,14 +112,6 @@ mod tests {
                 show_in_taskbar: true,
                 automation_id: automation_ids::fans::WINDOW,
                 root_uia_id: 1201,
-            },
-            SurfaceCheck {
-                view: Box::new(FanSettingsView::new()),
-                id: WindowSurfaceId::FanSettings,
-                width_dip: 460,
-                show_in_taskbar: true,
-                automation_id: automation_ids::fans::SETTINGS_WINDOW,
-                root_uia_id: 1301,
             },
             SurfaceCheck {
                 view: Box::new(NativeEcStageEditorView::new(
@@ -195,17 +185,9 @@ mod tests {
                 automation_id: automation_ids::overlay::METRICS_WINDOW,
                 root_uia_id: 2101,
             },
-            SurfaceCheck {
-                view: Box::new(OverlaySettingsView::new()),
-                id: WindowSurfaceId::OverlaySettings,
-                width_dip: 520,
-                show_in_taskbar: true,
-                automation_id: automation_ids::overlay::SETTINGS_WINDOW,
-                root_uia_id: 2201,
-            },
         ];
 
-        assert_eq!(views.len(), 13);
+        assert_eq!(views.len(), 11);
         for check in &views {
             assert_eq!(check.view.surface_id(), check.id);
             let spec = spec_for(check.id);

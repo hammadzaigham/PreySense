@@ -1800,7 +1800,7 @@ impl IntelDttServiceController for WindowsIntelDttServiceController {
     fn is_any_service_running(&self) -> bool {
         Self::SERVICE_NAMES
             .iter()
-            .all(|name| Self::query_service_running(name) == Some(true))
+            .any(|name| Self::query_service_running(name) == Some(true))
     }
 
     /// Mirrors `WindowsIntelDttServiceController.IsEpoPolicyLoaded()` in C#: inspects
@@ -1873,6 +1873,7 @@ impl IntelDttServiceController for WindowsIntelDttServiceController {
             for id in &umdf {
                 Self::restart_pnp_device(id)?;
             }
+            wait_for_epo_policy_loaded(self);
             return Ok(());
         }
 
@@ -1926,7 +1927,10 @@ impl IntelDttServiceController for WindowsIntelDttServiceController {
         let _ = unsafe { CloseServiceHandle(scm) };
         match start_err {
             Some(e) => Err(e),
-            None => Ok(()),
+            None => {
+                wait_for_epo_policy_loaded(self);
+                Ok(())
+            }
         }
     }
 }
@@ -1994,24 +1998,49 @@ impl IntelEpoOverrideService {
         best.map(|(_, p)| p)
     }
 
+    fn oem_epo_has_platform_rules(oem_epo_path: &Path, cpu_id: Option<&str>) -> bool {
+        let Some(cpu_id) = cpu_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        let Ok(bytes) = fs::read(oem_epo_path) else {
+            return false;
+        };
+        IntelDttConfigCodec::try_read_oem_epo_references(&bytes, cpu_id).is_some()
+    }
+
     pub fn read_configured_epo_policy(&self, known_oem_path: Option<&Path>) -> Option<bool> {
         let data_dtt = self.driver_data_path.parent()?.join("dtt.config");
-        let source = if data_dtt.is_file() {
-            data_dtt
+        let (source, oem_epo) = if data_dtt.is_file() {
+            (data_dtt, None)
         } else {
             let oem = match known_oem_path {
                 Some(p) => p.to_path_buf(),
                 None => self.find_installed_driver_store_epo_config()?,
             };
-            oem.parent()?.join("dtt.config")
+            let dtt = oem.parent()?.join("dtt.config");
+            (dtt, Some(oem))
         };
-        if !source.is_file() {
+        let cpu_id = IntelDttConfigCodec::get_current_platform_cpu_id();
+        let configured = if source.is_file() {
+            let bytes = fs::read(source).ok()?;
+            let segments = IntelDttConfigCodec::decode_segments(&bytes).ok()?;
+            IntelDttConfigCodec::read_epo_default_policy(&segments, cpu_id.as_deref())
+        } else {
+            None
+        };
+        if configured == Some(true) || oem_epo.is_none() {
+            return configured;
+        }
+        // DriverStore dtt.config DefaultPolicies may omit EPO on platforms (e.g. ARL S/HX)
+        // where firmware/ACPI loads DptfPolicyEnergyPerformanceOptimizer.dll anyway.
+        // When epo.config defines active processor rules for this CPU and WUDFHost could
+        // not be inspected (non-elevated), avoid claiming EPO is disabled.
+        if let Some(oem_path) = oem_epo.as_deref()
+            && Self::oem_epo_has_platform_rules(oem_path, cpu_id.as_deref())
+        {
             return None;
         }
-        let bytes = fs::read(source).ok()?;
-        let segments = IntelDttConfigCodec::decode_segments(&bytes).ok()?;
-        let cpu_id = IntelDttConfigCodec::get_current_platform_cpu_id();
-        IntelDttConfigCodec::read_epo_default_policy(&segments, cpu_id.as_deref())
+        configured
     }
 
     fn is_epo_policy_effective(&self, known_oem_path: Option<&Path>) -> Option<bool> {
@@ -2386,6 +2415,21 @@ impl IntelEpoOverrideService {
                 format!("{error} Restored the previous EPO file, but reload failed: {rb_err}")
             }
         }
+    }
+}
+
+fn wait_for_epo_policy_loaded(ctrl: &WindowsIntelDttServiceController) {
+    // After a UMDF/service restart, `WUDFHost.exe` loads `dptf.dll` before
+    // `DptfPolicyEnergyPerformanceOptimizer.dll`. Wait briefly on the worker thread
+    // so immediate status probes do not report a false transient `NotAvailable`.
+    const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(150);
+    let deadline = std::time::Instant::now() + MAX_WAIT;
+    loop {
+        if ctrl.is_epo_policy_loaded() == Some(true) || std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(POLL_INTERVAL);
     }
 }
 
@@ -2925,5 +2969,83 @@ mod tests {
             "expected environment variable expansion: {}",
             parsed.display()
         );
+    }
+
+    #[test]
+    fn non_elevated_arl_hx_with_apo_only_dtt_config_keeps_epo_available() {
+        let Some(cpu_id) = IntelDttConfigCodec::get_current_platform_cpu_id() else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!(
+            "preysense_epo_dtt_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let store_dir = root
+            .join("DriverStore")
+            .join("dtt_sw.inf_amd64_test")
+            .join("configuration");
+        let data_dir = root
+            .join("DriverData")
+            .join("Intel")
+            .join("DTT")
+            .join("configuration");
+        fs::create_dir_all(&store_dir).unwrap();
+        fs::create_dir_all(&data_dir).unwrap();
+
+        let epo_seg0 = r#"{"CommonConfiguration":{"WindowsOsSettings":{"Settings":[{"Name":"FrequencyCapCore","Guid":"75b0ae3f-bce0-45a7-8c89-c9611c25e101"}]}}}"#;
+        let epo_seg1 = format!(
+            r#"{{"ApplicableEnvironment":{{"PlatformCpuIds":["{cpu_id}"]}},"Configuration":{{"PPMSettings":{{"AC":[{{"P1":{{"FrequencyCapCore":5300}}}}]}}}}}}"#
+        );
+        fs::write(
+            store_dir.join("epo.config"),
+            IntelDttConfigCodec::encode_segments(&[epo_seg0.to_string(), epo_seg1]),
+        )
+        .unwrap();
+
+        let dtt_apo_only = IntelDttConfigCodec::encode_segments(&[format!(
+            r#"{{"ApplicableEnvironment":{{"PlatformCpuIds":["{cpu_id}"]}},"Configuration":{{"DefaultPolicies":[{{"APO":"3BD73919-B7E7-4ACB-BA23-72C39B9BC3BD"}}]}}}}"#
+        )]);
+        fs::write(store_dir.join("dtt.config"), &dtt_apo_only).unwrap();
+
+        let non_elevated_svc = IntelEpoOverrideService::new(
+            data_dir.join("epo.config"),
+            root.join("DriverStore"),
+            Box::new(MemStateStore(Arc::new(Mutex::new(None)))),
+            Box::new(FakeDttCtrl {
+                installed: true,
+                epo_loaded: None,
+                fail_next: Arc::new(Mutex::new(false)),
+                restarts: Arc::new(Mutex::new(0usize)),
+            }),
+        );
+        assert_eq!(non_elevated_svc.get_status(), IntelEpoOverrideStatus::Inactive);
+        assert!(non_elevated_svc.is_epo_stack_running());
+
+        // When elevated inspection explicitly confirms WUDFHost did not load EPO, remain NotAvailable.
+        let elevated_not_loaded = IntelEpoOverrideService::new(
+            data_dir.join("epo.config"),
+            root.join("DriverStore"),
+            Box::new(MemStateStore(Arc::new(Mutex::new(None)))),
+            Box::new(FakeDttCtrl {
+                installed: true,
+                epo_loaded: Some(false),
+                fail_next: Arc::new(Mutex::new(false)),
+                restarts: Arc::new(Mutex::new(0usize)),
+            }),
+        );
+        assert_eq!(
+            elevated_not_loaded.get_status(),
+            IntelEpoOverrideStatus::NotAvailable
+        );
+
+        // Explicit DriverData dtt.config override omitting EPO disables EPO detection.
+        fs::write(data_dir.join("dtt.config"), &dtt_apo_only).unwrap();
+        assert_eq!(non_elevated_svc.get_status(), IntelEpoOverrideStatus::NotAvailable);
+
+        let _ = fs::remove_dir_all(root);
     }
 }

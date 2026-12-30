@@ -22,7 +22,7 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, draw_color_swatch,
-    draw_scrollbar_if_needed, draw_title_bar, footer_rect_for_window, title_bar_close_record, vk,
+    draw_scrollbar_if_needed, draw_title_bar, footer_rect_for_window, title_bar_close_record,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,7 +218,7 @@ impl CustomThemeView {
         });
         let hex_boxes = core::array::from_fn(|i| {
             DipRect::new(
-                slot_rows[i].right() - 118.0,
+                slot_rows[i].right() - 112.0,
                 slot_rows[i].center_y() - 15.0,
                 112.0,
                 30.0,
@@ -322,7 +322,7 @@ impl CustomThemeView {
         } else {
             0.0
         };
-        let content_height = 8.0 + palette_card_h + warn_extra + 10.0;
+        let content_height = 8.0 + palette_card_h + warn_extra;
 
         let footer_h = WindowFooterSurface::desired_height();
         let total = SpacingTokens::TITLE_BAR_HEIGHT
@@ -659,10 +659,6 @@ impl CustomThemeView {
         if !self.boxes[idx].focused {
             return None;
         }
-        if key == vk::ESCAPE {
-            self.boxes[idx].focused = false;
-            return Some(Vec::new());
-        }
         let handled = self.boxes[idx].handle_hex_key_down(
             key,
             preysense_ui::controls::is_ctrl_held(),
@@ -689,7 +685,7 @@ impl CustomThemeView {
 
 impl NativeView for CustomThemeView {
     fn surface_id(&self) -> WindowSurfaceId {
-        WindowSurfaceId::CustomTheme
+        WindowSurfaceId::Personalization
     }
 
     fn title(&self, ctx: &ViewContext) -> String {
@@ -867,9 +863,7 @@ impl NativeView for CustomThemeView {
             return Vec::new();
         }
         match hit.automation_id.as_str() {
-            "BtnClose" | "CustomTheme.Cancel" => {
-                vec![ViewAction::CloseWindow(WindowSurfaceId::CustomTheme)]
-            }
+            "BtnClose" | "CustomTheme.Cancel" => Vec::new(),
             "CustomTheme.Reset" => {
                 self.reset_to_graphite();
                 Vec::new()
@@ -893,11 +887,7 @@ impl NativeView for CustomThemeView {
 
     fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
         let idx = self.active_slot as usize;
-        let focused = self.boxes[idx].focused;
-        if key == vk::ESCAPE {
-            return vec![ViewAction::CloseWindow(WindowSurfaceId::CustomTheme)];
-        }
-        if focused {
+        if self.boxes[idx].focused {
             let _ = self.boxes[idx].handle_hex_key_down(
                 key,
                 preysense_ui::controls::is_ctrl_held(),
@@ -927,13 +917,14 @@ impl NativeView for CustomThemeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::common::vk;
     use preysense_i18n::Locale;
     use preysense_ui::theme::ThemeTokens;
 
     #[test]
     fn custom_theme_omits_wheel_brightness_preview_and_validates_hex() {
         let ctx = ViewContext::new(
-            WindowSurfaceId::CustomTheme,
+            WindowSurfaceId::Personalization,
             ThemeTokens::default(),
             Locale::EnUs,
         );
@@ -1047,8 +1038,8 @@ mod tests {
         );
         assert!(view.handle_embedded_pointer_down(box_pt, MouseButton::Left, &emb, emb.total_rect));
         assert!(view.embedded_ime_caret_rect(&emb).is_some());
-        assert_eq!(view.handle_embedded_key_down(vk::ESCAPE), Some(Vec::new()));
-        assert!(view.embedded_ime_caret_rect(&emb).is_none());
+        assert_eq!(view.handle_embedded_key_down(vk::ESCAPE), None);
+        assert!(view.embedded_ime_caret_rect(&emb).is_some());
 
         // Apply emits ApplyCustomTheme when palette is valid.
         let apply_pt = DipPoint::new(emb.btn_apply.center_x(), emb.btn_apply.center_y());

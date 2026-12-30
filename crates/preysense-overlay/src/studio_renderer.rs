@@ -499,7 +499,7 @@ impl StudioOverlayRenderer {
             .min(width.min(height) as f32 * 0.5)
             .max(0.0);
 
-        let outer_bg = scale_alpha(palette.bg, opacity_pct);
+        let outer_bg = scale_bg_alpha(palette.bg, opacity_pct);
         let outline_text = (opts.transparent_background || outer_bg.a < 150) && text_opacity_pct > 0;
         let outline_color = scale_alpha(palette.bg.with_alpha(165), text_opacity_pct);
 
@@ -544,7 +544,7 @@ impl StudioOverlayRenderer {
                         h,
                         radius,
                     } => {
-                        let fill = scale_alpha(palette.color(*color), opacity_pct);
+                        let fill = scale_bg_alpha(palette.color(*color), opacity_pct);
                         if fill.a == 0 || *w <= 0.0 || *h <= 0.0 {
                             continue;
                         }
@@ -570,7 +570,7 @@ impl StudioOverlayRenderer {
                         x2,
                         y2,
                     } => {
-                        let stroke_color = palette.color(*color);
+                        let stroke_color = scale_alpha(palette.color(*color), text_opacity_pct);
                         if stroke_color.a == 0 {
                             continue;
                         }
@@ -626,7 +626,7 @@ impl StudioOverlayRenderer {
                             *w * scale,
                             *h * scale,
                             palette,
-                            palette.color(*color),
+                            scale_alpha(palette.color(*color), text_opacity_pct),
                             telemetry.value_for(*metric),
                             *max,
                             opacity_pct,
@@ -647,7 +647,7 @@ impl StudioOverlayRenderer {
                             *radius * scale,
                             (*thickness * scale).max(1.5),
                             palette,
-                            palette.color(*color),
+                            scale_alpha(palette.color(*color), text_opacity_pct),
                             telemetry.value_for(*metric),
                             *max,
                             opacity_pct,
@@ -675,7 +675,7 @@ impl StudioOverlayRenderer {
                             scale,
                             resolved_font,
                             palette,
-                            palette.color(*color),
+                            scale_alpha(palette.color(*color), text_opacity_pct),
                             *metric,
                             *min,
                             *max,
@@ -683,6 +683,7 @@ impl StudioOverlayRenderer {
                             *history_seconds,
                             history,
                             opacity_pct,
+                            text_opacity_pct,
                         );
                     }
                     StudioElement::Text {
@@ -975,6 +976,7 @@ impl StudioOverlayRenderer {
         history_seconds: f32,
         history: &StudioTelemetryHistory,
         opacity_pct: u32,
+        text_opacity_pct: u32,
     ) {
         let w = rect.right - rect.left;
         let h = rect.bottom - rect.top;
@@ -1017,7 +1019,7 @@ impl StudioOverlayRenderer {
         }
 
         let radius = (4.0 * scale).min(w.min(h) * 0.5);
-        let bg_fill = scale_alpha(palette.panel, opacity_pct);
+        let bg_fill = scale_bg_alpha(palette.panel, opacity_pct);
 
         // SAFETY: Draws rounded clipped graph panel, quartile gridlines, optional dashed target
         // line, vertical linear-gradient area fill, anti-aliased curve, glowing tip dot, and
@@ -1095,11 +1097,12 @@ impl StudioOverlayRenderer {
             if let Some(ref_val) = dash_value
                 && ref_val > g_min
                 && ref_val < g_max
+                && text_opacity_pct > 0
             {
                 let ty = snap_stroke_coord(map_y(ref_val), 1.0);
                 self.render_target
                     .SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-                self.set_brush(palette.muted.with_alpha(150));
+                self.set_brush(scale_alpha(palette.muted.with_alpha(150), text_opacity_pct));
                 self.render_target.DrawLine(
                     Vector2 {
                         x: rect.left,
@@ -1291,13 +1294,12 @@ impl StudioOverlayRenderer {
 
             // Auto-updating live Y-axis scale labels tucked inside the right edge (wide graphs only).
             let label_size = (8.0 * scale).max(6.0);
-            if h >= label_size * 2.6 && w >= 100.0 * scale {
+            if h >= label_size * 2.6 && w >= 100.0 * scale && text_opacity_pct > 0 {
                 let max_label = match metric {
                     StudioMetricId::FrameMs => format!("{g_max:.0}ms"),
                     _ => format!("{g_max:.0}"),
                 };
-                let label_alpha = ((190u32 * opacity_pct.max(55)) / 100).min(255) as u8;
-                let label_color = palette.muted.with_alpha(label_alpha);
+                let label_color = scale_alpha(palette.muted.with_alpha(190), text_opacity_pct);
                 let label_x = (rect.right - 4.0 * scale).round();
                 let top_label_y = (rect.top + 2.0 * scale).round();
                 let bot_label_y = (rect.bottom - label_size - 3.5 * scale).round();
@@ -1526,6 +1528,22 @@ pub fn split_value_and_unit(s: &str) -> Option<(&str, &str)> {
 fn scale_alpha(color: RgbaColor, opacity_pct: u32) -> RgbaColor {
     let scaled = ((u32::from(color.a) * opacity_pct.min(100) + 50) / 100).min(255) as u8;
     color.with_alpha(scaled)
+}
+
+/// Scales background/panel opacity so 100% is truly opaque (`alpha = 255`) on every
+/// Studio palette — including `Obsidian`, `Carbon`, and `Clear` — while still scaling
+/// smoothly downward when the user lowers Background Opacity.
+#[inline]
+fn scale_bg_alpha(color: RgbaColor, opacity_pct: u32) -> RgbaColor {
+    if color.a == 0 {
+        return color;
+    }
+    let pct = opacity_pct.min(100);
+    if pct >= 100 {
+        color.with_alpha(255)
+    } else {
+        scale_alpha(color, pct)
+    }
 }
 
 #[cfg(test)]
@@ -1766,5 +1784,108 @@ mod tests {
         assert_eq!(surf.pixel_bgra(mid_x, nonzero_rows[0]).unwrap().3, 255);
         assert_eq!(snap_stroke_coord(10.3, 1.0), 10.5);
         assert_eq!(snap_stroke_coord(10.3, 2.0), 10.0);
+    }
+
+    #[test]
+    fn studio_background_100_is_fully_opaque_and_text_opacity_scales_graphs() {
+        let mut renderer = StudioOverlayRenderer::new().expect("studio renderer");
+        let preset = StudioPreset {
+            preset_version: 1,
+            id: "test-opacity".to_owned(),
+            name: "Test Opacity".to_owned(),
+            category: "Test".to_owned(),
+            description: "Opacity check".to_owned(),
+            size_dip: crate::studio::StudioSizeDip {
+                width: 80.0,
+                height: 40.0,
+            },
+            anchor: crate::studio::StudioAnchor::TopLeft,
+            margin_dip: 0.0,
+            theme_id: StudioThemeId::Obsidian,
+            font_family: "Segoe UI".to_owned(),
+            font_fallback: "Arial".to_owned(),
+            background: true,
+            corner_radius_dip: 0.0,
+            unavailable_policy: crate::studio::StudioUnavailablePolicy::Dash,
+            elements: vec![StudioElement::Line {
+                x: 10.0,
+                y: 20.0,
+                color: crate::studio::StudioColorRole::Accent,
+                x2: 70.0,
+                y2: 20.0,
+            }],
+        };
+        for theme_id in [StudioThemeId::Obsidian, StudioThemeId::Carbon, StudioThemeId::Clear] {
+            let surf = renderer
+                .render_frame(
+                    &preset,
+                    &StudioTelemetry::default(),
+                    &StudioTelemetryHistory::new(),
+                    StudioRenderOptions {
+                        theme_id,
+                        background_opacity_percent: 100,
+                        text_opacity_percent: 0,
+                        ..Default::default()
+                    },
+                )
+                .expect("bg render");
+            assert_eq!(
+                surf.pixel_bgra(2, 2).unwrap().3,
+                255,
+                "{theme_id:?} background at 100% must be opaque"
+            );
+        }
+
+        let bar_preset = StudioPreset {
+            background: false,
+            elements: vec![StudioElement::Bar {
+                x: 0.0,
+                y: 10.0,
+                color: crate::studio::StudioColorRole::Cpu,
+                w: 80.0,
+                h: 20.0,
+                metric: StudioMetricId::CpuLoad,
+                max: 100.0,
+            }],
+            ..preset
+        };
+        let tel = StudioTelemetry {
+            cpu_load: Some(100.0),
+            ..Default::default()
+        };
+        let full = renderer
+            .render_frame(
+                &bar_preset,
+                &tel,
+                &StudioTelemetryHistory::new(),
+                StudioRenderOptions {
+                    theme_id: StudioThemeId::Obsidian,
+                    transparent_background: true,
+                    background_opacity_percent: 0,
+                    text_opacity_percent: 100,
+                    ..Default::default()
+                },
+            )
+            .expect("full bar");
+        let a_full = full.pixel_bgra(40, 20).unwrap().3;
+        let dim = renderer
+            .render_frame(
+                &bar_preset,
+                &tel,
+                &StudioTelemetryHistory::new(),
+                StudioRenderOptions {
+                    theme_id: StudioThemeId::Obsidian,
+                    transparent_background: true,
+                    background_opacity_percent: 0,
+                    text_opacity_percent: 10,
+                    ..Default::default()
+                },
+            )
+            .expect("dim bar");
+        let a_dim = dim.pixel_bgra(40, 20).unwrap().3;
+        assert!(
+            a_full > 200 && a_dim < a_full / 2,
+            "expected text opacity 10% to dim bar fill: full={a_full}, dim={a_dim}"
+        );
     }
 }

@@ -8,23 +8,31 @@ use std::collections::{HashMap, VecDeque};
 use preysense_platform::windows::Foundation::Numerics::{Matrix3x2, Vector2 as D2D_POINT_2F};
 use preysense_platform::windows::Win32::Foundation::{E_FAIL, HWND, RECT};
 use preysense_platform::windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
-    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
-    D2D1_PIXEL_FORMAT,
+    D2D_POINT_2U, D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_COLOR_F,
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_ALTERNATE,
+    D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
 };
 use preysense_platform::windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH,
-    D2D1_DASH_STYLE_SOLID, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LAYER_OPTIONS_NONE,
+    CLSID_D2D1GaussianBlur, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES,
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DASH_STYLE_SOLID,
+    D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED,
+    D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION,
+    D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+    D2D1_IMAGE_BRUSH_PROPERTIES, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_OPTIONS_NONE,
     D2D1_LAYER_PARAMETERS, D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_PRESENT_OPTIONS_NONE, D2D1_PRIMITIVE_BLEND_COPY, D2D1_PRIMITIVE_BLEND_SOURCE_OVER,
+    D2D1_PROPERTY_TYPE_ENUM, D2D1_PROPERTY_TYPE_FLOAT,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
     D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget,
-    ID2D1Factory, ID2D1Factory1, ID2D1HwndRenderTarget, ID2D1Layer, ID2D1LinearGradientBrush,
-    ID2D1PathGeometry, ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    ID2D1DeviceContext, ID2D1Effect, ID2D1Factory, ID2D1Factory1, ID2D1HwndRenderTarget,
+    ID2D1Image, ID2D1Layer, ID2D1LinearGradientBrush, ID2D1PathGeometry, ID2D1RenderTarget,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use preysense_platform::windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
@@ -36,7 +44,7 @@ use preysense_platform::windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_TRIMMING_GRANULARITY_NONE,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory,
-    IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography,
+    IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout, IDWriteTypography,
 };
 use preysense_platform::windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_REMOVED,
@@ -50,7 +58,7 @@ use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetIconInfo, ICONINFO, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
 };
-use preysense_platform::windows_core::{HRESULT, HSTRING, PCWSTR};
+use preysense_platform::windows_core::{BOOL, HRESULT, HSTRING, Interface, PCWSTR, w};
 
 use crate::dpi::{DipPoint, DipRect, DipSize, DpiScale, PxRect, PxSize};
 use crate::icons::{self, IconDef};
@@ -274,6 +282,38 @@ fn apply_style_spans(layout: &IDWriteTextLayout, total_utf16: u32, spans: &[Text
     }
 }
 
+/// Resolves `Segoe UI Variable *` to `Segoe UI` on Windows 10 systems where
+/// `SegUIVar.ttf` is absent, caching the system font check once per process.
+pub fn resolve_font_family<'a>(factory: &IDWriteFactory, requested: &'a str) -> &'a str {
+    static HAS_SEGOE_VAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if requested.starts_with("Segoe UI Variable") {
+        let available = *HAS_SEGOE_VAR.get_or_init(|| {
+            let mut collection: Option<IDWriteFontCollection> = None;
+            // SAFETY: Queries read-only system font collection for `Segoe UI Variable Text`.
+            unsafe {
+                if factory
+                    .GetSystemFontCollection(&mut collection, false)
+                    .is_err()
+                {
+                    return false;
+                }
+                let Some(col) = collection else {
+                    return false;
+                };
+                let mut index = 0u32;
+                let mut exists = BOOL(0);
+                col.FindFamilyName(w!("Segoe UI Variable Text"), &mut index, &mut exists)
+                    .is_ok()
+                    && exists.as_bool()
+            }
+        });
+        if !available {
+            return crate::theme::TypographyTokens::FALLBACK_FONT_FAMILY;
+        }
+    }
+    requested
+}
+
 /// Measures wrapped text height with inline DirectWrite style spans using a
 /// CPU-only shared DirectWrite factory (no D2D device target required).
 pub fn measure_styled_text_height(
@@ -289,7 +329,7 @@ pub fn measure_styled_text_height(
     // SAFETY: Creates/retrieves a shared stateless DirectWrite factory.
     let factory: IDWriteFactory =
         unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
-    let family = HSTRING::from(base_key.family.as_str());
+    let family = HSTRING::from(resolve_font_family(&factory, base_key.family.as_str()));
     let locale = HSTRING::from(base_key.locale.as_str());
     let dw_weight = match base_key.weight {
         TextWeight::Normal => DWRITE_FONT_WEIGHT_NORMAL,
@@ -635,7 +675,7 @@ impl DirectWriteTextCache {
             return Ok(&self.formats.get(&hash).expect("bucket exists")[idx].1);
         }
 
-        let family = HSTRING::from(spec.family);
+        let family = HSTRING::from(resolve_font_family(&self.factory, spec.family));
         let locale = HSTRING::from(spec.locale);
         let weight = match spec.weight {
             TextWeight::Normal => DWRITE_FONT_WEIGHT_NORMAL,
@@ -961,12 +1001,15 @@ struct AttachedSurface {
     gradient_brushes: Vec<(Vec<(u32, Rgba)>, ID2D1LinearGradientBrush)>,
     geometries: HashMap<&'static str, CachedIconGeometry>,
     wheel_bitmaps: HashMap<(u32, u32, u32), ID2D1Bitmap>,
+    shadow_bitmaps: HashMap<(u32, u32, u32, u32), ID2D1Bitmap>,
     user_bitmaps: HashMap<u64, (u32, u32, u64, ID2D1Bitmap)>,
     user_bitmap_tick: u64,
     app_icon_bitmap: Option<Option<ID2D1Bitmap>>,
     round_stroke: ID2D1StrokeStyle,
     dashed_stroke: ID2D1StrokeStyle,
     opacity_layer: Option<ID2D1Layer>,
+    blur_effect: Option<Option<ID2D1Effect>>,
+    active_layer_depth: u32,
 }
 
 impl AttachedSurface {
@@ -1187,12 +1230,15 @@ impl DashboardRenderer {
             gradient_brushes: Vec::new(),
             geometries: HashMap::new(),
             wheel_bitmaps: HashMap::new(),
+            shadow_bitmaps: HashMap::new(),
             user_bitmaps: HashMap::new(),
             user_bitmap_tick: 0,
             app_icon_bitmap: None,
             round_stroke,
             dashed_stroke,
             opacity_layer: None,
+            blur_effect: None,
+            active_layer_depth: 0,
         });
         Ok(())
     }
@@ -1358,12 +1404,15 @@ impl DashboardRenderer {
                 gradient_brushes: Vec::new(),
                 geometries: HashMap::new(),
                 wheel_bitmaps: HashMap::new(),
+                shadow_bitmaps: HashMap::new(),
                 user_bitmaps: HashMap::new(),
                 user_bitmap_tick: 0,
                 app_icon_bitmap: None,
                 round_stroke,
                 dashed_stroke,
                 opacity_layer: None,
+                blur_effect: None,
+                active_layer_depth: 0,
             };
             let text_cache = self.text_cache.as_mut().ok_or(RenderError::NotAttached)?;
             self.transform_stack.clear();
@@ -1540,6 +1589,286 @@ impl<'a> Canvas<'a> {
                 .FillRoundedRectangle(&rr, &self.surface.solid_brush)
         };
         Ok(())
+    }
+
+    /// Draws a continuous, zero-banding Gaussian drop shadow for a rounded rectangle using an
+    /// analytical SDF `erfc` mask with IGN dithering cached as a premultiplied alpha bitmap.
+    /// Works identically across hardware GPU, WARP software, `GlassAcrylic`, `Solid`, and
+    /// inside active clips, transforms, or opacity layers (zero `SetTarget` calls).
+    pub fn draw_rounded_rect_shadow(
+        &mut self,
+        rect: DipRect,
+        radius: f32,
+        offset_y: f32,
+        sigma: f32,
+        max_alpha: f32,
+    ) -> Result<(), RenderError> {
+        let opacity = max_alpha.clamp(0.0, 1.0);
+        let sigma = sigma.clamp(1.0, 32.0);
+        if opacity <= 0.001 || rect.is_empty() {
+            return Ok(());
+        }
+        let pad = (sigma * 3.0).ceil();
+        let out_w = (rect.width + pad * 2.0).max(2.0);
+        let out_h = (rect.height + pad * 2.0).max(2.0);
+        // Half-resolution texture keeps cache tiny (~8 KB/menu) and smooths low-frequency falloff.
+        const SCALE: f32 = 0.5;
+        let bmp_w = (out_w * SCALE).ceil().clamp(4.0, 512.0) as u32;
+        let bmp_h = (out_h * SCALE).ceil().clamp(4.0, 512.0) as u32;
+        let r = radius.clamp(0.0, rect.width.min(rect.height) * 0.5);
+        let key = (
+            bmp_w,
+            bmp_h,
+            (r * 2.0).round() as u32,
+            (sigma * 2.0).round() as u32,
+        );
+
+        if !self.surface.shadow_bitmaps.contains_key(&key) {
+            let mut pixels = vec![0u8; (bmp_w * bmp_h * 4) as usize];
+            let hw = rect.width * 0.5;
+            let hh = rect.height * 0.5;
+            let cx = out_w * 0.5;
+            let cy = out_h * 0.5;
+            let inv_denom = 1.0 / (sigma * core::f32::consts::SQRT_2);
+            let px_to_dip_x = out_w / bmp_w as f32;
+            let px_to_dip_y = out_h / bmp_h as f32;
+            for y in 0..bmp_h {
+                let dy = ((y as f32 + 0.5) * px_to_dip_y - cy).abs();
+                let qy = dy - (hh - r);
+                for x in 0..bmp_w {
+                    let dx = ((x as f32 + 0.5) * px_to_dip_x - cx).abs();
+                    let qx = dx - (hw - r);
+                    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+                    let inside = qx.max(qy).min(0.0);
+                    let sd = outside + inside - r;
+                    let a_f = 0.5 * fast_erfc(sd * inv_denom);
+                    // Interleaved gradient noise (+/- 0.5 LSB) eliminates 8-bit contour banding.
+                    let ign = (52.982_918_f32
+                        * (0.067_110_56_f32 * x as f32 + 0.005_837_15_f32 * y as f32).fract())
+                    .fract();
+                    let a = (a_f * 255.0 + ign - 0.5).round().clamp(0.0, 255.0) as u8;
+                    let off = ((y * bmp_w + x) * 4) as usize;
+                    // Premultiplied black: B=0, G=0, R=0, A=a
+                    pixels[off + 3] = a;
+                }
+            }
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            // SAFETY: `pixels` matches `bmp_w * bmp_h * 4` BGRA8 premultiplied layout.
+            let bitmap = unsafe {
+                self.surface.target.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: bmp_w,
+                        height: bmp_h,
+                    },
+                    Some(pixels.as_ptr().cast()),
+                    bmp_w * 4,
+                    &props,
+                )?
+            };
+            if self.surface.shadow_bitmaps.len() >= 32 {
+                self.surface.shadow_bitmaps.clear();
+            }
+            self.surface.shadow_bitmaps.insert(key, bitmap);
+        }
+
+        if let Some(bitmap) = self.surface.shadow_bitmaps.get(&key) {
+            let dst = d2d_rect(DipRect::new(
+                rect.x - pad,
+                rect.y - pad + offset_y,
+                out_w,
+                out_h,
+            ));
+            // SAFETY: `bitmap` belongs to `self.surface.target` and is drawn inside `BeginDraw`/`EndDraw`.
+            unsafe {
+                self.surface.target.DrawBitmap(
+                    bitmap,
+                    Some(&dst),
+                    opacity,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Blurs already-rendered pixels behind `rect` using a cached Direct2D Gaussian blur
+    /// effect, clipped to the rounded rectangle, then composites `tint` over the frosted region.
+    /// Gracefully falls back to a higher-opacity frosted fill when blur is unavailable (e.g.,
+    /// active opacity layer, transformed animation frame, or unsupported target).
+    pub fn blur_backdrop_rounded_rect(
+        &mut self,
+        rect: DipRect,
+        radius: f32,
+        sigma: f32,
+        tint: Rgba,
+    ) -> Result<(), RenderError> {
+        if tint.a == 0 || rect.is_empty() {
+            return Ok(());
+        }
+        let blurred = if tint.a < 255
+            && sigma > 0.25
+            && self.surface.active_layer_depth == 0
+            && self.transform_stack.is_empty()
+        {
+            self.try_draw_backdrop_blur(rect, radius, sigma)
+        } else {
+            false
+        };
+        let fill = if blurred || tint.a == 255 {
+            tint
+        } else {
+            // Keep frosted translucency consistent during open/close animations while softening text behind.
+            tint.with_alpha(tint.a.max(0xB4))
+        };
+        self.fill_rounded_rect(rect, radius, fill)
+    }
+
+    fn try_draw_backdrop_blur(&mut self, rect: DipRect, radius: f32, sigma: f32) -> bool {
+        let sx = (self.surface.dpi.dpi_x as f32 / 96.0).max(0.5);
+        let sy = (self.surface.dpi.dpi_y as f32 / 96.0).max(0.5);
+        let max_w = self.surface.pixel_size.width.max(0) as u32;
+        let max_h = self.surface.pixel_size.height.max(0) as u32;
+        if max_w == 0 || max_h == 0 {
+            return false;
+        }
+        let pad_px = (sigma.clamp(0.5, 48.0) * 1.5).ceil() as u32;
+        let left = ((rect.x * sx).floor() - pad_px as f32).clamp(0.0, max_w as f32) as u32;
+        let top = ((rect.y * sy).floor() - pad_px as f32).clamp(0.0, max_h as f32) as u32;
+        let right = ((rect.right() * sx).ceil() + pad_px as f32).clamp(0.0, max_w as f32) as u32;
+        let bottom =
+            ((rect.bottom() * sy).ceil() + pad_px as f32).clamp(0.0, max_h as f32) as u32;
+        if right <= left || bottom <= top {
+            return false;
+        }
+        let copy_w = right - left;
+        let copy_h = bottom - top;
+
+        let Ok(dc) = self.surface.target.cast::<ID2D1DeviceContext>() else {
+            return false;
+        };
+        if self.surface.blur_effect.is_none() {
+            // SAFETY: Creates and caches one Gaussian blur effect per surface when supported.
+            let fx = unsafe { dc.CreateEffect(&CLSID_D2D1GaussianBlur).ok() };
+            self.surface.blur_effect = Some(fx);
+        }
+        let Some(Some(effect)) = self.surface.blur_effect.as_ref() else {
+            return false;
+        };
+
+        let alpha_mode = if self.surface.transparent {
+            D2D1_ALPHA_MODE_PREMULTIPLIED
+        } else {
+            D2D1_ALPHA_MODE_IGNORE
+        };
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: alpha_mode,
+            },
+            dpiX: self.surface.dpi.dpi_x as f32,
+            dpiY: self.surface.dpi.dpi_y as f32,
+        };
+        let size = D2D_SIZE_U {
+            width: copy_w,
+            height: copy_h,
+        };
+        // SAFETY: Allocates a transient region bitmap matching target format & DPI.
+        let Ok(snapshot) = (unsafe { self.surface.target.CreateBitmap(size, None, 0, &props) })
+        else {
+            return false;
+        };
+        let src = D2D_RECT_U {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let dst_pt = D2D_POINT_2U { x: 0, y: 0 };
+        // SAFETY: Flushes pending primitives into target before copying the rect behind `rect`.
+        let copy_ok = unsafe {
+            let _ = self.surface.target.Flush(None, None);
+            snapshot
+                .CopyFromRenderTarget(Some(&dst_pt), &self.surface.target, Some(&src))
+                .is_ok()
+        };
+        if !copy_ok {
+            return false;
+        }
+
+        let rr = D2D1_ROUNDED_RECT {
+            rect: d2d_rect(rect),
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let sigma_bytes = sigma.clamp(0.5, 48.0).to_ne_bytes();
+        let border_mode = (D2D1_BORDER_MODE_HARD.0 as u32).to_ne_bytes();
+        let opt_mode = (D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED.0 as u32).to_ne_bytes();
+        let img_props = D2D1_IMAGE_BRUSH_PROPERTIES {
+            sourceRectangle: D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: copy_w as f32 / sx,
+                bottom: copy_h as f32 / sy,
+            },
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+        };
+        let brush_props = D2D1_BRUSH_PROPERTIES {
+            opacity: 1.0,
+            transform: Matrix3x2::translation(left as f32 / sx, top as f32 / sy),
+        };
+        // SAFETY: Configures the cached Gaussian blur effect, wraps its output in an
+        // `ID2D1ImageBrush` aligned to `(left, top)`, and fills `rr` directly with
+        // `D2D1_PRIMITIVE_BLEND_COPY` (NO intermediate layer!) so sharp underlying pixels
+        // inside the anti-aliased rounded rectangle are 100% replaced by blurred pixels.
+        unsafe {
+            let mut drawn = false;
+            let input_ok = effect
+                .SetValue(
+                    D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
+                    D2D1_PROPERTY_TYPE_FLOAT,
+                    &sigma_bytes,
+                )
+                .is_ok()
+                && effect
+                    .SetValue(
+                        D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0 as u32,
+                        D2D1_PROPERTY_TYPE_ENUM,
+                        &border_mode,
+                    )
+                    .is_ok()
+                && effect
+                    .SetValue(
+                        D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION.0 as u32,
+                        D2D1_PROPERTY_TYPE_ENUM,
+                        &opt_mode,
+                    )
+                    .is_ok();
+            if input_ok {
+                let snapshot_image: ID2D1Image = snapshot.into();
+                effect.SetInput(0, &snapshot_image, true);
+                if let Ok(output) = effect.GetOutput()
+                    && let Ok(img_brush) =
+                        dc.CreateImageBrush(&output, &img_props, Some(&brush_props))
+                {
+                    dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+                    dc.FillRoundedRectangle(&rr, &img_brush);
+                    dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+                    drawn = true;
+                }
+                effect.SetInput(0, None, false);
+            }
+            drawn
+        }
     }
 
     pub fn stroke_rounded_rect(
@@ -2220,10 +2549,12 @@ impl<'a> Canvas<'a> {
         unsafe {
             self.surface.target.PushLayer(&params, layer);
         }
+        self.surface.active_layer_depth = self.surface.active_layer_depth.saturating_add(1);
         true
     }
 
     pub fn pop_opacity_layer(&mut self) {
+        self.surface.active_layer_depth = self.surface.active_layer_depth.saturating_sub(1);
         // SAFETY: Balances a matching `push_opacity_layer()` that returned `true`.
         unsafe { self.surface.target.PopLayer() };
     }
@@ -2462,6 +2793,18 @@ unsafe fn extract_icon_bgra(
         }
         Some(bgra)
     }
+}
+
+/// Abramowitz & Stegun 7.1.26 approximation of `erfc(x)` (max abs error < 1.5e-7).
+#[inline]
+fn fast_erfc(x: f32) -> f32 {
+    let ax = x.abs();
+    let t = 1.0 / (1.0 + 0.327_591_1 * ax);
+    let poly = (((((1.061_405_4 * t - 1.453_152) * t) + 1.421_413_7) * t - 0.284_496_72) * t
+        + 0.254_829_6)
+        * t;
+    let tail = poly * (-ax * ax).exp();
+    if x >= 0.0 { tail } else { 2.0 - tail }
 }
 
 fn d2d_rect(r: DipRect) -> D2D_RECT_F {
@@ -2754,5 +3097,238 @@ mod tests {
             "center cyan rect must differ from background"
         );
         assert_eq!(center, [0xC7, 0xAE, 0x00]); // BGRA for #00AEC7
+    }
+
+    #[test]
+    fn backdrop_blur_replaces_sharp_pixels_on_premultiplied_hwnd_target() {
+        use crate::window::{WindowConfig, WindowEvent, WindowEventHandler, WindowHost, create_window};
+        struct Noop;
+        impl WindowEventHandler for Noop {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+        let hwnd = create_window(
+            WindowConfig {
+                title: "blur-test".into(),
+                width_dip: 240.0,
+                height_dip: 200.0,
+                ..Default::default()
+            },
+            RendererBackendMode::Software,
+            Box::new(Noop),
+        )
+        .expect("win");
+        let mut r = DashboardRenderer::new(RendererBackendMode::Software);
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let mut blur_ok = false;
+        let res = r.render_frame(
+            hwnd,
+            PxSize {
+                width: 240,
+                height: 200,
+            },
+            DpiScale::STANDARD,
+            true,
+            Rgba::TRANSPARENT,
+            |canvas| {
+                // Simulate translucent Glass card + razor-sharp white stripe behind popup.
+                canvas.fill_rect(
+                    DipRect::new(0.0, 0.0, 240.0, 200.0),
+                    Rgba::from_rgba(0xFF, 0xFF, 0xFF, 0x20),
+                )?;
+                canvas.fill_rect(DipRect::new(100.0, 20.0, 8.0, 160.0), Rgba::WHITE)?;
+                let dc = canvas.surface.target.cast::<ID2D1DeviceContext>().expect("dc");
+                let read_px = |dc: &ID2D1DeviceContext, target: &ID2D1RenderTarget| -> Vec<[u8; 4]> {
+                    let bprops = preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        dpiX: 96.0,
+                        dpiY: 96.0,
+                        bitmapOptions: preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_CPU_READ
+                            | preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                        colorContext: core::mem::ManuallyDrop::new(None),
+                    };
+                    // SAFETY: Flushes pending commands and copies the target into a CPU-readable staging bitmap.
+                    unsafe {
+                        let _ = target.Flush(None, None);
+                        let cpu_bmp = dc
+                            .CreateBitmap(D2D_SIZE_U { width: 240, height: 200 }, None, 0, &bprops)
+                            .expect("cpu bmp");
+                        let src = D2D_RECT_U {
+                            left: 0,
+                            top: 0,
+                            right: 240,
+                            bottom: 200,
+                        };
+                        let dst = D2D_POINT_2U { x: 0, y: 0 };
+                        cpu_bmp
+                            .CopyFromRenderTarget(Some(&dst), target, Some(&src))
+                            .expect("copy cpu");
+                        let mapped = cpu_bmp
+                            .Map(preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_MAP_OPTIONS_READ)
+                            .expect("map");
+                        let sample = |x: i32, y: i32| -> [u8; 4] {
+                            let row = mapped.bits.add((y * mapped.pitch as i32) as usize);
+                            let p = row.add((x * 4) as usize);
+                            [*p, *p.add(1), *p.add(2), *p.add(3)]
+                        };
+                        let out = vec![
+                            sample(104, 30),
+                            sample(104, 100),
+                            sample(80, 100),
+                            sample(120, 100),
+                        ];
+                        let _ = cpu_bmp.Unmap();
+                        let _ = core::mem::ManuallyDrop::into_inner(bprops.colorContext);
+                        out
+                    }
+                };
+                before = read_px(&dc, &canvas.surface.target);
+                blur_ok = canvas.try_draw_backdrop_blur(
+                    DipRect::new(40.0, 40.0, 140.0, 120.0),
+                    8.0,
+                    20.0,
+                );
+                after = read_px(&dc, &canvas.surface.target);
+                Ok(())
+            },
+        );
+        r.release_surface();
+        // SAFETY: Destroys the test window created above.
+        let _ = unsafe {
+            preysense_platform::windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd)
+        };
+        assert!(res.is_ok(), "render failed: {res:?}");
+        assert!(blur_ok, "backdrop blur must succeed on premultiplied HWND target");
+        // Outside popup remains untouched sharp white.
+        assert_eq!(after[0], [255, 255, 255, 255]);
+        // Inside popup, sharp white stripe MUST be replaced by blurred pixels (not kept at 255!).
+        assert_eq!(before[1], [255, 255, 255, 255]);
+        assert!(
+            after[1][0] < 120 && after[1][3] < 120,
+            "sharp stripe must be replaced by Gaussian blur, got {:?}",
+            after[1]
+        );
+        // Neighboring background pixels gain soft blurred energy from the stripe.
+        assert!(
+            after[2][0] > before[2][0] && after[3][0] > before[3][0],
+            "blur must spread horizontally: before={before:?} after={after:?}"
+        );
+    }
+
+    #[test]
+    fn rounded_rect_shadow_only_darkens_premultiplied_glass_target() {
+        use crate::window::{WindowConfig, WindowEvent, WindowEventHandler, WindowHost, create_window};
+        struct Noop;
+        impl WindowEventHandler for Noop {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+        let hwnd = create_window(
+            WindowConfig {
+                title: "shadow-glass-test".into(),
+                width_dip: 240.0,
+                height_dip: 200.0,
+                ..Default::default()
+            },
+            RendererBackendMode::Software,
+            Box::new(Noop),
+        )
+        .expect("win");
+        let mut r = DashboardRenderer::new(RendererBackendMode::Software);
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let res = r.render_frame(
+            hwnd,
+            PxSize {
+                width: 240,
+                height: 200,
+            },
+            DpiScale::STANDARD,
+            true,
+            Rgba::TRANSPARENT,
+            |canvas| {
+                canvas.fill_rounded_rect(
+                    DipRect::new(10.0, 10.0, 220.0, 180.0),
+                    8.0,
+                    Rgba::from_rgba(0xFF, 0xFF, 0xFF, 0x15),
+                )?;
+                let dc = canvas.surface.target.cast::<ID2D1DeviceContext>().expect("dc");
+                let read_px = |dc: &ID2D1DeviceContext, target: &ID2D1RenderTarget| -> Vec<[u8; 4]> {
+                    let bprops = preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: preysense_platform::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                        },
+                        dpiX: 96.0,
+                        dpiY: 96.0,
+                        bitmapOptions: preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_CPU_READ
+                            | preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                        colorContext: core::mem::ManuallyDrop::new(None),
+                    };
+                    // SAFETY: Copies target into CPU staging bitmap for verification.
+                    unsafe {
+                        let _ = target.Flush(None, None);
+                        let cpu_bmp = dc
+                            .CreateBitmap(D2D_SIZE_U { width: 240, height: 200 }, None, 0, &bprops)
+                            .expect("cpu bmp");
+                        let src = D2D_RECT_U { left: 0, top: 0, right: 240, bottom: 200 };
+                        let dst = D2D_POINT_2U { x: 0, y: 0 };
+                        cpu_bmp.CopyFromRenderTarget(Some(&dst), target, Some(&src)).expect("copy");
+                        let mapped = cpu_bmp
+                            .Map(preysense_platform::windows::Win32::Graphics::Direct2D::D2D1_MAP_OPTIONS_READ)
+                            .expect("map");
+                        let sample = |x: i32, y: i32| -> [u8; 4] {
+                            let row = mapped.bits.add((y * mapped.pitch as i32) as usize);
+                            let p = row.add((x * 4) as usize);
+                            [*p, *p.add(1), *p.add(2), *p.add(3)]
+                        };
+                        let out = vec![
+                            sample(120, 42), // +2 above popup? no, rect is 60..180, 50..140 -> 8 above
+                            sample(120, 48), // 2 above
+                            sample(58, 95),  // 2 left
+                            sample(182, 95), // 2 right
+                            sample(120, 142),// 2 below
+                            sample(120, 148),// 8 below
+                            sample(120, 158),// 18 below
+                        ];
+                        let _ = cpu_bmp.Unmap();
+                        let _ = core::mem::ManuallyDrop::into_inner(bprops.colorContext);
+                        out
+                    }
+                };
+                before = read_px(&dc, &canvas.surface.target);
+                canvas.draw_rounded_rect_shadow(
+                    DipRect::new(60.0, 50.0, 120.0, 90.0),
+                    8.0,
+                    6.0,
+                    8.0,
+                    0.56,
+                )?;
+                let _ = canvas.blur_backdrop_rounded_rect(
+                    DipRect::new(60.0, 50.0, 120.0, 90.0),
+                    8.0,
+                    28.0,
+                    Rgba::from_rgba(0x42, 0x42, 0x47, 0x80),
+                );
+                after = read_px(&dc, &canvas.surface.target);
+                Ok(())
+            },
+        );
+        r.release_surface();
+        // SAFETY: Destroys test window created above.
+        let _ = unsafe {
+            preysense_platform::windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd)
+        };
+        assert!(res.is_ok(), "render failed: {res:?}");
+        eprintln!("SHADOW_BEFORE={before:?}");
+        eprintln!("SHADOW_AFTER ={after:?}");
+        for (i, (b, a)) in before.iter().zip(after.iter()).enumerate() {
+            assert!(
+                a[0] <= b[0] && a[1] <= b[1] && a[2] <= b[2],
+                "shadow pixel {i} must darken, never brighten! before={b:?} after={a:?}"
+            );
+        }
     }
 }

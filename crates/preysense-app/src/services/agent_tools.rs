@@ -38,10 +38,8 @@ pub fn parse_surface_name(raw: &str) -> Option<WindowSurfaceId> {
         "dashboard" | "main" | "mainwindow" => Some(WindowSurfaceId::Dashboard),
         "battery" | "batterywindow" => Some(WindowSurfaceId::Battery),
         "custommodaldialog" | "modal" | "confirmation" => Some(WindowSurfaceId::CustomModalDialog),
-        "customtheme" | "theme" => Some(WindowSurfaceId::CustomTheme),
         "diagnostics" | "diag" => Some(WindowSurfaceId::Diagnostics),
         "fancurve" | "fans" => Some(WindowSurfaceId::FanCurve),
-        "fansettings" => Some(WindowSurfaceId::FanSettings),
         "gameconfig" | "gameconfiguration" => Some(WindowSurfaceId::GameConfig),
         "gamediscovery" | "discovergames" => Some(WindowSurfaceId::GameDiscovery),
         "games" | "library" => Some(WindowSurfaceId::Games),
@@ -54,7 +52,6 @@ pub fn parse_surface_name(raw: &str) -> Option<WindowSurfaceId> {
         "nativeecstageeditor" | "advancedstageeditor" | "stageeditor" => {
             Some(WindowSurfaceId::NativeEcStageEditor)
         }
-        "overlaysettings" => Some(WindowSurfaceId::OverlaySettings),
         "personalization" => Some(WindowSurfaceId::Personalization),
         "quickgaming" | "gamelauncher" | "gametuning" => Some(WindowSurfaceId::QuickGaming),
         "settings" => Some(WindowSurfaceId::Settings),
@@ -258,7 +255,6 @@ pub fn build_ui_tree_json(opts: &AppHostOptions, target: &str) -> Result<Value, 
                 | WindowSurfaceId::Battery
                 | WindowSurfaceId::Settings
                 | WindowSurfaceId::Personalization
-                | WindowSurfaceId::CustomTheme
                 | WindowSurfaceId::Hotkeys
                 | WindowSurfaceId::Diagnostics
                 | WindowSurfaceId::Update
@@ -289,11 +285,6 @@ pub fn build_ui_tree_json(opts: &AppHostOptions, target: &str) -> Result<Value, 
                 WindowSurfaceId::Personalization => core
                     .windows
                     .personalization
-                    .as_ref()
-                    .map(|w| w.with_view(|v| serialize_group1_controls(v, &ctx))),
-                WindowSurfaceId::CustomTheme => core
-                    .windows
-                    .custom_theme
                     .as_ref()
                     .map(|w| w.with_view(|v| serialize_group1_controls(v, &ctx))),
                 WindowSurfaceId::Hotkeys => core
@@ -380,10 +371,10 @@ pub fn run_selftest(simulate: Option<SimulatorScenario>) -> (i32, Value) {
     checks.push(json!({ "name": "locales_7", "passed": locale_ok, "count": Locale::ALL.len() }));
 
     // 3. Window specs count
-    let spec_ok = ALL_WINDOW_SURFACES.len() == 23;
+    let spec_ok = ALL_WINDOW_SURFACES.len() == 20;
     ok &= spec_ok;
     checks.push(
-        json!({ "name": "window_specs_23", "passed": spec_ok, "count": ALL_WINDOW_SURFACES.len() }),
+        json!({ "name": "window_specs_20", "passed": spec_ok, "count": ALL_WINDOW_SURFACES.len() }),
     );
 
     // 4. Optional live read-only probes

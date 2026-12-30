@@ -15,10 +15,9 @@ use preysense_platform::windows::Win32::Foundation::{
     COLORREF, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use preysense_platform::windows::Win32::Graphics::Dwm::{
-    DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TABBEDWINDOW, DWMSBT_TRANSIENTWINDOW,
-    DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
-    DwmSetWindowAttribute,
+    DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use preysense_platform::windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetMonitorInfoW, HDC,
@@ -27,7 +26,7 @@ use preysense_platform::windows::Win32::Graphics::Gdi::{
 use preysense_platform::windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
-use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use preysense_platform::windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use preysense_platform::windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
@@ -58,13 +57,12 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     LR_SHARED, LWA_ALPHA, LoadCursorW, LoadImageW, MA_NOACTIVATE, MINMAXINFO, MSG,
     PostQuitMessage, RegisterClassExW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
     SPI_SETCLIENTAREAANIMATION, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SIZE_MINIMIZED, TranslateMessage,
     WINDOW_EX_STYLE, WINDOW_STYLE,
     WINDOWPOS, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CREATE,
-    WM_DESTROY, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO,
+    WM_DESTROY, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO,
     WM_GETOBJECT, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
     WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_PRINT, WM_PRINTCLIENT,
@@ -74,14 +72,14 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
-use preysense_platform::windows_core::{HSTRING, PCWSTR, w};
+use preysense_platform::windows_core::{HSTRING, PCWSTR, s, w};
 
 use crate::dpi::{
     DipPoint, DipRect, DipSize, DpiScale, PxRect, PxSize, clamp_rect_to_work_area, dpi_for_window,
     monitor_work_area_for_rect,
 };
 use crate::renderer::{DashboardRenderer, RendererBackendMode};
-use crate::theme::Rgba;
+use crate::theme::{Rgba, ThemeTokens};
 use crate::uia::{self, UiaTreeStore};
 
 const WINDOW_CLASS_NAME: PCWSTR = w!("PreySense.NativeWindow");
@@ -225,14 +223,12 @@ fn effective_work_area_for_rect(proposed: PxRect) -> Option<PxRect> {
 
 static REGISTER_CLASSES: Once = Once::new();
 
-/// Native window backdrop mode matching `NativeWindowBackdrop.cs`.
+/// Native window backdrop mode (`Solid` or `GlassAcrylic`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BackdropMode {
     #[default]
     Solid,
     GlassAcrylic,
-    Mica,
-    MicaAlt,
 }
 
 /// Result of attempting to apply native DWM window attributes.
@@ -286,7 +282,7 @@ fn backdrop_margins(mode: BackdropMode) -> MARGINS {
             cyTopHeight: 0,
             cyBottomHeight: 1,
         },
-        BackdropMode::GlassAcrylic | BackdropMode::Mica | BackdropMode::MicaAlt => MARGINS {
+        BackdropMode::GlassAcrylic => MARGINS {
             cxLeftWidth: -1,
             cxRightWidth: -1,
             cyTopHeight: -1,
@@ -299,26 +295,124 @@ fn dwm_system_backdrop_type(mode: BackdropMode) -> i32 {
     match mode {
         BackdropMode::Solid => DWMSBT_NONE.0,
         BackdropMode::GlassAcrylic => DWMSBT_TRANSIENTWINDOW.0,
-        BackdropMode::Mica => DWMSBT_MAINWINDOW.0,
-        BackdropMode::MicaAlt => DWMSBT_TABBEDWINDOW.0,
+    }
+}
+
+/// Computes the Direct2D clear color for a window host based on its active DWM backdrop.
+/// Centralizes Acrylic tinted clears and solid fallbacks.
+pub fn backdrop_clear_color(
+    backdrop: BackdropMode,
+    theme: &ThemeTokens,
+    material_applied: bool,
+) -> Rgba {
+    if material_applied {
+        match backdrop {
+            BackdropMode::GlassAcrylic => theme.window_shell_bg,
+            BackdropMode::Solid => theme.window_shell_bg.with_alpha(255),
+        }
+    } else {
+        theme.window_shell_bg.with_alpha(255)
+    }
+}
+
+/// Dark Acrylic tint matching `ThemeTokens` (`#141418`, alpha `0x8C`, ABGR byte order).
+const ACRYLIC_DARK_TINT_ABGR: u32 = 0x8C18_1414;
+/// Light Acrylic tint matching frosted white (`#F3F3F7`, alpha `0xB8`, ABGR byte order).
+const ACRYLIC_LIGHT_TINT_ABGR: u32 = 0xB8F7_F3F3;
+
+const WCA_ACCENT_POLICY: u32 = 19;
+const ACCENT_DISABLED: u32 = 0;
+const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+
+#[repr(C)]
+struct AccentPolicy {
+    accent_state: u32,
+    accent_flags: u32,
+    gradient_color: u32,
+    animation_id: u32,
+}
+
+#[repr(C)]
+struct WindowCompositionAttribData {
+    attrib: u32,
+    pv_data: *mut c_void,
+    cb_data: usize,
+}
+
+type SetWindowCompositionAttributeFn =
+    unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
+
+fn set_window_composition_attribute_fn() -> Option<SetWindowCompositionAttributeFn> {
+    static FN: OnceLock<Option<SetWindowCompositionAttributeFn>> = OnceLock::new();
+    *FN.get_or_init(|| {
+        // SAFETY: Looks up `user32!SetWindowCompositionAttribute` dynamically so fallback
+        // to official `DWMWA_SYSTEMBACKDROP_TYPE` always works if absent.
+        unsafe {
+            let user32 = GetModuleHandleW(w!("user32.dll")).ok()?;
+            let proc = GetProcAddress(user32, s!("SetWindowCompositionAttribute"))?;
+            Some(core::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                SetWindowCompositionAttributeFn,
+            >(proc))
+        }
+    })
+}
+
+fn set_accent_policy(hwnd: HWND, state: u32, flags: u32, gradient_color: u32) -> bool {
+    let Some(f) = set_window_composition_attribute_fn() else {
+        return false;
+    };
+    let mut policy = AccentPolicy {
+        accent_state: state,
+        accent_flags: flags,
+        gradient_color,
+        animation_id: 0,
+    };
+    let mut data = WindowCompositionAttribData {
+        attrib: WCA_ACCENT_POLICY,
+        pv_data: (&mut policy as *mut AccentPolicy).cast(),
+        cb_data: core::mem::size_of::<AccentPolicy>(),
+    };
+    // SAFETY: `hwnd` is a valid live window handle and `data` points to valid stack structs.
+    unsafe { f(hwnd, &mut data) != 0 }
+}
+
+fn acrylic_tint_abgr(is_light: bool) -> u32 {
+    if is_light {
+        ACRYLIC_LIGHT_TINT_ABGR
+    } else {
+        ACRYLIC_DARK_TINT_ABGR
     }
 }
 
 /// Applies Win11 rounded corners, immersive dark mode, no border outline,
-/// native DWM drop shadow (`DwmExtendFrameIntoClientArea`), and Glass/Mica/MicaAlt
-/// backdrop with automatic Mica (for MicaAlt) / solid fallback.
+/// native DWM drop shadow (`DwmExtendFrameIntoClientArea`), and GlassAcrylic
+/// backdrop with automatic solid fallback.
+/// Uses `WCA_ACCENT_POLICY` (`ACCENT_ENABLE_ACRYLICBLURBEHIND`) for `GlassAcrylic` so
+/// inactive/unfocused windows stay blurred simultaneously instead of dropping to flat `#2C2C2C`.
 pub fn apply_dwm_attributes(
     hwnd: HWND,
     requested: BackdropMode,
     is_light: bool,
 ) -> BackdropApplyReport {
+    apply_dwm_attributes_inner(hwnd, requested, is_light).0
+}
+
+fn apply_dwm_attributes_inner(
+    hwnd: HWND,
+    requested: BackdropMode,
+    is_light: bool,
+) -> (BackdropApplyReport, bool) {
     if hwnd.is_invalid() {
-        return BackdropApplyReport {
-            rounded_corners: false,
-            dark_mode: false,
-            material_applied: false,
-            fell_back_to_solid: requested != BackdropMode::Solid,
-        };
+        return (
+            BackdropApplyReport {
+                rounded_corners: false,
+                dark_mode: false,
+                material_applied: false,
+                fell_back_to_solid: requested != BackdropMode::Solid,
+            },
+            false,
+        );
     }
     let can_material = requested != BackdropMode::Solid && is_glass_backdrop_supported();
     let effective = if can_material {
@@ -343,25 +437,42 @@ pub fn apply_dwm_attributes(
     // SAFETY: `margins` is a valid stack `MARGINS` struct on a live HWND.
     let frame_ok = unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins).is_ok() };
 
-    let backdrop_val: i32 = dwm_system_backdrop_type(effective);
-    // SAFETY: Passing a 4-byte stack `i32` matching `DWMWA_SYSTEMBACKDROP_TYPE`.
-    let mut backdrop_ok = unsafe {
-        DwmSetWindowAttribute(
+    let mut accent_acrylic = false;
+    let mut backdrop_ok = false;
+    if effective == BackdropMode::GlassAcrylic && frame_ok {
+        accent_acrylic = set_accent_policy(
             hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            (&backdrop_val as *const i32).cast(),
-            core::mem::size_of::<i32>() as u32,
-        )
-        .is_ok()
-    };
-    if !backdrop_ok && frame_ok && effective == BackdropMode::MicaAlt {
-        let mica = DWMSBT_MAINWINDOW.0;
-        // SAFETY: Falls back from `DWMSBT_TABBEDWINDOW` to `DWMSBT_MAINWINDOW` when MicaAlt is rejected.
+            ACCENT_ENABLE_ACRYLICBLURBEHIND,
+            0,
+            acrylic_tint_abgr(is_light),
+        );
+        if accent_acrylic {
+            // Clear DWM system backdrop so Win11 doesn't fight `ACCENT_ENABLE_ACRYLICBLURBEHIND`
+            // or replace unfocused windows with the flat `#2C2C2C` fallback.
+            let none = DWMSBT_NONE.0;
+            // SAFETY: Valid stack `i32` for `DWMWA_SYSTEMBACKDROP_TYPE`.
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    (&none as *const i32).cast(),
+                    core::mem::size_of::<i32>() as u32,
+                );
+            }
+            backdrop_ok = true;
+        }
+    } else {
+        let _ = set_accent_policy(hwnd, ACCENT_DISABLED, 0, 0);
+    }
+
+    if !accent_acrylic {
+        let backdrop_val: i32 = dwm_system_backdrop_type(effective);
+        // SAFETY: Passing a 4-byte stack `i32` matching `DWMWA_SYSTEMBACKDROP_TYPE`.
         backdrop_ok = unsafe {
             DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE,
-                (&mica as *const i32).cast(),
+                (&backdrop_val as *const i32).cast(),
                 core::mem::size_of::<i32>() as u32,
             )
             .is_ok()
@@ -371,6 +482,8 @@ pub fn apply_dwm_attributes(
     let mut fell_back =
         requested != BackdropMode::Solid && (!can_material || !frame_ok || !backdrop_ok);
     if fell_back && effective != BackdropMode::Solid {
+        let _ = set_accent_policy(hwnd, ACCENT_DISABLED, 0, 0);
+        accent_acrylic = false;
         let none = DWMSBT_NONE.0;
         let solid_margins = MARGINS {
             cxLeftWidth: 0,
@@ -415,12 +528,29 @@ pub fn apply_dwm_attributes(
         )
     };
 
-    BackdropApplyReport {
-        rounded_corners: corner_ok,
-        dark_mode: dark_ok,
-        material_applied: !fell_back && effective != BackdropMode::Solid,
-        fell_back_to_solid: fell_back,
+    // Notify DWM to recompute the non-client backdrop frame immediately on live HWNDs.
+    // SAFETY: Owned live window handle; `SWP_FRAMECHANGED` preserves size, position, and Z-order.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
+
+    (
+        BackdropApplyReport {
+            rounded_corners: corner_ok,
+            dark_mode: dark_ok,
+            material_applied: !fell_back && effective != BackdropMode::Solid,
+            fell_back_to_solid: fell_back,
+        },
+        accent_acrylic,
+    )
 }
 
 /// Configuration for creating a non-resizable borderless PreySense native window.
@@ -567,6 +697,7 @@ pub struct WindowHost {
     motion_deadline: Option<Instant>,
     dwm_applied: bool,
     backdrop_report: BackdropApplyReport,
+    accent_acrylic_applied: bool,
     mouse_tracking: bool,
     pointer_captured: bool,
     high_surrogate: Option<u16>,
@@ -610,6 +741,27 @@ impl WindowHost {
         self.backdrop_report
     }
 
+    /// Returns the Direct2D clear color for this window, avoiding double-tinting when
+    /// `ACCENT_ENABLE_ACRYLICBLURBEHIND` already applies the frosted tint in DWM.
+    pub fn backdrop_clear_color(&self, theme: &ThemeTokens) -> Rgba {
+        if self.accent_acrylic_applied && self.backdrop_report.material_applied {
+            Rgba::TRANSPARENT
+        } else {
+            backdrop_clear_color(
+                self.config.backdrop,
+                theme,
+                self.backdrop_report.material_applied,
+            )
+        }
+    }
+
+    fn apply_backdrop(&mut self, backdrop: BackdropMode, is_light: bool) {
+        let (report, accent_acrylic) = apply_dwm_attributes_inner(self.hwnd, backdrop, is_light);
+        self.backdrop_report = report;
+        self.accent_acrylic_applied = accent_acrylic;
+        self.dwm_applied = true;
+    }
+
     pub fn set_theme(&mut self, solid_bg: Rgba, is_light: bool, backdrop: BackdropMode) {
         if self.dwm_applied
             && self.config.solid_background == solid_bg
@@ -624,8 +776,7 @@ impl WindowHost {
         self.config.solid_background = solid_bg;
         self.config.is_light_theme = is_light;
         self.config.backdrop = backdrop;
-        self.backdrop_report = apply_dwm_attributes(self.hwnd, backdrop, is_light);
-        self.dwm_applied = true;
+        self.apply_backdrop(backdrop, is_light);
         crate::renderer::invalidate_all(self.hwnd);
     }
 
@@ -683,7 +834,7 @@ impl WindowHost {
     /// after the window is hidden (`hide_and_release_surfaces`) or switches to a DWM material.
     pub fn set_transition_opacity(&mut self, opacity: f32) {
         let clamped = opacity.clamp(0.0, 1.0);
-        // Never toggle `WS_EX_LAYERED` on DWM Acrylic/Mica windows; Windows re-creates
+        // Never toggle `WS_EX_LAYERED` on DWM Acrylic windows; Windows re-creates
         // the compositor backdrop surface and flashes opaque during show/hide transitions.
         // The initial alpha is applied before WM_SHOWWINDOW negotiates the backdrop.
         let uses_dwm_material = self.config.backdrop != BackdropMode::Solid
@@ -1052,20 +1203,23 @@ pub fn set_transition_opacity_for_hwnd(hwnd: HWND, opacity: f32) {
 
 /// Applies theme background and DWM backdrop attributes immediately on an owned native window
 /// handle (e.g. before re-showing a window after a Solid ↔ Glass theme switch).
-pub fn set_theme_for_hwnd(hwnd: HWND, solid_bg: Rgba, is_light: bool, backdrop: BackdropMode) {
+/// Returns `true` when the attributes were applied synchronously (not skipped due to borrow/invalid hwnd).
+pub fn set_theme_for_hwnd(hwnd: HWND, solid_bg: Rgba, is_light: bool, backdrop: BackdropMode) -> bool {
     if !is_native_window_hwnd(hwnd) {
-        return;
+        return false;
     }
     // SAFETY: `is_native_window_hwnd` confirmed `GWLP_USERDATA` belongs to `WindowCell`.
     let raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowCell;
     if raw.is_null() {
-        return;
+        return false;
     }
     // SAFETY: Valid `WindowCell` on the owning UI thread until `WM_NCDESTROY`.
     let cell = unsafe { &*raw };
     if let Ok(mut thunk) = cell.inner.try_borrow_mut() {
         thunk.host.set_theme(solid_bg, is_light, backdrop);
+        return true;
     }
+    false
 }
 
 /// Updates `WM_GETMINMAXINFO` width/height constraints on an owned native window handle.
@@ -1235,6 +1389,7 @@ pub fn create_window(
             material_applied: false,
             fell_back_to_solid: false,
         },
+        accent_acrylic_applied: false,
         mouse_tracking: false,
         pointer_captured: false,
         high_surrogate: None,
@@ -1836,12 +1991,9 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if wparam.0 == 0 {
                     thunk.host.release_hidden_state();
                 } else if !thunk.host.dwm_applied {
-                    thunk.host.backdrop_report = apply_dwm_attributes(
-                        hwnd,
-                        thunk.host.config.backdrop,
-                        thunk.host.config.is_light_theme,
-                    );
-                    thunk.host.dwm_applied = true;
+                    let backdrop = thunk.host.config.backdrop;
+                    let is_light = thunk.host.config.is_light_theme;
+                    thunk.host.apply_backdrop(backdrop, is_light);
                 }
                 LRESULT(0)
             }
@@ -1898,12 +2050,9 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_DWMCOMPOSITIONCHANGED | WM_THEMECHANGED => {
-                thunk.host.backdrop_report = apply_dwm_attributes(
-                    hwnd,
-                    thunk.host.config.backdrop,
-                    thunk.host.config.is_light_theme,
-                );
-                thunk.host.dwm_applied = true;
+                let backdrop = thunk.host.config.backdrop;
+                let is_light = thunk.host.config.is_light_theme;
+                thunk.host.apply_backdrop(backdrop, is_light);
                 thunk
                     .handler
                     .on_event(&mut thunk.host, WindowEvent::ThemeChanged);
@@ -2279,21 +2428,12 @@ mod tests {
     }
 
     #[test]
-    fn mica_alt_maps_to_tabbedwindow_and_uses_extended_frame_margins() {
+    fn acrylic_maps_to_transientwindow_and_uses_extended_frame_margins() {
         assert_eq!(dwm_system_backdrop_type(BackdropMode::Solid), DWMSBT_NONE.0);
         assert_eq!(
             dwm_system_backdrop_type(BackdropMode::GlassAcrylic),
             DWMSBT_TRANSIENTWINDOW.0
         );
-        assert_eq!(
-            dwm_system_backdrop_type(BackdropMode::Mica),
-            DWMSBT_MAINWINDOW.0
-        );
-        assert_eq!(
-            dwm_system_backdrop_type(BackdropMode::MicaAlt),
-            DWMSBT_TABBEDWINDOW.0
-        );
-        assert_eq!(DWMSBT_TABBEDWINDOW.0, 4);
 
         let solid = backdrop_margins(BackdropMode::Solid);
         assert_eq!(
@@ -2305,18 +2445,18 @@ mod tests {
             ),
             (0, 0, 0, 1)
         );
-        let mica_alt = backdrop_margins(BackdropMode::MicaAlt);
+        let acrylic = backdrop_margins(BackdropMode::GlassAcrylic);
         assert_eq!(
             (
-                mica_alt.cxLeftWidth,
-                mica_alt.cxRightWidth,
-                mica_alt.cyTopHeight,
-                mica_alt.cyBottomHeight
+                acrylic.cxLeftWidth,
+                acrylic.cxRightWidth,
+                acrylic.cyTopHeight,
+                acrylic.cyBottomHeight
             ),
             (-1, -1, -1, -1)
         );
 
-        let invalid = apply_dwm_attributes(HWND::default(), BackdropMode::MicaAlt, false);
+        let invalid = apply_dwm_attributes(HWND::default(), BackdropMode::GlassAcrylic, false);
         assert!(!invalid.material_applied);
         assert!(invalid.fell_back_to_solid);
     }

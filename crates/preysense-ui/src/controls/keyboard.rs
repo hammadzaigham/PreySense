@@ -534,12 +534,19 @@ impl RgbKeyboardCanvas {
             ),
             rect,
         );
-        canvas.fill_rounded_rect(
-            tray,
-            RadiiTokens::CARD,
-            theme.window_shell_bg.with_alpha(255),
-        )?;
-        canvas.stroke_rounded_rect(tray, RadiiTokens::CARD, theme.border_subtle, 1.0)?;
+        let glass_dark = theme.is_glass_active && !theme.is_light;
+        let tray_fill = if glass_dark {
+            Rgba::from_rgba(0x0B, 0x0D, 0x12, 0x9E)
+        } else {
+            theme.window_shell_bg.with_alpha(255)
+        };
+        let tray_border = if glass_dark {
+            Rgba::from_rgba(255, 255, 255, 0x1C)
+        } else {
+            theme.border_subtle
+        };
+        canvas.fill_rounded_rect(tray, RadiiTokens::CARD, tray_fill)?;
+        canvas.stroke_rounded_rect(tray, RadiiTokens::CARD, tray_border, 1.0)?;
 
         let key_fmt = TextFormatSpec::new(
             TypographyTokens::FONT_FAMILY,
@@ -574,6 +581,13 @@ impl RgbKeyboardCanvas {
         .with_ellipsis(true);
         let text_pad_x = (2.0 * scale).clamp(1.0, 2.5);
 
+        // Glass uses translucent white button fills for UI chrome, which would make
+        // breathing troughs flash white on a keyboard preview. Use recessed frosted dark keycaps.
+        let unlit_key = if glass_dark {
+            Rgba::from_rgba(0x16, 0x19, 0x20, 0xD2)
+        } else {
+            theme.button_main
+        };
         for p in &self.placements {
             let kr = self.key_screen_rect(rect, p);
             let rgb = self.cell_color(p.cell);
@@ -581,11 +595,9 @@ impl RgbKeyboardCanvas {
             let lit = peak > 0.0;
             // Physical RGB LEDs cannot emit black light; dim/dark RGB fades smoothly into the off keycap.
             let fill = if lit {
-                theme
-                    .button_main
-                    .mix(Rgba::from_rgb(rgb.r, rgb.g, rgb.b), peak)
+                unlit_key.mix(Rgba::from_rgb(rgb.r, rgb.g, rgb.b), peak)
             } else {
-                theme.button_main
+                unlit_key
             };
             let zone = self.zone_for_raw_x(p.bounds.center_x() / PH1671_SCALE);
             let hovered =
@@ -602,6 +614,8 @@ impl RgbKeyboardCanvas {
                 theme.accent
             } else if hovered {
                 Rgba::from_rgba(255, 255, 255, 0xA5)
+            } else if glass_dark {
+                Rgba::from_rgba(255, 255, 255, 0x1E)
             } else {
                 Rgba::from_rgb(0x31, 0x35, 0x3E)
             };

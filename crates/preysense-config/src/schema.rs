@@ -1992,6 +1992,56 @@ pub struct FactoryModeRecord {
 }
 
 /// Verified factory calibration baselines with complete hardware/firmware provenance.
+/// Cached hardware discovery addresses for one exact firmware identity
+/// (`product_name`, `board_product`, `bios_version`, `ec_version`).
+///
+/// Reused only when the live identity matches exactly and after lightweight
+/// signature/enable-bit verification (skips full ACPI DSDT parsing on boot).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct EcDiscoveryCache {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub product_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board_product: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bios_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ec_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eram_base: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mchbar_base: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fan_variant_bit: Option<i32>,
+}
+
+impl EcDiscoveryCache {
+    pub fn matches_identity(
+        &self,
+        product_name: &str,
+        board_product: Option<&str>,
+        bios_version: Option<&str>,
+        ec_version: Option<&str>,
+    ) -> bool {
+        let eq_opt = |a: Option<&str>, b: Option<&str>| {
+            a.map(str::trim).filter(|s| !s.is_empty())
+                == b.map(str::trim).filter(|s| !s.is_empty())
+                || a.zip(b)
+                    .is_some_and(|(x, y)| x.trim().eq_ignore_ascii_case(y.trim()))
+        };
+        let p = product_name.trim();
+        !p.is_empty()
+            && self
+                .product_name
+                .as_deref()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case(p))
+            && eq_opt(self.board_product.as_deref(), board_product)
+            && eq_opt(self.bios_version.as_deref(), bios_version)
+            && eq_opt(self.ec_version.as_deref(), ec_version)
+    }
+}
+
 /// This section is never stripped or clamped during compaction.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -2008,6 +2058,8 @@ pub struct CalibrationSection {
     pub factory_static_cpu_pl1_watts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub factory_static_cpu_pl2_watts: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_cache: Option<EcDiscoveryCache>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub factory_defaults: BTreeMap<String, FactoryModeRecord>,
     #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
@@ -2022,6 +2074,7 @@ impl CalibrationSection {
             && self.erm4_gpu_profiles_supported.is_none()
             && self.factory_static_cpu_pl1_watts.is_none()
             && self.factory_static_cpu_pl2_watts.is_none()
+            && self.discovery_cache.is_none()
             && self.factory_defaults.is_empty()
             && self.extra.is_empty()
     }

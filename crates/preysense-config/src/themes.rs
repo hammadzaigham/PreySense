@@ -7,7 +7,7 @@ use preysense_contracts::{ApplicationTheme, OverlayTheme};
 use serde::{Deserialize, Serialize};
 
 /// Canonical default built-in application theme for fresh configs and resets.
-pub const DEFAULT_APPLICATION_THEME: ApplicationTheme = ApplicationTheme::Graphite;
+pub const DEFAULT_APPLICATION_THEME: ApplicationTheme = ApplicationTheme::Glass;
 
 /// Default custom accent color used when `General.CustomAccentColor` is unset or invalid.
 pub const DEFAULT_ACCENT_HEX: &str = "#00AEC7";

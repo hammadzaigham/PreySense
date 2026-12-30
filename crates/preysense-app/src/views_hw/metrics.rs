@@ -1,20 +1,17 @@
-//! `Overlay.Window` (`MetricsWindow`) — independent metrics HUD controller &
-//! live power view (width 520, MinWidth 460, `ShowInTaskbar = true`).
+//! `Overlay.Window` (`MetricsWindow`) — independent metrics HUD controller
+//! (width 520, MinWidth 460, `ShowInTaskbar = true`).
 //!
 //! Contracts enforced (`DESIGN.md` §3 & §5):
 //! - **Completely distinct** from `OverlaySettings.Window` (`overlay_settings.rs`).
 //! - Owns its own separate dormant `DashboardRenderer` (NEVER shares a Direct2D
 //!   device with the Dashboard). Releases immediately on hide/close.
-//! - Live power formatted with `0.0 W` locale-aware precision (`—` when unavailable).
-//! - Collapses `LiveCpuReason` / `LiveGpuReason` when unknown active throttle flags
-//!   are present instead of claiming `None` or `Other`.
 //! - Click-through, always-on-top, non-activating HUD overlay flags.
 
 use super::overlay_settings::OverlaySettingsView;
 use std::time::Instant;
 
 use preysense_contracts::OverlayTheme;
-use preysense_i18n::{EM_DASH, StringKey, format_watts};
+use preysense_i18n::StringKey;
 use preysense_ui::controls::{RectangularSwitch, SettingSwitchRow, WindowTitleBar};
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::renderer::{Canvas, DashboardRenderer, RenderError};
@@ -23,10 +20,6 @@ use preysense_ui::uia::{UiaControlKind, UiaTreeStore};
 use preysense_ui::window::MouseButton;
 
 use crate::automation_ids;
-use crate::throttle_reasons::{
-    format_cpu_throttle_reason, format_gpu_throttle_reason, has_unknown_cpu_throttle_bits,
-    has_unknown_gpu_throttle_bits,
-};
 use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
@@ -59,112 +52,6 @@ impl Default for OverlayHudFlags {
             always_on_top: true,
             activates_on_show: false,
         }
-    }
-}
-
-/// Live power snapshot displayed inside `MetricsWindow` (mirrors `MetricsWindow.Power.cs`).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct LivePowerSnapshot {
-    pub cpu_watts: Option<f64>,
-    pub cpu_pl1_watts: Option<i32>,
-    pub cpu_pl2_watts: Option<i32>,
-    pub cpu_throttle_mask: Option<u64>,
-    pub gpu_watts: Option<f64>,
-    pub gpu_limit_watts: Option<f64>,
-    pub gpu_throttle_mask: Option<u64>,
-    pub gpu_asleep: bool,
-    pub gpu_idle_suppressed: bool,
-}
-
-/// Formatted live-power view model keeping unknown throttle reasons collapsed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FormattedLivePower {
-    pub cpu_power_text: String,
-    pub cpu_limits_text: String,
-    pub cpu_reason_text: Option<String>,
-    pub cpu_fraction: f32,
-    pub pl1_marker_fraction: Option<f32>,
-    pub gpu_power_text: String,
-    pub gpu_limit_text: String,
-    pub gpu_reason_text: Option<String>,
-    pub gpu_fraction: f32,
-}
-
-pub fn format_live_power(snap: LivePowerSnapshot, ctx: &HwViewContext) -> FormattedLivePower {
-    let valid_watts = |w: Option<f64>| w.filter(|v| v.is_finite() && *v >= 0.0);
-    let cpu = valid_watts(snap.cpu_watts);
-    let pl1 = snap.cpu_pl1_watts.filter(|&v| v > 0);
-    let pl2 = snap.cpu_pl2_watts.filter(|&v| v > 0);
-    let cpu_limits_text = match (pl1, pl2) {
-        (Some(a), Some(b)) => format!("PL1 {a} W · PL2 {b} W"),
-        (Some(a), None) => format!("PL1 {a} W"),
-        (None, Some(b)) => format!("PL2 {b} W"),
-        (None, None) => EM_DASH.to_string(),
-    };
-    let cpu_denom = pl2.or(pl1).map(|v| v as f64);
-    let cpu_fraction = match (cpu, cpu_denom) {
-        (Some(w), Some(d)) if d > 0.0 => (w / d).clamp(0.0, 1.0) as f32,
-        _ => 0.0,
-    };
-    let pl1_marker_fraction = match (pl1, pl2) {
-        (Some(p1), Some(p2)) if p2 > 0 => Some((p1 as f64 / p2 as f64).clamp(0.0, 1.0) as f32),
-        _ => None,
-    };
-    // Collapse CPU reason row if unknown active flags are present (never claim None/Other).
-    let cpu_reason_text = match snap.cpu_throttle_mask {
-        None => Some(EM_DASH.to_string()),
-        Some(mask) if has_unknown_cpu_throttle_bits(mask) => None,
-        Some(mask) => Some(format_cpu_throttle_reason(Some(mask))),
-    };
-
-    let inactive_gpu = snap.gpu_asleep || snap.gpu_idle_suppressed;
-    let gpu = if inactive_gpu {
-        None
-    } else {
-        valid_watts(snap.gpu_watts)
-    };
-    let gpu_limit = if inactive_gpu {
-        None
-    } else {
-        valid_watts(snap.gpu_limit_watts).filter(|&v| v > 0.0)
-    };
-    let gpu_limit_text = if snap.gpu_asleep {
-        ctx.tr(StringKey::Diag_GpuAsleep).to_string()
-    } else if snap.gpu_idle_suppressed {
-        ctx.tr(StringKey::Metrics_Gpu_Idle).to_string()
-    } else if let Some(lim) = gpu_limit {
-        format!(
-            "{} {} W",
-            ctx.tr(StringKey::Power_Limit),
-            lim.round() as i64
-        )
-    } else {
-        EM_DASH.to_string()
-    };
-    let gpu_fraction = match (gpu, gpu_limit) {
-        (Some(w), Some(l)) => (w / l).clamp(0.0, 1.0) as f32,
-        _ => 0.0,
-    };
-    let gpu_reason_text = if inactive_gpu {
-        None
-    } else {
-        match snap.gpu_throttle_mask {
-            None => Some(EM_DASH.to_string()),
-            Some(mask) if has_unknown_gpu_throttle_bits(mask) => None,
-            Some(mask) => Some(format_gpu_throttle_reason(Some(mask))),
-        }
-    };
-
-    FormattedLivePower {
-        cpu_power_text: format_watts(ctx.locale, cpu),
-        cpu_limits_text,
-        cpu_reason_text,
-        cpu_fraction,
-        pl1_marker_fraction,
-        gpu_power_text: format_watts(ctx.locale, gpu),
-        gpu_limit_text,
-        gpu_reason_text,
-        gpu_fraction,
     }
 }
 
@@ -216,7 +103,6 @@ pub struct MetricsView {
     pub hud_flags: OverlayHudFlags,
     pub overlay_enabled: bool,
     pub active_tab: MetricsTab,
-    pub live_power: LivePowerSnapshot,
     pub settings: OverlaySettingsView,
     motion: preysense_ui::motion::MotionEngine,
     hover: Option<Target>,
@@ -272,7 +158,6 @@ impl MetricsView {
             hud_flags: OverlayHudFlags::default(),
             overlay_enabled: false,
             active_tab: MetricsTab::Unified,
-            live_power: LivePowerSnapshot::default(),
             settings,
             motion: preysense_ui::motion::MotionEngine::default(),
             hover: None,
@@ -686,7 +571,16 @@ mod tests {
             assert_eq!(field.control_type, UiaControlKind::Edit);
             assert_eq!(field.value.as_deref(), Some("0"));
         }
-        assert!(v.handle_key_down(0x09, &ctx));
+        assert!(!v.handle_key_down(0x09, &ctx));
+        let x_rect = store.get(2330).unwrap().bounds_screen_px;
+        let x_dip = DipRect::new(
+            (x_rect.left - origin.left) as f32,
+            (x_rect.top - origin.top) as f32,
+            x_rect.width() as f32,
+            x_rect.height() as f32,
+        );
+        click(&mut v, b, x_dip);
+        click(&mut v, b, x_dip);
         assert!(v.handle_char('-'));
         assert!(v.handle_char('5'));
         assert!(v.handle_key_down(0x0D, &ctx));
@@ -737,42 +631,11 @@ mod tests {
         assert!(!view.hud_flags.activates_on_show);
         assert!(!view.has_dedicated_surface());
 
-        let ctx = HwViewContext::default();
-        let snap = LivePowerSnapshot {
-            cpu_watts: Some(45.0),
-            cpu_pl1_watts: Some(65),
-            cpu_pl2_watts: Some(115),
-            cpu_throttle_mask: Some(0x8000), // unknown bit -> collapse row!
-            gpu_watts: Some(80.3),
-            gpu_limit_watts: Some(115.0),
-            gpu_throttle_mask: Some(0x10000), // unknown bit -> collapse row!
-            gpu_asleep: false,
-            gpu_idle_suppressed: false,
-        };
-        let fmt = format_live_power(snap, &ctx);
-        assert_eq!(fmt.cpu_power_text, "45.0 W");
-        assert_eq!(fmt.gpu_power_text, "80.3 W");
-        assert_eq!(fmt.cpu_reason_text, None);
-        assert_eq!(fmt.gpu_reason_text, None);
-
         // Unknown theme name falls back to MatchApplication.
         assert_eq!(
             view.set_theme_by_name("NonExistentTheme"),
             OverlayTheme::MatchApplication
         );
-
-        // Localized asleep / idle strings and em dash for unavailable GPU readings.
-        let asleep = format_live_power(
-            LivePowerSnapshot {
-                gpu_asleep: true,
-                gpu_watts: Some(12.0),
-                ..Default::default()
-            },
-            &ctx,
-        );
-        assert_eq!(asleep.gpu_power_text, EM_DASH);
-        assert_eq!(asleep.gpu_limit_text, ctx.tr(StringKey::Diag_GpuAsleep));
-        assert_eq!(asleep.gpu_reason_text, None);
 
         view.live_demand_active = true;
         view.on_hidden();

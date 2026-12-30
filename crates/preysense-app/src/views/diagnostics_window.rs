@@ -34,7 +34,8 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, draw_section_header,
-    draw_title_bar, draw_wrapped_text, footer_rect_for_window, title_bar_close_record, vk,
+    draw_title_bar, draw_wrapped_text, expander_header_band_rect, footer_rect_for_window,
+    title_bar_close_record,
 };
 
 /// Canonical 7 collapsible expander sections matching `DiagnosticsWindow.xaml`.
@@ -61,7 +62,7 @@ pub const DIAGNOSTICS_SECTIONS: [(DiagnosticsSection, &str, &str, StringKey); 7]
         DiagnosticsSection::FansAndThermal,
         "Diagnostics.ExpFansThermal",
         "Lucide.Fan",
-        StringKey::Diag_Section_FansThermal,
+        StringKey::Fans,
     ),
     (
         DiagnosticsSection::BatteryAndAcAdapter,
@@ -150,9 +151,6 @@ struct DiagnosticsLayout {
     debug_log_row: DipRect,
     open_logs_btn: DipRect,
     clear_logs_btn: DipRect,
-    clear_confirm_text: Option<DipRect>,
-    clear_confirm_cancel: Option<DipRect>,
-    clear_confirm_accept: Option<DipRect>,
     btn_run: DipRect,
 }
 
@@ -161,7 +159,6 @@ pub struct DiagnosticsWindowView {
     pub snapshot: DiagnosticsSnapshot,
     pub expansion: DiagnosticsExpansionState,
     prev_had_failures: bool,
-    confirming_clear_logs: bool,
     scroll: ScrollViewState,
     hovered_id: Option<String>,
     pressed_id: Option<String>,
@@ -199,7 +196,6 @@ impl DiagnosticsWindowView {
             snapshot,
             expansion: DiagnosticsExpansionState::new(has_failures),
             prev_had_failures: has_failures,
-            confirming_clear_logs: false,
             scroll: ScrollViewState::default(),
             hovered_id: None,
             pressed_id: None,
@@ -360,7 +356,10 @@ impl DiagnosticsWindowView {
                         if state != RuntimeCapabilityState::Available
                             && let Some(ref detail) = detail_opt
                         {
-                            rows.push((label.clone(), detail.clone()));
+                            let pretty = format_capability_detail_display(detail);
+                            if !pretty.is_empty() {
+                                rows.push((label.clone(), pretty));
+                            }
                         }
                         (label, state, detail_opt)
                     })
@@ -390,7 +389,7 @@ impl DiagnosticsWindowView {
                         pl1: fmt_cfg_i32_w(c.configured_pl1_watts),
                         pl2: fmt_cfg_i32_w(c.configured_pl2_watts),
                         tau: None,
-                        is_active: true,
+                        is_active: false,
                     },
                     PowerLimitTableRow {
                         label: ctx.tr(StringKey::Diag_Ec_Requested).to_string(),
@@ -499,10 +498,13 @@ impl DiagnosticsWindowView {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                 {
-                    rows.push(("Intel EPO".to_string(), s.to_string()));
+                    rows.push(("Intel EPO".to_string(), format_intel_epo_display(s)));
                 }
                 if !c.available_interfaces.trim().is_empty() {
-                    rows.push(("Interfaces".to_string(), c.available_interfaces.clone()));
+                    rows.push((
+                        "Interfaces".to_string(),
+                        format_interfaces_display(&c.available_interfaces),
+                    ));
                 }
                 let has_factory_tau = c
                     .factory_mode_tau_seconds
@@ -604,10 +606,6 @@ impl DiagnosticsWindowView {
                     ctx.tr(StringKey::Diag_Label_DisplayPanel).to_string(),
                     g.display_panel.clone().unwrap_or_else(|| na.clone()),
                 ));
-                rows.push((
-                    ctx.tr(StringKey::Diag_CurrentRefresh).to_string(),
-                    g.current_refresh_rate.clone().unwrap_or_else(|| na.clone()),
-                ));
                 if let Some(rates) = g
                     .supported_refresh_rates
                     .as_deref()
@@ -620,7 +618,10 @@ impl DiagnosticsWindowView {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                 {
-                    rows.push(("dGPU Power State".to_string(), state.to_string()));
+                    rows.push((
+                        "dGPU Power State".to_string(),
+                        format_gpu_power_state_display(state),
+                    ));
                 }
                 if let Some(v) = g.nvapi_hotspot_celsius {
                     rows.push(("NVAPI Hotspot Temp".to_string(), format!("{v} °C")));
@@ -641,28 +642,24 @@ impl DiagnosticsWindowView {
                     .is_some_and(|s| matches!(s, "Enabled" | "Disabled"));
                 let backend_text = f
                     .fan_control_backend
-                    .clone()
-                    .map(|b| {
-                        if native_supported
-                            && !b.to_ascii_lowercase().contains("firmware")
-                            && !b.to_ascii_lowercase().contains("native")
-                        {
-                            format!("Firmware & Software ({b})")
-                        } else {
-                            b
-                        }
-                    })
+                    .as_deref()
+                    .map(|b| format_fan_backend_display(b, native_supported))
                     .unwrap_or_else(|| na.clone());
-                let mut rows = vec![
-                    (
-                        ctx.tr(StringKey::Diag_Label_FanBackend).to_string(),
-                        backend_text,
-                    ),
-                    (
+                let mut rows = vec![(
+                    ctx.tr(StringKey::Diag_Label_FanBackend).to_string(),
+                    backend_text,
+                )];
+                if let Some(variant) = f
+                    .cooling_variant
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("Variant 0"))
+                {
+                    rows.push((
                         ctx.tr(StringKey::Diag_Label_CoolingVariant).to_string(),
-                        f.cooling_variant.clone().unwrap_or_else(|| na.clone()),
-                    ),
-                ];
+                        variant.to_string(),
+                    ));
+                }
                 let max_cpu = f.factory_max_cpu_rpm.or(f.measured_max_cpu_rpm);
                 let max_gpu = f.factory_max_gpu_rpm.or(f.measured_max_gpu_rpm);
                 if max_cpu.is_some() || max_gpu.is_some() {
@@ -708,16 +705,6 @@ impl DiagnosticsWindowView {
                 {
                     rows.push(("CoolBoost".to_string(), cb.to_string()));
                 }
-                if let Some(temps) = f
-                    .verified_temperatures_summary
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    rows.push((
-                        ctx.tr(StringKey::Diag_Label_VerifiedTemps).to_string(),
-                        temps.to_string(),
-                    ));
-                }
                 SectionContent {
                     rows,
                     ..Default::default()
@@ -733,7 +720,7 @@ impl DiagnosticsWindowView {
                 {
                     rows.push((
                         ctx.tr(StringKey::Diag_Label_ActivePowerSource).to_string(),
-                        inlet.to_string(),
+                        format_power_source_display(inlet),
                     ));
                 }
                 if let Some(usbc) = b
@@ -862,13 +849,19 @@ impl DiagnosticsWindowView {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                 {
-                    rows.push(("Transports".to_string(), transports.to_string()));
+                    rows.push((
+                        "Transports".to_string(),
+                        format_lighting_transports_display(transports),
+                    ));
                 }
                 if !l.lighting_devices.is_empty() {
-                    rows.push((
-                        "Lighting Devices".to_string(),
-                        l.lighting_devices.join("; "),
-                    ));
+                    let formatted = l
+                        .lighting_devices
+                        .iter()
+                        .map(|d| format_lighting_device_display(d))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    rows.push(("Lighting Devices".to_string(), formatted));
                 }
                 SectionContent {
                     rows,
@@ -908,25 +901,11 @@ impl DiagnosticsWindowView {
     }
 
     fn scrollbar_track_rect(viewport: DipRect) -> DipRect {
-        DipRect::new(
-            viewport.right() - 10.0,
-            viewport.y + 4.0,
-            8.0,
-            (viewport.height - 8.0).max(0.0),
-        )
+        super::common::scrollbar_track(viewport)
     }
 
     fn scrollbar_hit_rect(track: DipRect) -> DipRect {
         DipRect::new(track.x - 4.0, track.y, track.width + 6.0, track.height)
-    }
-
-    fn expander_header_band_rect(card_rect: DipRect) -> DipRect {
-        DipRect::new(
-            card_rect.x + 4.0,
-            card_rect.y + 4.0,
-            (card_rect.width - 8.0).max(0.0),
-            38.0,
-        )
     }
 
     fn compute_layout(
@@ -1013,13 +992,7 @@ impl DiagnosticsWindowView {
             rel_y += card_h + gap;
         }
 
-        let confirm_extra_h = if self.confirming_clear_logs {
-            8.0 + 20.0 + 8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT
-        } else {
-            0.0
-        };
-        let logging_h =
-            cp * 2.0 + 22.0 + 34.0 + 8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT + confirm_extra_h;
+        let logging_h = cp * 2.0 + 22.0 + 34.0 + 8.0 + SpacingTokens::STANDARD_ACTION_HEIGHT;
         let logging_rel_y = rel_y;
         let content_height = logging_rel_y + logging_h;
 
@@ -1068,28 +1041,6 @@ impl DiagnosticsWindowView {
             half_w,
             SpacingTokens::STANDARD_ACTION_HEIGHT,
         );
-        let (clear_confirm_text, clear_confirm_cancel, clear_confirm_accept) =
-            if self.confirming_clear_logs {
-                let ty = open_logs_btn.bottom() + 8.0;
-                let text_r = DipRect::new(logging_card.x + cp, ty, inner_w, 20.0);
-                let cy = text_r.bottom() + 8.0;
-                let cancel_r = DipRect::new(
-                    logging_card.x + cp,
-                    cy,
-                    half_w,
-                    SpacingTokens::STANDARD_ACTION_HEIGHT,
-                );
-                let accept_r = DipRect::new(
-                    cancel_r.right() + 8.0,
-                    cy,
-                    half_w,
-                    SpacingTokens::STANDARD_ACTION_HEIGHT,
-                );
-                (Some(text_r), Some(cancel_r), Some(accept_r))
-            } else {
-                (None, None, None)
-            };
-
         let footer = WindowFooterSurface {
             buttons: vec![Button::primary("")],
         };
@@ -1106,9 +1057,6 @@ impl DiagnosticsWindowView {
                 debug_log_row,
                 open_logs_btn,
                 clear_logs_btn,
-                clear_confirm_text,
-                clear_confirm_cancel,
-                clear_confirm_accept,
                 btn_run: fr[0],
             },
         )
@@ -1260,6 +1208,145 @@ fn short_transport_label(name: &str) -> String {
     }
 }
 
+fn format_capability_detail_display(detail: &str) -> String {
+    let trimmed = detail.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("dgpu asleep") || (lower.contains("asleep") && lower.contains("not woken")) {
+        return "Asleep (not woken)".to_string();
+    }
+    trimmed.to_string()
+}
+
+fn format_gpu_power_state_display(state: &str) -> String {
+    let trimmed = state.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("asleep") {
+        return "Asleep".to_string();
+    }
+    if lower.contains("active") || lower == "d0" {
+        return "Active".to_string();
+    }
+    trimmed.to_string()
+}
+
+fn format_fan_backend_display(backend: &str, native_supported: bool) -> String {
+    let trimmed = backend.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if native_supported && !lower.contains("firmware") && !lower.contains("native") {
+        // Avoid nested parens such as "Firmware & Software (Software (WMI))".
+        if let Some(open) = trimmed.find('(')
+            && let Some(close) = trimmed.rfind(')')
+            && close > open
+        {
+            let inner = trimmed[open + 1..close].trim();
+            if !inner.is_empty() {
+                return format!("Firmware & Software ({inner})");
+            }
+        }
+        return format!("Firmware & Software ({trimmed})");
+    }
+    trimmed.to_string()
+}
+
+fn strip_parenthetical_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn format_power_source_display(source: &str) -> String {
+    let trimmed = source.trim();
+    if trimmed.eq_ignore_ascii_case("Barrel adapter") {
+        return "Barrel Adapter".to_string();
+    }
+    trimmed.to_string()
+}
+
+fn format_intel_epo_display(status: &str) -> String {
+    let trimmed = status.trim();
+    if trimmed.eq_ignore_ascii_case("Config header valid") {
+        return "Available".to_string();
+    }
+    trimmed.to_string()
+}
+
+fn format_interfaces_display(interfaces: &str) -> String {
+    interfaces
+        .split(',')
+        .map(strip_parenthetical_tags)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn format_lighting_transports_display(transports: &str) -> String {
+    let items: Vec<&str> = transports
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if items.is_empty() {
+        return String::new();
+    }
+    let acer_hid_count = items
+        .iter()
+        .filter(|s| s.to_ascii_lowercase().starts_with("acer-hid-"))
+        .count();
+    let mut parts = Vec::new();
+    if acer_hid_count > 0 {
+        let noun = if acer_hid_count == 1 {
+            "device"
+        } else {
+            "devices"
+        };
+        parts.push(format!("Acer HID ({acer_hid_count} {noun})"));
+    }
+    for item in items {
+        if !item.to_ascii_lowercase().starts_with("acer-hid-") {
+            parts.push(item.to_string());
+        }
+    }
+    parts.join(" · ")
+}
+
+fn format_lighting_device_display(entry: &str) -> String {
+    let trimmed = entry.trim();
+    let (head, tail) = if let Some((h, t)) = trimmed.split_once(" - ") {
+        (h.trim(), Some(t.trim()))
+    } else {
+        (trimmed, None)
+    };
+    let name = strip_parenthetical_tags(head);
+    let Some(detail) = tail else {
+        return name;
+    };
+    let mut parts = Vec::new();
+    for seg in detail.split('•').map(str::trim).filter(|s| !s.is_empty()) {
+        let cleaned = seg
+            .replace("independently controlled ", "")
+            .replace("detected hardware effects", "Hardware Effects")
+            .replace("hardware effects", "Hardware Effects")
+            .replace("1 LEDs", "1 LED")
+            .replace("1 zones", "1 Zone")
+            .replace(" zones", " Zones")
+            .replace(" zone", " Zone");
+        parts.push(cleaned);
+    }
+    if parts.is_empty() {
+        name
+    } else {
+        format!("{name} · {}", parts.join(" · "))
+    }
+}
+
 fn format_transports_summary(
     capabilities: &[(String, RuntimeCapabilityState, Option<String>)],
     ctx: &ViewContext,
@@ -1336,7 +1423,7 @@ impl NativeView for DiagnosticsWindowView {
                     id,
                     exp.automation_id,
                     ctx.tr(exp.title_key),
-                    Self::expander_header_band_rect(exp.card_rect),
+                    expander_header_band_rect(exp.card_rect),
                     true,
                 )
                 .with_selected(self.expansion.is_expanded(exp.section)),
@@ -1369,24 +1456,6 @@ impl NativeView for DiagnosticsWindowView {
             true,
         ));
         id += 1;
-        if let (Some(cancel_r), Some(accept_r)) = (l.clear_confirm_cancel, l.clear_confirm_accept) {
-            frame.controls.push(ControlRecord::button(
-                id,
-                "Diagnostics.BtnClearLogsCancel",
-                ctx.tr(StringKey::Cancel),
-                cancel_r,
-                true,
-            ));
-            id += 1;
-            frame.controls.push(ControlRecord::button(
-                id,
-                "Diagnostics.BtnClearLogsConfirm",
-                ctx.tr(StringKey::Clear),
-                accept_r,
-                true,
-            ));
-            id += 1;
-        }
 
         // Clip scrolled controls so they never steal clicks from the footer.
         frame.clip_content_controls(l.scroll_viewport);
@@ -1455,7 +1524,7 @@ impl NativeView for DiagnosticsWindowView {
                     ctx.theme.button_hover
                 };
                 canvas.fill_rounded_rect(
-                    Self::expander_header_band_rect(exp.card_rect),
+                    expander_header_band_rect(exp.card_rect),
                     RadiiTokens::CONTROL,
                     highlight,
                 )?;
@@ -1672,40 +1741,11 @@ impl NativeView for DiagnosticsWindowView {
         clear_btn.automation_id = "Diagnostics.BtnClearLogs".to_string();
         clear_btn.state = self.state_for("Diagnostics.BtnClearLogs", true);
         clear_btn.draw(canvas, l.clear_logs_btn, &ctx.theme, ctx.locale.code())?;
-        if let (Some(text_r), Some(cancel_r), Some(accept_r)) = (
-            l.clear_confirm_text,
-            l.clear_confirm_cancel,
-            l.clear_confirm_accept,
-        ) {
-            draw_wrapped_text(
-                canvas,
-                text_r,
-                ctx.tr(StringKey::Clear_all_log_files_question),
-                TypographyTokens::FONT_SIZE_CAPTION,
-                TextWeight::Medium,
-                ctx.theme.warning_text,
-                ctx,
-            )?;
-            let mut cancel_btn = Button::new(ctx.tr(StringKey::Cancel), ButtonVariant::Standard);
-            cancel_btn.automation_id = "Diagnostics.BtnClearLogsCancel".to_string();
-            cancel_btn.state = self.state_for("Diagnostics.BtnClearLogsCancel", true);
-            cancel_btn.draw(canvas, cancel_r, &ctx.theme, ctx.locale.code())?;
-            let mut confirm_btn = Button::subtle_danger(ctx.tr(StringKey::Clear));
-            confirm_btn.icon_key = Some("Lucide.Trash2");
-            confirm_btn.automation_id = "Diagnostics.BtnClearLogsConfirm".to_string();
-            confirm_btn.state = self.state_for("Diagnostics.BtnClearLogsConfirm", true);
-            confirm_btn.draw(canvas, accept_r, &ctx.theme, ctx.locale.code())?;
-        }
 
         canvas.pop_clip();
         let sc = Self::scroll_state_for(self.scroll.scroll_y, l.scroll_viewport, l.content_height);
         if sc.max_scroll() > 0.5 {
             let track = Self::scrollbar_track_rect(l.scroll_viewport);
-            canvas.fill_rounded_rect(
-                track,
-                RadiiTokens::SCROLLBAR_THUMB,
-                ctx.theme.control_track.with_alpha(90),
-            )?;
             sc.draw_scrollbar_with_motion(
                 canvas,
                 track,
@@ -1907,7 +1947,6 @@ impl NativeView for DiagnosticsWindowView {
         }
         let id = hit.automation_id.as_str();
         if id == "BtnClose" {
-            self.confirming_clear_logs = false;
             return vec![ViewAction::CloseWindow(WindowSurfaceId::Diagnostics)];
         }
         if id == "Diagnostics.SwitchDebugLogging" {
@@ -1928,21 +1967,6 @@ impl NativeView for DiagnosticsWindowView {
             return vec![ViewAction::OpenLogsFolder];
         }
         if id == "Diagnostics.BtnClearLogs" {
-            self.confirming_clear_logs = true;
-            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
-            self.scroll = Self::scroll_state_for(
-                self.scroll.scroll_y + 72.0,
-                l.scroll_viewport,
-                l.content_height,
-            );
-            return Vec::new();
-        }
-        if id == "Diagnostics.BtnClearLogsCancel" {
-            self.confirming_clear_logs = false;
-            return Vec::new();
-        }
-        if id == "Diagnostics.BtnClearLogsConfirm" {
-            self.confirming_clear_logs = false;
             return vec![ViewAction::ClearLogs];
         }
         if id == "Diagnostics.BtnGenerateReport" {
@@ -1974,17 +1998,8 @@ impl NativeView for DiagnosticsWindowView {
         frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
-        if key == vk::ESCAPE {
-            if self.confirming_clear_logs {
-                self.confirming_clear_logs = false;
-                Vec::new()
-            } else {
-                vec![ViewAction::CloseWindow(WindowSurfaceId::Diagnostics)]
-            }
-        } else {
-            Vec::new()
-        }
+    fn handle_key_down(&mut self, _key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+        Vec::new()
     }
 
     fn poll_pending(&mut self, now: Instant) -> Vec<ViewAction> {
@@ -2014,7 +2029,7 @@ fn draw_power_limit_table(
     let tau_col_w = if has_tau { 64.0_f32 } else { 0.0_f32 };
     let label_col_w = (width - pl_col_w * 2.0 - tau_col_w - 16.0).max(80.0);
     let hdr_rect = DipRect::new(x, start_y, width, TABLE_HEADER_HEIGHT);
-    canvas.fill_rounded_rect(hdr_rect, 4.0, ctx.theme.elevated_card_bg)?;
+    canvas.fill_rounded_rect(hdr_rect, 4.0, ctx.theme.button_main)?;
     let hdr_l = TextFormatKey::new(
         TypographyTokens::FONT_FAMILY,
         TypographyTokens::FONT_SIZE_CAPTION,
@@ -2097,7 +2112,16 @@ fn draw_power_limit_table(
     for row in rows {
         let rr = DipRect::new(x, y, width, TABLE_ROW_HEIGHT);
         if row.is_active {
-            canvas.fill_rounded_rect(rr, 4.0, ctx.theme.control_selected.with_alpha(96))?;
+            let row_tint = ctx
+                .theme
+                .accent
+                .with_alpha(if ctx.theme.is_light { 28 } else { 32 });
+            canvas.fill_rounded_rect(rr, 4.0, row_tint)?;
+            canvas.fill_rounded_rect(
+                DipRect::new(rr.x + 2.0, rr.y + 4.0, 2.0, (rr.height - 8.0).max(4.0)),
+                1.0,
+                ctx.theme.accent,
+            )?;
         }
         let fg = if row.is_active {
             ctx.theme.text_primary
@@ -2381,16 +2405,9 @@ mod tests {
             click(&mut view, "Diagnostics.BtnOpenLogs"),
             vec![ViewAction::OpenLogsFolder]
         );
-        // Clear Logs requires explicit confirmation before emitting ClearLogs.
-        assert!(click(&mut view, "Diagnostics.BtnClearLogs").is_empty());
-        assert!(view.confirming_clear_logs);
-        // Cancel aborts without clearing logs.
-        assert!(click(&mut view, "Diagnostics.BtnClearLogsCancel").is_empty());
-        assert!(!view.confirming_clear_logs);
-        // Reopen and confirm emits ClearLogs.
-        assert!(click(&mut view, "Diagnostics.BtnClearLogs").is_empty());
+        // Clear Logs emits ViewAction::ClearLogs (confirmed via modal in app host).
         assert_eq!(
-            click(&mut view, "Diagnostics.BtnClearLogsConfirm"),
+            click(&mut view, "Diagnostics.BtnClearLogs"),
             vec![ViewAction::ClearLogs]
         );
         // Footer has only the single full-width Generate Report button (no separate Save button).
@@ -2625,10 +2642,14 @@ mod tests {
                 supported_refresh_rates: Some(
                     "48 Hz, 60 Hz, 96 Hz, 120 Hz, 144 Hz, 165 Hz, 240 Hz".to_string(),
                 ),
+                current_refresh_rate: Some("240 Hz".to_string()),
                 dgpu_power_state: Some("D3cold (asleep)".to_string()),
                 ..Default::default()
             },
-            fans_thermal: Default::default(),
+            fans_thermal: preysense_core::diagnostics::FansThermalDiagnosticsSection {
+                verified_temperatures_summary: Some("CPU 70 °C (EC CTMP)".to_string()),
+                ..Default::default()
+            },
             battery_ac: Default::default(),
             lighting_ec: Default::default(),
             commit_revision: String::new(),
@@ -2646,6 +2667,8 @@ mod tests {
             .set_expanded(DiagnosticsSection::CpuAndPowerLimits, true);
         view.expansion
             .set_expanded(DiagnosticsSection::GpuAndDisplay, true);
+        view.expansion
+            .set_expanded(DiagnosticsSection::FansAndThermal, true);
 
         let (_, l) = view.compute_layout(&ctx, 1400.0);
 
@@ -2794,11 +2817,29 @@ mod tests {
             .map(|(_, _, rh)| *rh)
             .expect("Supported Refresh Rates row");
         assert_eq!(rates_h, VALUE_ROW_MIN_HEIGHT);
+        assert!(
+            gpu_exp
+                .body_rows
+                .iter()
+                .all(|(k, _, _)| k != ctx.tr(StringKey::Diag_CurrentRefresh))
+        );
+        let fans_exp = l
+            .expanders
+            .iter()
+            .find(|e| e.section == DiagnosticsSection::FansAndThermal)
+            .expect("Fans expander");
+        assert_eq!(ctx.tr(fans_exp.title_key), "Fans");
+        assert!(
+            fans_exp
+                .body_rows
+                .iter()
+                .all(|(k, _, _)| k != ctx.tr(StringKey::Diag_Label_VerifiedTemps))
+        );
 
         // Scroll Fans & Thermal into the visible viewport (using ctx.max_work_height_dip,
         // matching handle_pointer_move) and verify header hover highlight.
         let (_, initial_l) = view.compute_layout(&ctx, ctx.max_work_height_dip);
-        let fans_band_unscrolled = DiagnosticsWindowView::expander_header_band_rect(
+        let fans_band_unscrolled = expander_header_band_rect(
             initial_l
                 .expanders
                 .iter()
@@ -2808,7 +2849,7 @@ mod tests {
         );
         view.scroll.scroll_y = (fans_band_unscrolled.y - initial_l.scroll_viewport.y).max(0.0);
         let (_, scrolled_l) = view.compute_layout(&ctx, ctx.max_work_height_dip);
-        let fans_band = DiagnosticsWindowView::expander_header_band_rect(
+        let fans_band = expander_header_band_rect(
             scrolled_l
                 .expanders
                 .iter()
@@ -2827,6 +2868,49 @@ mod tests {
         assert_eq!(
             view.hovered_id.as_deref(),
             Some("Diagnostics.ExpFansThermal")
+        );
+    }
+
+    #[test]
+    fn diagnostics_display_formatters_strip_jargon_and_device_ids() {
+        assert_eq!(
+            format_capability_detail_display("dGPU asleep (D4; not woken)"),
+            "Asleep (not woken)"
+        );
+        assert_eq!(format_gpu_power_state_display("D3 (Asleep)"), "Asleep");
+        assert_eq!(
+            format_fan_backend_display("Software (WMI)", true),
+            "Firmware & Software (WMI)"
+        );
+        assert_eq!(
+            format_power_source_display("Barrel adapter"),
+            "Barrel Adapter"
+        );
+        assert_eq!(
+            format_intel_epo_display("Config header valid"),
+            "Available"
+        );
+        assert_eq!(
+            format_interfaces_display("MSR / MMIO (PreySenseDriver), Windows Power Plan (Boost Policy)"),
+            "MSR / MMIO · Windows Power Plan"
+        );
+        assert_eq!(
+            format_lighting_transports_display(
+                "acer-hid-D3CDECC1FC09-21, acer-hid-D3CDECC1FC09-83, acer-hid-D3CDECC1FC09-65"
+            ),
+            "Acer HID (3 devices)"
+        );
+        assert_eq!(
+            format_lighting_device_display(
+                "Cover Logo (Logo) - 1 independently controlled LEDs • detected hardware effects"
+            ),
+            "Cover Logo · 1 LED · Hardware Effects"
+        );
+        assert_eq!(
+            format_lighting_device_display(
+                "Keyboard (Keyboard) - 4 zones • detected hardware effects"
+            ),
+            "Keyboard · 4 Zones · Hardware Effects"
         );
     }
 }

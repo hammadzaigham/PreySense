@@ -1821,9 +1821,7 @@
   <data name="Battery_Manufacturer" xml:space="preserve"><value>Fabricante</value></data>
   <data name="Battery_Model" xml:space="preserve"><value>Modelo</value></data>
   <data name="Battery_Chemistry" xml:space="preserve"><value>Química</value></data>
-  <data name="Metrics_Live_Power" xml:space="preserve"><value>Potencia en directo</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Motivo del límite</value></data>
-  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>Inactiva</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Temperatura crítica</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Freno de potencia</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Ralentización de hardware</value></data>
@@ -1894,12 +1892,6 @@
   </data>
   <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
     <value>Acrylic</value>
-  </data>
-  <data name="Personalization_Backdrop_Mica" xml:space="preserve">
-    <value>Mica</value>
-  </data>
-  <data name="Personalization_Backdrop_MicaAlt" xml:space="preserve">
-    <value>Mica Alt</value>
   </data>
   <data name="Ember" xml:space="preserve">
     <value>Brasa</value>
@@ -3194,5 +3186,38 @@ Máx. 35 MB, menos de 32-bit de color</value>
   </data>
   <data name="Working_Directory_Default_Placeholder" xml:space="preserve">
     <value>Predeterminado (carpeta del ejecutable)</value>
+  </data>
+  <data name="Battery_Management" xml:space="preserve">
+    <value>Gestión de batería</value>
+  </data>
+  <data name="Battery_Live_Telemetry" xml:space="preserve">
+    <value>Telemetría de batería en vivo</value>
+  </data>
+  <data name="Battery_Health_And_Capacity" xml:space="preserve">
+    <value>Salud y capacidad de la batería</value>
+  </data>
+  <data name="Battery_Hardware_Information" xml:space="preserve">
+    <value>Información de hardware de la batería</value>
+  </data>
+  <data name="Battery_Hardware_Summary" xml:space="preserve">
+    <value>Fabricante, modelo, química y voltajes de celda</value>
+  </data>
+  <data name="Battery_Charge_Header" xml:space="preserve">
+    <value>Carga de batería</value>
+  </data>
+  <data name="Battery_Ac_Connected" xml:space="preserve">
+    <value>CA conectada</value>
+  </data>
+  <data name="Battery_Health_Short" xml:space="preserve">
+    <value>Salud</value>
+  </data>
+  <data name="Battery_Temperature_Short" xml:space="preserve">
+    <value>Temperatura</value>
+  </data>
+  <data name="Battery_Cycles_Short" xml:space="preserve">
+    <value>Ciclos</value>
+  </data>
+  <data name="Details" xml:space="preserve">
+    <value>Detalles</value>
   </data>
 </root>

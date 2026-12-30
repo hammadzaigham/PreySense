@@ -894,13 +894,13 @@ fn lighting_doc_lazy_creation_cleaning_and_reserved_names() {
 #[test]
 fn all_14_builtin_themes_custom_fallback_and_overlay_palettes() {
     assert_eq!(BUILTIN_APPLICATION_THEMES.len(), 14);
-    assert_eq!(DEFAULT_APPLICATION_THEME, ApplicationTheme::Graphite);
-    // An unknown theme in an existing v5 config falls back cleanly to Graphite.
+    assert_eq!(DEFAULT_APPLICATION_THEME, ApplicationTheme::Glass);
+    // An unknown theme in an existing v5 config falls back cleanly to Glass.
     let v5_legacy: PreySenseConfigV5 = serde_json::from_str(
         r#"{"SchemaVersion": 5, "General": {"Theme": "UnknownTheme"}}"#,
     )
     .expect("v5 config with an unknown theme should deserialize cleanly");
-    assert_eq!(v5_legacy.general.theme, ApplicationTheme::Graphite);
+    assert_eq!(v5_legacy.general.theme, ApplicationTheme::Glass);
     assert!(uses_dwm_backdrop(ApplicationTheme::Glass));
     assert!(!uses_dwm_backdrop(ApplicationTheme::Graphite));
     assert!(is_light_theme(ApplicationTheme::Light));
@@ -915,22 +915,22 @@ fn all_14_builtin_themes_custom_fallback_and_overlay_palettes() {
         );
     }
 
-    // Unreadable Custom theme falls back to Graphite.
+    // Unreadable Custom theme falls back to the default theme (Glass).
     let bad_custom = ApplicationPalette::from_static(
         "#111111", "#111111", "#111111", "#121212", "#131313", "#222222", "#00AEC7",
     );
     assert!(!is_readable(&bad_custom));
     assert_eq!(
         application_palette(ApplicationTheme::Custom, Some(&bad_custom)),
-        application_palette(ApplicationTheme::Graphite, None)
+        application_palette(DEFAULT_APPLICATION_THEME, None)
     );
 
-    // Invalid Custom theme during v4 migration falls back to Graphite.
+    // Invalid Custom theme during v4 migration falls back to the default theme (Glass).
     let mut cfg = PreySenseConfigV5::default();
     cfg.general.theme = ApplicationTheme::Custom;
     cfg.general.custom_theme = Some(bad_custom);
     let warnings = cfg.normalize_and_validate().expect("normalize fallback");
-    assert_eq!(cfg.general.theme, ApplicationTheme::Graphite);
+    assert_eq!(cfg.general.theme, DEFAULT_APPLICATION_THEME);
     assert!(cfg.general.custom_theme.is_none());
     assert!(!warnings.is_empty());
 
@@ -1112,7 +1112,7 @@ fn migration_never_overwrites_different_existing_backup_and_preserves_confirmed_
         fs::read_to_string(&prior_backup).expect("read prior backup"),
         r#"{"SchemaVersion":4,"Prior":true}"#
     );
-    assert_eq!(v5.general.theme, ApplicationTheme::Graphite);
+    assert_eq!(v5.general.theme, ApplicationTheme::Glass);
     assert!(v5.general.custom_theme.is_none());
     assert_eq!(
         v5.profiles.adapter_power_limit_watts,

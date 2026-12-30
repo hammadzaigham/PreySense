@@ -1,23 +1,29 @@
-//! `Battery.Window` native view (`Width=450`, `SizeToContent="Height"`, `ShowInTaskbar=true`)
-//! matching `BatteryWindow.xaml` and Worker E2 requirements:
-//! - Preloaded off-UI snapshot state (single-pass height, zero layout jump).
-//! - Shared read-only `BatteryMeter`.
-//! - Health / design / full-charge capacity / cycle / wear / chemistry / signed power (`0.0 W` / `—`).
-//! - No editable charge-limit controls inside `BatteryWindow` (per `DESIGN.md` and `BatteryWindow.xaml`).
-//! - Battery Calibration gated strictly by `uFunctionList & 0x02` + AC power +
-//!   `RuntimeCapabilityState::Available` (never mutates `charge_limit_enabled`).
+//! `Battery.Window` native view (`Width=450`, `SizeToContent="Height"`, `ShowInTaskbar=true`):
+//! Six-section battery management & diagnostics layout:
+//! 1. Battery Overview (hero charge %, energy, bar, 3-column Health / Temperature / Cycles summary)
+//! 2. Battery Management (Battery Charge Limit, Performance Mode on Battery, USB Power-Off Charging)
+//! 3. AC Adapter (AC Adapter Power Limit; USB-C PD negotiated wattage when active)
+//! 4. Live Battery Telemetry (Battery Power, Voltage, Current)
+//! 5. Battery Health & Capacity (Wear, Design, Full-Charge, divider, Last Calibration & button)
+//! 6. Battery Hardware Information (collapsible, collapsed by default: Manufacturer, Model,
+//!    Chemistry, Cell Voltages, Cell Voltage Difference)
+//!
+//! Battery Calibration remains strictly gated by `uFunctionList & 0x02` + AC power +
+//! `RuntimeCapabilityState::Available` (never mutates `charge_limit_enabled`).
 
-use preysense_contracts::{PowerSourceKind, RuntimeCapabilityState, TemperatureUnit};
+use preysense_contracts::{PowerMode, PowerSourceKind, RuntimeCapabilityState, TemperatureUnit};
 use preysense_i18n::{EM_DASH, StringKey};
 use preysense_ui::controls::{
-    BatteryMeterState, Button, ButtonVariant, InteractionState, OdometerState, ScrollViewState,
+    BatteryMeterState, Button, CollapsibleSection, DropdownPopup, InteractionState, OdometerState,
+    RectangularSwitch, ScrollViewState, SettingDropdownRow, SettingSliderRow, SettingSwitchRow,
 };
-use preysense_ui::motion::MotionEngine;
 use preysense_ui::dpi::{DipPoint, DipRect, DipSize};
+use preysense_ui::motion::MotionEngine;
 use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
 use preysense_ui::theme::{RadiiTokens, SpacingTokens, TypographyTokens};
+use preysense_ui::uia::UiaRangeState;
 use preysense_ui::window::MouseButton;
 
 use crate::automation_ids::battery as ids;
@@ -27,9 +33,38 @@ use crate::window_specs::WindowSurfaceId;
 
 use super::common::{
     ControlRecord, NativeView, ViewAction, ViewContext, ViewFrame, draw_scrollbar_if_needed,
-    draw_section_header, draw_title_bar, draw_wrapped_text, estimate_wrapped_lines,
-    title_bar_close_record, vk,
+    draw_section_header, draw_title_bar, expander_header_band_rect, power_mode_label_key,
+    push_popup_item_controls, title_bar_close_record,
 };
+
+const NODE_CHARGE_METER: u64 = 0x1201;
+const NODE_BATTERY_MODE_DD: u64 = 0x1203;
+const NODE_BATTERY_MODE_POPUP: u64 = 0x1204;
+const NODE_CHARGE_LIMIT_SW: u64 = 0x1205;
+const NODE_HW_INFO_SECTION: u64 = 0x1206;
+
+const ODOM_HEALTH: u64 = 1;
+const ODOM_CHARGE: u64 = 100;
+const ODOM_POWER: u64 = 103;
+const ODOM_VOLTAGE: u64 = 104;
+const ODOM_CURRENT: u64 = 105;
+const ODOM_TEMP: u64 = 106;
+
+const BATTERY_MODE_COMBO_ID: &str = "Battery.DefaultMode";
+const ADAPTER_SLIDER_ID: &str = "Battery.AdapterPowerLimitSlider";
+const CHARGE_LIMIT_SW_ID: &str = "Battery.ChargeLimit";
+const USB_SLIDER_ID: &str = "Battery.UsbChargingSlider";
+const HW_INFO_TOGGLE_ID: &str = "Battery.HardwareInfoToggle";
+
+const HEADER_H: f32 = 20.0;
+const HEADER_BODY_GAP: f32 = 8.0;
+const CONTROL_GAP: f32 = 8.0;
+const KV_ROW_H: f32 = 20.0;
+const KV_ROW_GAP: f32 = 4.0;
+const KV_ROW_PITCH: f32 = KV_ROW_H + KV_ROW_GAP;
+const SLIDER_HEADER_H: f32 = 20.0;
+const SLIDER_BLOCK_H: f32 = SLIDER_HEADER_H + SpacingTokens::SLIDER_HIT_TARGET;
+const DIVIDER_PAD_V: f32 = 9.0;
 
 #[derive(Debug, Clone)]
 pub struct BatterySnapshot {
@@ -37,6 +72,8 @@ pub struct BatterySnapshot {
     pub charge_percent: Option<u8>,
     pub signed_power_watts: Option<f64>,
     pub power_source: PowerSourceKind,
+    pub usb_c_pd_active: bool,
+    pub usb_c_pd_watts: Option<u32>,
     pub is_charging: Option<bool>,
     pub is_discharging: Option<bool>,
     pub design_mwh: Option<u32>,
@@ -54,6 +91,13 @@ pub struct BatterySnapshot {
     pub cell_voltages_mv: Vec<u16>,
     pub charge_limit_enabled: bool,
     pub charge_limit_capability: RuntimeCapabilityState,
+    pub usb_charging_cutoff_percent: u8,
+    pub can_change_usb_charging: bool,
+    pub adapter_limit_presets_watts: Vec<u32>,
+    pub adapter_limit_active_watts: Option<u32>,
+    pub can_change_adapter_limit: bool,
+    pub available_battery_modes: Vec<PowerMode>,
+    pub battery_default_mode: PowerMode,
     pub function_list_flags: u32,
     pub calibration_capability: RuntimeCapabilityState,
     pub calibration_active: bool,
@@ -67,6 +111,8 @@ impl Default for BatterySnapshot {
             charge_percent: None,
             signed_power_watts: None,
             power_source: PowerSourceKind::Unknown,
+            usb_c_pd_active: false,
+            usb_c_pd_watts: None,
             is_charging: None,
             is_discharging: None,
             design_mwh: None,
@@ -84,6 +130,13 @@ impl Default for BatterySnapshot {
             cell_voltages_mv: Vec::new(),
             charge_limit_enabled: false,
             charge_limit_capability: RuntimeCapabilityState::Unavailable,
+            usb_charging_cutoff_percent: 0,
+            can_change_usb_charging: true,
+            adapter_limit_presets_watts: Vec::new(),
+            adapter_limit_active_watts: None,
+            can_change_adapter_limit: false,
+            available_battery_modes: Vec::new(),
+            battery_default_mode: PowerMode::Eco,
             function_list_flags: 0,
             calibration_capability: RuntimeCapabilityState::Unavailable,
             calibration_active: false,
@@ -118,42 +171,94 @@ impl BatterySnapshot {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PendingCalibrationConfirm {
-    Start,
-    Stop,
+#[derive(Debug, Clone)]
+struct KvRow {
+    label: String,
+    value: String,
+    slot_id: Option<u64>,
+    wrap_lines: usize,
+}
+
+impl KvRow {
+    fn plain(label: String, value: String) -> Self {
+        Self {
+            label,
+            value,
+            slot_id: None,
+            wrap_lines: 1,
+        }
+    }
+
+    fn odometer(slot_id: u64, label: String, value: String) -> Self {
+        Self {
+            label,
+            value,
+            slot_id: Some(slot_id),
+            wrap_lines: 1,
+        }
+    }
+
+    fn height(&self) -> f32 {
+        KV_ROW_H * self.wrap_lines.max(1) as f32
+    }
+}
+
+fn kv_block_height(rows: &[KvRow]) -> f32 {
+    if rows.is_empty() {
+        return 0.0;
+    }
+    rows.iter().map(KvRow::height).sum::<f32>() + KV_ROW_GAP * rows.len().saturating_sub(1) as f32
 }
 
 #[derive(Debug)]
 struct BatteryLayout {
     scroll_viewport: DipRect,
     content_height: f32,
-    health_card: Option<DipRect>,
-    health_meter_rect: DipRect,
-    live_card: DipRect,
-    live_meter_rect: Option<DipRect>,
-    info_card: Option<DipRect>,
-    maint_card: DipRect,
+    overview_card: DipRect,
+    overview_top_row: DipRect,
+    overview_hero_row: DipRect,
+    overview_meter_rect: DipRect,
+    overview_summary_rect: Option<DipRect>,
+    mgmt_card: Option<DipRect>,
+    charge_limit_rect: DipRect,
+    battery_mode_rect: DipRect,
+    usb_header_rect: DipRect,
+    usb_track_rect: DipRect,
+    adapter_card: Option<DipRect>,
+    adapter_header_rect: DipRect,
+    adapter_track_rect: DipRect,
+    adapter_pd_row_rect: Option<DipRect>,
+    telemetry_card: DipRect,
+    telemetry_rows_y: f32,
+    health_card: DipRect,
+    health_rows_y: f32,
+    health_divider_y: Option<f32>,
     cal_header: DipRect,
     cal_badge_rect: DipRect,
-    cal_confirm_text_rect: Option<DipRect>,
-    cal_confirm_cancel_rect: Option<DipRect>,
-    cal_confirm_accept_rect: Option<DipRect>,
     cal_btn_rect: Option<DipRect>,
+    hw_card: Option<DipRect>,
+    hw_header_rect: DipRect,
+    hw_section: CollapsibleSection,
 }
 
 #[derive(Debug)]
 pub struct BatteryWindowView {
     pub snapshot: BatterySnapshot,
-    pending_cal_confirm: Option<PendingCalibrationConfirm>,
     scroll: ScrollViewState,
     hovered_id: Option<String>,
     pressed_id: Option<String>,
     odometer: OdometerState,
     motion: MotionEngine,
-    health_meter: BatteryMeterState,
-    live_meter: BatteryMeterState,
-    last_locale: preysense_i18n::Locale,
+    charge_meter: BatteryMeterState,
+    adapter_slider: SettingSliderRow,
+    dragging_adapter: bool,
+    usb_slider: SettingSliderRow,
+    dragging_usb: bool,
+    battery_mode_dropdown: SettingDropdownRow,
+    battery_popup_hovered: Option<usize>,
+    last_battery_popup: Option<DropdownPopup>,
+    hw_info_section: CollapsibleSection,
+    last_locale: std::cell::Cell<preysense_i18n::Locale>,
 }
 
 impl Default for BatteryWindowView {
@@ -164,60 +269,234 @@ impl Default for BatteryWindowView {
 
 impl BatteryWindowView {
     pub fn new(snapshot: BatterySnapshot) -> Self {
-        Self {
+        let mut adapter_slider = SettingSliderRow::new("", 0.0, 0.0, 0.0);
+        adapter_slider.small_change = 1.0;
+        adapter_slider.large_change = 1.0;
+        adapter_slider.drag_snap_step = 1.0;
+        adapter_slider.step_increment = 1.0;
+        adapter_slider.unit = "W".to_string();
+        adapter_slider.automation_id = ADAPTER_SLIDER_ID.to_string();
+        let mut usb_slider =
+            SettingSliderRow::new("", 0.0, 30.0, snapshot.usb_charging_cutoff_percent as f64);
+        usb_slider.small_change = 10.0;
+        usb_slider.large_change = 10.0;
+        usb_slider.drag_snap_step = 10.0;
+        usb_slider.step_increment = 10.0;
+        usb_slider.unit = "%".to_string();
+        usb_slider.automation_id = USB_SLIDER_ID.to_string();
+        let battery_mode_dropdown = SettingDropdownRow {
+            title: String::new(),
+            state_text: String::new(),
+            is_overridden: false,
+            items: Vec::new(),
+            selected_index: 0,
+            min_dropdown_width: 140.0,
+            popup_open: false,
+            can_reset: false,
+            state: InteractionState::default(),
+            automation_id: BATTERY_MODE_COMBO_ID.to_string(),
+        };
+        let hw_info_section = CollapsibleSection {
+            title: String::new(),
+            expanded: false,
+            body_height_dip: 0.0,
+            header_height_dip: HEADER_H,
+        };
+        let mut view = Self {
             snapshot,
-            pending_cal_confirm: None,
             scroll: ScrollViewState::default(),
             hovered_id: None,
             pressed_id: None,
             odometer: OdometerState::new(preysense_ui::motion::client_area_animations_enabled()),
             motion: MotionEngine::default(),
-            health_meter: BatteryMeterState::new(0x1201),
-            live_meter: BatteryMeterState::new(0x1202),
-            last_locale: preysense_i18n::Locale::EnUs,
+            charge_meter: BatteryMeterState::new(NODE_CHARGE_METER),
+            adapter_slider,
+            dragging_adapter: false,
+            usb_slider,
+            dragging_usb: false,
+            battery_mode_dropdown,
+            battery_popup_hovered: None,
+            last_battery_popup: None,
+            hw_info_section,
+            last_locale: std::cell::Cell::new(preysense_i18n::Locale::EnUs),
+        };
+        view.sync_sliders_from_snapshot();
+        view
+    }
+
+    fn battery_modes(&self) -> impl Iterator<Item = PowerMode> + '_ {
+        PowerMode::ALL
+            .into_iter()
+            .filter(|m| !m.requires_ac() && self.snapshot.available_battery_modes.contains(m))
+    }
+
+    fn show_charge_limit_row(&self) -> bool {
+        self.snapshot.has_battery
+            || self.snapshot.charge_limit_capability != RuntimeCapabilityState::Unavailable
+    }
+
+    fn show_battery_mode_row(&self) -> bool {
+        self.battery_modes().next().is_some()
+    }
+
+    fn show_usb_row(&self) -> bool {
+        self.snapshot.has_battery || self.snapshot.can_change_usb_charging
+    }
+
+    fn show_management_card(&self) -> bool {
+        self.show_charge_limit_row() || self.show_battery_mode_row() || self.show_usb_row()
+    }
+
+    fn show_adapter_row(&self) -> bool {
+        !self.snapshot.adapter_limit_presets_watts.is_empty()
+    }
+
+    fn show_usb_pd_row(&self) -> bool {
+        self.snapshot.power_source == PowerSourceKind::Ac && self.snapshot.usb_c_pd_active
+    }
+
+    fn show_adapter_card(&self) -> bool {
+        self.show_adapter_row() || self.show_usb_pd_row()
+    }
+
+    fn adapter_editable(&self) -> bool {
+        self.snapshot.can_change_adapter_limit
+            && !self.snapshot.usb_c_pd_active
+            && !self.snapshot.adapter_limit_presets_watts.is_empty()
+    }
+
+    fn sync_sliders_from_snapshot(&mut self) {
+        if !self.dragging_usb {
+            self.usb_slider
+                .set_value_from_code(self.snapshot.usb_charging_cutoff_percent as f64);
+        }
+        self.usb_slider.state.disabled = !self.snapshot.can_change_usb_charging;
+
+        let presets = &self.snapshot.adapter_limit_presets_watts;
+        if presets.is_empty() {
+            self.adapter_slider.min = 0.0;
+            self.adapter_slider.max = 0.0;
+            self.adapter_slider.state.disabled = true;
+            if !self.dragging_adapter {
+                self.adapter_slider.set_value_from_code(0.0);
+            }
+            return;
+        }
+        let max_idx = presets.len().saturating_sub(1);
+        let idx = self
+            .snapshot
+            .adapter_limit_active_watts
+            .and_then(|w| presets.iter().position(|&p| p == w))
+            .unwrap_or(0);
+        self.adapter_slider.min = 0.0;
+        self.adapter_slider.max = max_idx as f64;
+        self.adapter_slider.state.disabled = !self.adapter_editable();
+        if !self.dragging_adapter {
+            self.adapter_slider.set_value_from_code(idx as f64);
         }
     }
 
+    fn active_adapter_label(&self) -> String {
+        let idx = self.adapter_slider.draft_value.round() as usize;
+        match self.snapshot.adapter_limit_presets_watts.get(idx) {
+            Some(&w) => format!("{w} W"),
+            None => EM_DASH.to_string(),
+        }
+    }
+
+    fn usb_pd_label(&self, ctx: &ViewContext) -> String {
+        self.snapshot
+            .usb_c_pd_watts
+            .map(|w| {
+                ctx.tr(StringKey::Power_Source_UsbC_Watts)
+                    .replace("{0}", &w.to_string())
+            })
+            .unwrap_or_else(|| ctx.tr(StringKey::Power_Source_UsbC).to_string())
+    }
+
+    fn battery_popup(&self, l: &BatteryLayout) -> DropdownPopup {
+        let count = self.battery_modes().count();
+        let bounds = DipRect::new(
+            0.0,
+            0.0,
+            l.scroll_viewport.width,
+            l.scroll_viewport.bottom(),
+        );
+        DropdownPopup::compute(
+            self.battery_mode_dropdown.combo_rect(l.battery_mode_rect),
+            bounds,
+            SpacingTokens::TITLE_BAR_HEIGHT,
+            self.battery_mode_dropdown.min_dropdown_width,
+            count,
+            0.0,
+        )
+    }
+
+    fn dismiss_battery_popup(&mut self, now: std::time::Instant) -> bool {
+        if self.battery_mode_dropdown.popup_open {
+            self.battery_mode_dropdown.popup_open = false;
+            self.battery_popup_hovered = None;
+            self.motion
+                .trigger_popup_open(NODE_BATTERY_MODE_POPUP, false, now);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn popup_progress(&self) -> f32 {
+        self.motion
+            .popup_progress(NODE_BATTERY_MODE_POPUP, self.battery_mode_dropdown.popup_open)
+    }
+
     pub fn set_locale(&mut self, locale: preysense_i18n::Locale) {
-        if self.last_locale != locale {
-            self.last_locale = locale;
+        if self.last_locale.get() != locale {
+            self.last_locale.set(locale);
             self.odometer.clear();
         }
     }
 
     pub fn apply_preloaded_snapshot(&mut self, snapshot: BatterySnapshot) {
         self.snapshot = snapshot;
+        self.sync_sliders_from_snapshot();
         self.odometer.clear();
-        self.health_meter.clear(&mut self.motion);
-        self.live_meter.clear(&mut self.motion);
-        self.reconcile_pending_confirm();
+        self.charge_meter.clear(&mut self.motion);
     }
 
     /// Updates live telemetry while animating changed numeric values via the odometer reel.
     pub fn set_snapshot(&mut self, snapshot: BatterySnapshot) {
-        let prev_locale = self.last_locale;
+        let prev_locale = self.last_locale.get();
         self.snapshot = snapshot;
-        self.reconcile_pending_confirm();
+        self.sync_sliders_from_snapshot();
         let now = std::time::Instant::now();
         let ctx_tmp = ViewContext::new(
             WindowSurfaceId::Battery,
             preysense_ui::theme::ThemeTokens::default(),
             prev_locale,
         );
-        if let Some(hp) = self.snapshot.health_percent() {
-            self.odometer.update(1, &format!("{hp:.1}%"), Some(hp), now);
-        } else {
-            self.odometer.update(1, EM_DASH, None, now);
-        }
-        for (i, (_, val)) in self.live_rows(&ctx_tmp).into_iter().enumerate() {
-            self.odometer.update(100 + i as u64, &val, None, now);
-        }
-        self.health_meter.sync_percent(
-            &mut self.motion,
-            self.snapshot.health_percent().map(|p| p as f32),
+        let charge_text = self
+            .snapshot
+            .charge_percent
+            .map(|p| format!("{}%", p.min(100)))
+            .unwrap_or_else(|| EM_DASH.to_string());
+        self.odometer.update(
+            ODOM_CHARGE,
+            &charge_text,
+            self.snapshot.charge_percent.map(f64::from),
             now,
         );
-        self.live_meter.sync_percent(
+        if let Some(hp) = self.snapshot.health_percent() {
+            self.odometer
+                .update(ODOM_HEALTH, &format!("{hp:.1}%"), Some(hp), now);
+        } else {
+            self.odometer.update(ODOM_HEALTH, EM_DASH, None, now);
+        }
+        for row in self.telemetry_rows(&ctx_tmp) {
+            if let Some(slot_id) = row.slot_id {
+                self.odometer.update(slot_id, &row.value, None, now);
+            }
+        }
+        self.charge_meter.sync_percent(
             &mut self.motion,
             self.snapshot.charge_percent.map(|p| p as f32),
             now,
@@ -237,20 +516,6 @@ impl BatteryWindowView {
         self.snapshot.calibration_capability = calibration_capability;
         self.snapshot.calibration_active = calibration_active;
         self.snapshot.last_calibrated_text = last_calibrated_text;
-        self.reconcile_pending_confirm();
-    }
-
-    fn reconcile_pending_confirm(&mut self) {
-        match (
-            self.pending_cal_confirm,
-            self.snapshot.calibration_action_state(),
-        ) {
-            (Some(PendingCalibrationConfirm::Start), CalibrationActionState::StartEnabled)
-            | (Some(PendingCalibrationConfirm::Stop), CalibrationActionState::CancelActive) => {}
-            _ => {
-                self.pending_cal_confirm = None;
-            }
-        }
     }
 
     fn state_for(&self, id: &str, enabled: bool) -> InteractionState {
@@ -260,35 +525,6 @@ impl BatteryWindowView {
             disabled: !enabled,
             keyboard_focused: false,
         }
-    }
-
-    fn health_rows(&self, ctx: &ViewContext) -> Vec<(String, String)> {
-        let mut rows = Vec::new();
-        if let Some(hp) = self.snapshot.health_percent() {
-            rows.push((
-                ctx.tr(StringKey::Battery_Wear).to_string(),
-                format!("{:.1}%", (100.0 - hp).max(0.0)),
-            ));
-        }
-        if let Some(d) = self.snapshot.design_mwh {
-            rows.push((
-                ctx.tr(StringKey::Battery_Design_Capacity).to_string(),
-                format!("{:.2} Wh", d as f64 / 1000.0),
-            ));
-        }
-        if let Some(f) = self.snapshot.full_charge_mwh {
-            rows.push((
-                ctx.tr(StringKey::Battery_Full_Charge_Capacity).to_string(),
-                format!("{:.2} Wh", f as f64 / 1000.0),
-            ));
-        }
-        if let Some(c) = self.snapshot.cycle_count {
-            rows.push((
-                ctx.tr(StringKey::Diag_Label_CycleCount).to_string(),
-                c.to_string(),
-            ));
-        }
-        rows
     }
 
     fn state_key(&self) -> Option<StringKey> {
@@ -309,37 +545,66 @@ impl BatteryWindowView {
         }
     }
 
-    fn live_rows(&self, ctx: &ViewContext) -> Vec<(String, String)> {
-        let has_battery = self.snapshot.has_battery
-            || self.snapshot.charge_percent.is_some()
-            || self.snapshot.remaining_mwh.is_some()
-            || self.snapshot.full_charge_mwh.is_some()
-            || self.snapshot.voltage_mv.is_some();
-        let mut rows = vec![(
-            ctx.tr(StringKey::Battery_Charge).to_string(),
-            self.snapshot
-                .charge_percent
-                .map(|p| format!("{}%", p.min(100)))
-                .unwrap_or_else(|| EM_DASH.to_string()),
-        )];
-        if let Some(rem) = self.snapshot.remaining_mwh {
-            rows.push((
-                ctx.tr(StringKey::Battery_Remaining_Energy).to_string(),
-                format!("{:.2} Wh", rem as f64 / 1000.0),
-            ));
+    fn overview_status_text(&self, ctx: &ViewContext) -> String {
+        let state = self.state_key();
+        let source = match self.snapshot.power_source {
+            PowerSourceKind::Ac if self.snapshot.usb_c_pd_active => Some(self.usb_pd_label(ctx)),
+            PowerSourceKind::Ac => Some(ctx.tr(StringKey::Battery_Ac_Connected).to_string()),
+            PowerSourceKind::Battery => Some(ctx.tr(StringKey::On_Battery).to_string()),
+            PowerSourceKind::Unknown => None,
+        };
+        match (state, source) {
+            (Some(StringKey::Battery_Discharging_On_AC), _) => {
+                ctx.tr(StringKey::Battery_Discharging_On_AC).to_string()
+            }
+            (Some(s), Some(src)) => format!("{} · {src}", ctx.tr(s)),
+            (Some(s), None) => ctx.tr(s).to_string(),
+            (None, Some(src)) => src,
+            (None, None) => String::new(),
         }
-        if let Some(state_key) = self.state_key() {
-            rows.push((
-                ctx.tr(StringKey::Battery_State).to_string(),
-                ctx.tr(state_key).to_string(),
-            ));
+    }
+
+    fn overview_energy_text(&self) -> String {
+        let energy = match (self.snapshot.remaining_mwh, self.snapshot.full_charge_mwh) {
+            (Some(rem), Some(full)) if full > 0 => {
+                format!("{:.2} / {:.2} Wh", rem as f64 / 1000.0, full as f64 / 1000.0)
+            }
+            (Some(rem), _) => format!("{:.2} Wh", rem as f64 / 1000.0),
+            (None, _) => String::new(),
+        };
+        let show_runtime = self.snapshot.power_source == PowerSourceKind::Battery
+            || self.snapshot.is_discharging == Some(true)
+            || self.snapshot.signed_power_watts.is_some_and(|w| w < -0.5);
+        if let Some(sec) = self.snapshot.runtime_seconds
+            && sec > 0
+            && show_runtime
+        {
+            let rt = format!("{}:{:02}", sec / 3600, (sec / 60) % 60);
+            if energy.is_empty() {
+                rt
+            } else {
+                format!("{energy} · {rt}")
+            }
+        } else {
+            energy
         }
-        rows.push((
+    }
+
+    fn show_overview_summary(&self) -> bool {
+        self.snapshot.health_percent().is_some()
+            || self.snapshot.temperature_c.is_some()
+            || self.snapshot.cycle_count.is_some()
+    }
+
+    fn telemetry_rows(&self, ctx: &ViewContext) -> Vec<KvRow> {
+        let mut rows = vec![KvRow::odometer(
+            ODOM_POWER,
             ctx.tr(StringKey::Battery_Power).to_string(),
             format_signed_watts(ctx.locale, self.snapshot.signed_power_watts),
-        ));
+        )];
         if let Some(mv) = self.snapshot.voltage_mv {
-            rows.push((
+            rows.push(KvRow::odometer(
+                ODOM_VOLTAGE,
                 ctx.tr(StringKey::Battery_Voltage).to_string(),
                 format!("{:.3} V", mv as f64 / 1000.0),
             ));
@@ -354,44 +619,46 @@ impl BatteryWindowView {
                 Some(watts / (mv as f64 / 1000.0))
             });
         if let Some(amps) = current_amps {
-            rows.push((
+            rows.push(KvRow::odometer(
+                ODOM_CURRENT,
                 ctx.tr(StringKey::Battery_Current).to_string(),
                 format!("{amps:.2} A"),
             ));
         }
         if let Some(t) = self.snapshot.temperature_c {
-            rows.push((
+            rows.push(KvRow::odometer(
+                ODOM_TEMP,
                 ctx.tr(StringKey::Diag_Label_BatteryTemp).to_string(),
                 format_temperature(Some(t), self.snapshot.temperature_unit, false),
-            ));
-        }
-        let show_runtime = self.snapshot.power_source == PowerSourceKind::Battery
-            || self.snapshot.is_discharging == Some(true)
-            || self.snapshot.signed_power_watts.is_some_and(|w| w < -0.5);
-        if let Some(sec) = self.snapshot.runtime_seconds
-            && sec > 0
-            && show_runtime
-        {
-            rows.push((
-                ctx.tr(StringKey::Battery_Runtime).to_string(),
-                format!("{}:{:02}", sec / 3600, (sec / 60) % 60),
-            ));
-        }
-        if has_battery {
-            let pct = if self.snapshot.charge_limit_enabled {
-                "80%"
-            } else {
-                "100%"
-            };
-            rows.push((
-                ctx.tr(StringKey::Battery_Charge_Limit).to_string(),
-                pct.to_string(),
             ));
         }
         rows
     }
 
-    fn info_rows(&self, ctx: &ViewContext) -> Vec<(String, String)> {
+    fn health_capacity_rows(&self, ctx: &ViewContext) -> Vec<KvRow> {
+        let mut rows = Vec::new();
+        if let Some(hp) = self.snapshot.health_percent() {
+            rows.push(KvRow::plain(
+                ctx.tr(StringKey::Battery_Wear).to_string(),
+                format!("{:.1}%", (100.0 - hp).max(0.0)),
+            ));
+        }
+        if let Some(d) = self.snapshot.design_mwh {
+            rows.push(KvRow::plain(
+                ctx.tr(StringKey::Battery_Design_Capacity).to_string(),
+                format!("{:.2} Wh", d as f64 / 1000.0),
+            ));
+        }
+        if let Some(f) = self.snapshot.full_charge_mwh {
+            rows.push(KvRow::plain(
+                ctx.tr(StringKey::Battery_Full_Charge_Capacity).to_string(),
+                format!("{:.2} Wh", f as f64 / 1000.0),
+            ));
+        }
+        rows
+    }
+
+    fn info_rows(&self, ctx: &ViewContext, inner_w: f32) -> Vec<KvRow> {
         let mut rows = Vec::new();
         if let Some(m) = self
             .snapshot
@@ -399,16 +666,19 @@ impl BatteryWindowView {
             .as_deref()
             .filter(|s| !s.is_empty())
         {
-            rows.push((
+            rows.push(KvRow::plain(
                 ctx.tr(StringKey::Battery_Manufacturer).to_string(),
                 m.to_string(),
             ));
         }
         if let Some(m) = self.snapshot.model.as_deref().filter(|s| !s.is_empty()) {
-            rows.push((ctx.tr(StringKey::Battery_Model).to_string(), m.to_string()));
+            rows.push(KvRow::plain(
+                ctx.tr(StringKey::Battery_Model).to_string(),
+                m.to_string(),
+            ));
         }
         if let Some(c) = self.snapshot.chemistry.as_deref().filter(|s| !s.is_empty()) {
-            rows.push((
+            rows.push(KvRow::plain(
                 ctx.tr(StringKey::Battery_Chemistry).to_string(),
                 c.to_string(),
             ));
@@ -421,14 +691,21 @@ impl BatteryWindowView {
                 .map(|mv| format!("{:.3} V", *mv as f64 / 1000.0))
                 .collect::<Vec<_>>()
                 .join(" · ");
-            rows.push((
-                ctx.tr(StringKey::Diag_Label_CellVoltages).to_string(),
-                joined,
-            ));
+            let wrap_lines = if self.snapshot.cell_voltages_mv.len() > 4 || inner_w < 380.0 {
+                2
+            } else {
+                1
+            };
+            rows.push(KvRow {
+                label: ctx.tr(StringKey::Diag_Label_CellVoltages).to_string(),
+                value: joined,
+                slot_id: None,
+                wrap_lines,
+            });
             if self.snapshot.cell_voltages_mv.len() > 1 {
                 let min = *self.snapshot.cell_voltages_mv.iter().min().unwrap();
                 let max = *self.snapshot.cell_voltages_mv.iter().max().unwrap();
-                rows.push((
+                rows.push(KvRow::plain(
                     ctx.tr(StringKey::Diag_CellVoltageDelta).to_string(),
                     format!("{} mV", max - min),
                 ));
@@ -444,70 +721,111 @@ impl BatteryWindowView {
     ) -> (DipSize, BatteryLayout) {
         let win_w = ctx.spec.width_dip as f32;
         let pad_x = 14.0_f32;
-        let card_w = win_w - pad_x * 2.0;
+        let card_w = (win_w - pad_x * 2.0).max(0.0);
         let cp = SpacingTokens::CARD_PADDING;
-        let inner_w = card_w - cp * 2.0;
-        let row_h = 22.0_f32;
+        let inner_w = (card_w - cp * 2.0).max(0.0);
         let gap = SpacingTokens::MAIN_SECTION_MARGIN;
 
-        let health_count = self.health_rows(ctx).len();
-        let live_count = self.live_rows(ctx).len();
-        let info_count = self.info_rows(ctx).len();
+        let show_summary = self.show_overview_summary();
+        let overview_h = cp * 2.0
+            + 16.0
+            + 2.0
+            + 30.0
+            + 8.0
+            + 5.0
+            + if show_summary { 12.0 + 34.0 } else { 0.0 };
 
-        let health_h = if health_count > 0 || self.snapshot.health_percent().is_some() {
-            cp * 2.0 + 22.0 + 16.0 + health_count as f32 * row_h
+        let show_cl = self.show_charge_limit_row();
+        let show_mode = self.show_battery_mode_row();
+        let show_usb = self.show_usb_row();
+        let mgmt_h = if self.show_management_card() {
+            let mut body = 0.0_f32;
+            let mut count = 0usize;
+            if show_cl {
+                body += SpacingTokens::STANDARD_ACTION_HEIGHT;
+                count += 1;
+            }
+            if show_mode {
+                body += SpacingTokens::STANDARD_ACTION_HEIGHT;
+                count += 1;
+            }
+            if show_usb {
+                body += SLIDER_BLOCK_H;
+                count += 1;
+            }
+            body += CONTROL_GAP * count.saturating_sub(1) as f32;
+            cp * 2.0 + HEADER_H + 10.0 + body
         } else {
             0.0
         };
-        let show_live_meter = health_h == 0.0 && self.snapshot.charge_percent.is_some();
-        let live_h =
-            cp * 2.0 + 22.0 + if show_live_meter { 16.0 } else { 0.0 } + live_count as f32 * row_h;
-        let info_h = if info_count > 0 {
-            cp * 2.0 + 22.0 + info_count as f32 * row_h
+
+        let show_adapter = self.show_adapter_row();
+        let show_pd = self.show_usb_pd_row();
+        let adapter_h = if self.show_adapter_card() {
+            let mut body = 0.0_f32;
+            let mut count = 0usize;
+            if show_adapter {
+                body += SLIDER_BLOCK_H;
+                count += 1;
+            }
+            if show_pd {
+                body += KV_ROW_H;
+                count += 1;
+            }
+            body += CONTROL_GAP * count.saturating_sub(1) as f32;
+            cp * 2.0 + HEADER_H + HEADER_BODY_GAP + body
         } else {
             0.0
         };
+
+        let telemetry_rows = self.telemetry_rows(ctx);
+        let telemetry_h = cp * 2.0 + HEADER_H + HEADER_BODY_GAP + kv_block_height(&telemetry_rows);
+
+        let health_rows = self.health_capacity_rows(ctx);
+        let has_health_rows = !health_rows.is_empty();
         let cal_state = self.snapshot.calibration_action_state();
-        let active_confirm = match (self.pending_cal_confirm, cal_state) {
-            (Some(PendingCalibrationConfirm::Start), CalibrationActionState::StartEnabled) => {
-                Some(PendingCalibrationConfirm::Start)
-            }
-            (Some(PendingCalibrationConfirm::Stop), CalibrationActionState::CancelActive) => {
-                Some(PendingCalibrationConfirm::Stop)
-            }
-            _ => None,
-        };
-        let confirm_text_h = if let Some(kind) = active_confirm {
-            let msg = match kind {
-                PendingCalibrationConfirm::Start => ctx.tr(StringKey::Battery_Calibration_Confirm),
-                PendingCalibrationConfirm::Stop => {
-                    ctx.tr(StringKey::Battery_Calibration_ConfirmStop)
-                }
-            };
-            (estimate_wrapped_lines(msg, inner_w, 6.2) as f32 * 16.0).max(32.0)
-        } else {
-            0.0
-        };
         let has_cal_btn = cal_state != CalibrationActionState::Hidden;
-        let maint_h = cp * 2.0
-            + 24.0
-            + if active_confirm.is_some() {
-                8.0 + confirm_text_h + 10.0 + SpacingTokens::STANDARD_ACTION_HEIGHT
-            } else if has_cal_btn {
-                10.0 + SpacingTokens::STANDARD_ACTION_HEIGHT
+        let health_h = cp * 2.0
+            + HEADER_H
+            + HEADER_BODY_GAP
+            + if has_health_rows {
+                kv_block_height(&health_rows) + DIVIDER_PAD_V + 1.0 + DIVIDER_PAD_V
+            } else {
+                0.0
+            }
+            + KV_ROW_H
+            + if has_cal_btn {
+                CONTROL_GAP + SpacingTokens::STANDARD_ACTION_HEIGHT
             } else {
                 0.0
             };
 
-        let mut content_height = 8.0_f32;
-        if health_h > 0.0 {
-            content_height += health_h + gap;
+        let info_rows = self.info_rows(ctx, inner_w);
+        let has_hw = !info_rows.is_empty();
+        let hw_section = CollapsibleSection {
+            title: ctx.tr(StringKey::Battery_Hardware_Information).to_string(),
+            expanded: self.hw_info_section.expanded,
+            body_height_dip: kv_block_height(&info_rows),
+            header_height_dip: 22.0,
+        };
+        let hw_h = if has_hw {
+            cp * 2.0 + hw_section.animated_total_height(&self.motion, NODE_HW_INFO_SECTION)
+        } else {
+            0.0
+        };
+
+        let mut content_height = 8.0_f32 + overview_h + gap;
+        if mgmt_h > 0.0 {
+            content_height += mgmt_h + gap;
         }
-        content_height += live_h + gap;
-        if info_h > 0.0 {
-            content_height += info_h + gap;
+        if adapter_h > 0.0 {
+            content_height += adapter_h + gap;
         }
-        content_height += maint_h + 12.0;
+        content_height += telemetry_h + gap + health_h;
+        if hw_h > 0.0 {
+            content_height += gap + hw_h;
+        }
+        content_height += 12.0;
 
         let win_size = ctx.clamp_content_size(
             win_w,
@@ -522,81 +840,166 @@ impl BatteryWindowView {
         );
 
         let mut y = SpacingTokens::TITLE_BAR_HEIGHT + 8.0 - self.scroll.scroll_y;
-        let (health_card, health_meter_rect) = if health_h > 0.0 {
-            let hc = DipRect::new(pad_x, y, card_w, health_h);
-            let hm = DipRect::new(hc.x + cp, hc.y + cp + 26.0, inner_w, 5.0);
-            y += health_h + gap;
-            (Some(hc), hm)
+
+        // 1. Battery Overview
+        let overview_card = DipRect::new(pad_x, y, card_w, overview_h);
+        let overview_top_row = DipRect::new(overview_card.x + cp, overview_card.y + cp, inner_w, 16.0);
+        let overview_hero_row = DipRect::new(
+            overview_card.x + cp,
+            overview_top_row.bottom() + 2.0,
+            inner_w,
+            30.0,
+        );
+        let overview_meter_rect = DipRect::new(
+            overview_card.x + cp,
+            overview_hero_row.bottom() + 8.0,
+            inner_w,
+            5.0,
+        );
+        let overview_summary_rect = show_summary.then(|| {
+            DipRect::new(
+                overview_card.x + cp,
+                overview_meter_rect.bottom() + 12.0,
+                inner_w,
+                34.0,
+            )
+        });
+        y += overview_h + gap;
+
+        // 2. Battery Management
+        let (mgmt_card, charge_limit_rect, battery_mode_rect, usb_header_rect, usb_track_rect) =
+            if mgmt_h > 0.0 {
+                let mc = DipRect::new(pad_x, y, card_w, mgmt_h);
+                let mut py = mc.y + cp + HEADER_H + 10.0;
+                let cl_r = if show_cl {
+                    let r = DipRect::new(mc.x + cp, py, inner_w, SpacingTokens::STANDARD_ACTION_HEIGHT);
+                    py += SpacingTokens::STANDARD_ACTION_HEIGHT + CONTROL_GAP;
+                    r
+                } else {
+                    DipRect::ZERO
+                };
+                let mode_r = if show_mode {
+                    let r = DipRect::new(mc.x + cp, py, inner_w, SpacingTokens::STANDARD_ACTION_HEIGHT);
+                    py += SpacingTokens::STANDARD_ACTION_HEIGHT + CONTROL_GAP;
+                    r
+                } else {
+                    DipRect::ZERO
+                };
+                let (uh_r, ut_r) = if show_usb {
+                    let hdr = DipRect::new(mc.x + cp, py, inner_w, SLIDER_HEADER_H);
+                    let trk = DipRect::new(
+                        mc.x + cp,
+                        py + SLIDER_HEADER_H,
+                        inner_w,
+                        SpacingTokens::SLIDER_HIT_TARGET,
+                    );
+                    (hdr, trk)
+                } else {
+                    (DipRect::ZERO, DipRect::ZERO)
+                };
+                y += mgmt_h + gap;
+                (Some(mc), cl_r, mode_r, uh_r, ut_r)
+            } else {
+                (
+                    None,
+                    DipRect::ZERO,
+                    DipRect::ZERO,
+                    DipRect::ZERO,
+                    DipRect::ZERO,
+                )
+            };
+
+        // 3. AC Adapter
+        let (adapter_card, adapter_header_rect, adapter_track_rect, adapter_pd_row_rect) =
+            if adapter_h > 0.0 {
+                let ac = DipRect::new(pad_x, y, card_w, adapter_h);
+                let mut ay = ac.y + cp + HEADER_H + HEADER_BODY_GAP;
+                let (hdr, trk) = if show_adapter {
+                    let h = DipRect::new(ac.x + cp, ay, inner_w, SLIDER_HEADER_H);
+                    let t = DipRect::new(
+                        ac.x + cp,
+                        ay + SLIDER_HEADER_H,
+                        inner_w,
+                        SpacingTokens::SLIDER_HIT_TARGET,
+                    );
+                    ay += SLIDER_BLOCK_H + CONTROL_GAP;
+                    (h, t)
+                } else {
+                    (DipRect::ZERO, DipRect::ZERO)
+                };
+                let pd_r = show_pd.then(|| DipRect::new(ac.x + cp, ay, inner_w, KV_ROW_H));
+                y += adapter_h + gap;
+                (Some(ac), hdr, trk, pd_r)
+            } else {
+                (None, DipRect::ZERO, DipRect::ZERO, None)
+            };
+
+        // 4. Live Battery Telemetry
+        let telemetry_card = DipRect::new(pad_x, y, card_w, telemetry_h);
+        let telemetry_rows_y = telemetry_card.y + cp + HEADER_H + HEADER_BODY_GAP;
+        y += telemetry_h + gap;
+
+        // 5. Battery Health & Capacity
+        let health_card = DipRect::new(pad_x, y, card_w, health_h);
+        let health_rows_y = health_card.y + cp + HEADER_H + HEADER_BODY_GAP;
+        let (health_divider_y, cal_y) = if has_health_rows {
+            let div_y = health_rows_y + kv_block_height(&health_rows) + DIVIDER_PAD_V;
+            (Some(div_y), div_y + 1.0 + DIVIDER_PAD_V)
+        } else {
+            (None, health_rows_y)
+        };
+        let cal_header = DipRect::new(health_card.x + cp, cal_y, inner_w, KV_ROW_H);
+        let cal_badge_rect = DipRect::new(cal_header.right() - 160.0, cal_header.y, 160.0, KV_ROW_H);
+        let cal_btn_rect = has_cal_btn.then(|| {
+            DipRect::new(
+                health_card.x + cp,
+                cal_header.bottom() + CONTROL_GAP,
+                inner_w,
+                SpacingTokens::STANDARD_ACTION_HEIGHT,
+            )
+        });
+        y += health_h;
+
+        // 6. Battery Hardware Information (centralized CollapsibleSection, collapsed by default)
+        let (hw_card, hw_header_rect) = if has_hw {
+            y += gap;
+            let hc = DipRect::new(pad_x, y, card_w, hw_h);
+            let hdr = DipRect::new(hc.x + cp, hc.y + cp, inner_w, 22.0);
+            (Some(hc), hdr)
         } else {
             (None, DipRect::ZERO)
         };
-        let live_card = DipRect::new(pad_x, y, card_w, live_h);
-        let live_meter_rect = show_live_meter
-            .then(|| DipRect::new(live_card.x + cp, live_card.y + cp + 26.0, inner_w, 5.0));
-        y += live_h + gap;
-        let info_card = if info_h > 0.0 {
-            let ic = DipRect::new(pad_x, y, card_w, info_h);
-            y += info_h + gap;
-            Some(ic)
-        } else {
-            None
-        };
-
-        let maint_card = DipRect::new(pad_x, y, card_w, maint_h);
-        let cal_header = DipRect::new(maint_card.x + cp, maint_card.y + cp, inner_w, 22.0);
-        let cal_badge_rect = DipRect::new(cal_header.right() - 140.0, cal_header.y, 140.0, 22.0);
-        let (cal_confirm_text_rect, cal_confirm_cancel_rect, cal_confirm_accept_rect, cal_btn_rect) =
-            if active_confirm.is_some() {
-                let text_r = DipRect::new(
-                    maint_card.x + cp,
-                    cal_header.bottom() + 8.0,
-                    inner_w,
-                    confirm_text_h,
-                );
-                let btn_y = text_r.bottom() + 10.0;
-                let half_w = ((inner_w - 8.0) * 0.5).max(0.0);
-                let cancel_r = DipRect::new(
-                    maint_card.x + cp,
-                    btn_y,
-                    half_w,
-                    SpacingTokens::STANDARD_ACTION_HEIGHT,
-                );
-                let accept_r = DipRect::new(
-                    cancel_r.right() + 8.0,
-                    btn_y,
-                    half_w,
-                    SpacingTokens::STANDARD_ACTION_HEIGHT,
-                );
-                (Some(text_r), Some(cancel_r), Some(accept_r), None)
-            } else {
-                let btn = has_cal_btn.then(|| {
-                    DipRect::new(
-                        maint_card.x + cp,
-                        cal_header.bottom() + 10.0,
-                        inner_w,
-                        SpacingTokens::STANDARD_ACTION_HEIGHT,
-                    )
-                });
-                (None, None, None, btn)
-            };
 
         (
             win_size,
             BatteryLayout {
                 scroll_viewport,
                 content_height,
+                overview_card,
+                overview_top_row,
+                overview_hero_row,
+                overview_meter_rect,
+                overview_summary_rect,
+                mgmt_card,
+                charge_limit_rect,
+                battery_mode_rect,
+                usb_header_rect,
+                usb_track_rect,
+                adapter_card,
+                adapter_header_rect,
+                adapter_track_rect,
+                adapter_pd_row_rect,
+                telemetry_card,
+                telemetry_rows_y,
                 health_card,
-                health_meter_rect,
-                live_card,
-                live_meter_rect,
-                info_card,
-                maint_card,
+                health_rows_y,
+                health_divider_y,
                 cal_header,
                 cal_badge_rect,
-                cal_confirm_text_rect,
-                cal_confirm_cancel_rect,
-                cal_confirm_accept_rect,
                 cal_btn_rect,
+                hw_card,
+                hw_header_rect,
+                hw_section,
             },
         )
     }
@@ -606,9 +1009,9 @@ impl BatteryWindowView {
         start_x: f32,
         start_y: f32,
         width: f32,
-        rows: &[(String, String)],
+        rows: &[KvRow],
         ctx: &ViewContext,
-        odometer: Option<(&OdometerState, u64, std::time::Instant)>,
+        odometer: Option<(&OdometerState, std::time::Instant)>,
     ) -> Result<(), RenderError> {
         let lbl_fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
@@ -618,7 +1021,7 @@ impl BatteryWindowView {
         )
         .with_align(TextAlign::Leading, VerticalAlign::Center)
         .with_ellipsis(true);
-        let val_fmt = TextFormatKey::new(
+        let val_single_fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_BODY,
             TextWeight::SemiBold,
@@ -627,394 +1030,59 @@ impl BatteryWindowView {
         .with_tabular(true)
         .with_align(TextAlign::Trailing, VerticalAlign::Center)
         .with_ellipsis(true);
-        for (i, (label, val)) in rows.iter().enumerate() {
-            let y = start_y + i as f32 * 22.0;
+        let val_wrap_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
+            TextWeight::SemiBold,
+            ctx.locale.code(),
+        )
+        .with_tabular(true)
+        .with_wrap(true)
+        .with_align(TextAlign::Trailing, VerticalAlign::Center);
+
+        let mut y = start_y;
+        let lbl_w = width * 0.40;
+        let val_w = width - lbl_w;
+        for row in rows {
+            let h = row.height();
             canvas.draw_text(
-                label,
-                DipRect::new(start_x, y, width * 0.40, 22.0),
+                &row.label,
+                DipRect::new(start_x, y, lbl_w, h),
                 &lbl_fmt,
                 ctx.theme.text_secondary,
                 None,
             )?;
-            let val_rect = DipRect::new(start_x + width * 0.40, y, width * 0.60, 22.0);
-            if let Some((odom, base_slot, now)) = odometer {
+            let val_rect = DipRect::new(start_x + lbl_w, y, val_w, h);
+            let val_fmt = if row.wrap_lines > 1 {
+                &val_wrap_fmt
+            } else {
+                &val_single_fmt
+            };
+            if let Some((odom, now)) = odometer
+                && let Some(slot_id) = row.slot_id
+            {
                 odom.draw_text(
                     canvas,
                     val_rect,
-                    val,
-                    &val_fmt,
+                    &row.value,
+                    val_fmt,
                     ctx.theme.text_primary,
-                    base_slot + i as u64,
+                    slot_id,
                     now,
                 )?;
             } else {
-                canvas.draw_text(val, val_rect, &val_fmt, ctx.theme.text_primary, None)?;
+                canvas.draw_text(&row.value, val_rect, val_fmt, ctx.theme.text_primary, None)?;
             }
+            y += h + KV_ROW_GAP;
         }
         Ok(())
     }
-}
 
-impl NativeView for BatteryWindowView {
-    fn surface_id(&self) -> WindowSurfaceId {
-        WindowSurfaceId::Battery
-    }
-
-    fn title(&self, ctx: &ViewContext) -> String {
-        ctx.tr(StringKey::Battery).to_string()
-    }
-
-    fn build_frame(&self, ctx: &ViewContext, max_work_height_dip: f32) -> ViewFrame {
-        let (win_size, l) = self.compute_layout(ctx, max_work_height_dip);
-        let mut frame = ViewFrame::empty(win_size, ctx.tr(StringKey::Battery));
-        frame.scroll_viewport = Some(l.scroll_viewport);
-        frame.content_height = l.content_height;
-
-        let mut id = 10u64;
-        frame
-            .controls
-            .push(title_bar_close_record(id, frame.title_bar_rect, ctx));
-        id += 1;
-
-        if let Some(hp) = self.snapshot.health_percent() {
-            frame.controls.push(ControlRecord::progress(
-                id,
-                "Battery.HealthBar",
-                ctx.tr(StringKey::Diag_Label_BatteryHealth),
-                l.health_meter_rect,
-                hp,
-                100.0,
-            ));
-            id += 1;
-        }
-
-        let cp = SpacingTokens::CARD_PADDING;
-        let inner_w = (l.live_card.width - cp * 2.0).max(0.0);
-        let live_rows = self.live_rows(ctx);
-        let live_rows_y_off = if l.live_meter_rect.is_some() {
-            38.0
-        } else {
-            22.0
-        };
-        let power_label = ctx.tr(StringKey::Battery_Power);
-        let power_row_idx = live_rows
-            .iter()
-            .position(|(label, _)| label == power_label)
-            .unwrap_or(0);
-        let power_value_rect = DipRect::new(
-            l.live_card.x + cp + inner_w * 0.40,
-            l.live_card.y + cp + live_rows_y_off + power_row_idx as f32 * 22.0,
-            inner_w * 0.60,
-            22.0,
-        );
-        frame.controls.push(ControlRecord::text(
-            id,
-            "Battery.PowerValue",
-            power_label,
-            power_value_rect,
-            Some(format_signed_watts(
-                ctx.locale,
-                self.snapshot.signed_power_watts,
-            )),
-        ));
-        id += 1;
-
-        if let Some(hc) = l.health_card {
-            for (i, (label, val)) in self.health_rows(ctx).into_iter().enumerate() {
-                frame.controls.push(ControlRecord::text(
-                    id,
-                    format!("Battery.HealthRow.{i}"),
-                    label,
-                    DipRect::new(
-                        hc.x + cp,
-                        hc.y + cp + 38.0 + i as f32 * 22.0,
-                        (hc.width - cp * 2.0).max(0.0),
-                        22.0,
-                    ),
-                    Some(val),
-                ));
-                id += 1;
-            }
-        }
-        if let Some(lm) = l.live_meter_rect
-            && let Some(pct) = self.snapshot.charge_percent
-        {
-            frame.controls.push(ControlRecord::progress(
-                id,
-                "Battery.ChargeBar",
-                ctx.tr(StringKey::Battery_Charge),
-                lm,
-                pct as f64,
-                100.0,
-            ));
-            id += 1;
-        }
-        for (i, (label, val)) in live_rows.into_iter().enumerate() {
-            frame.controls.push(ControlRecord::text(
-                id,
-                format!("Battery.LiveRow.{i}"),
-                label,
-                DipRect::new(
-                    l.live_card.x + cp,
-                    l.live_card.y + cp + live_rows_y_off + i as f32 * 22.0,
-                    inner_w,
-                    22.0,
-                ),
-                Some(val),
-            ));
-            id += 1;
-        }
-        if let Some(ic) = l.info_card {
-            for (i, (label, val)) in self.info_rows(ctx).into_iter().enumerate() {
-                frame.controls.push(ControlRecord::text(
-                    id,
-                    format!("Battery.InfoRow.{i}"),
-                    label,
-                    DipRect::new(
-                        ic.x + cp,
-                        ic.y + cp + 22.0 + i as f32 * 22.0,
-                        (ic.width - cp * 2.0).max(0.0),
-                        22.0,
-                    ),
-                    Some(val),
-                ));
-                id += 1;
-            }
-        }
-
-        let last_cal = if self.snapshot.calibration_active {
-            ctx.tr(StringKey::Battery_Calibration_Badge_InProgress)
-        } else {
-            self.snapshot
-                .last_calibrated_text
-                .as_deref()
-                .unwrap_or_else(|| ctx.tr(StringKey::Battery_Calibration_Never))
-        };
-        frame.controls.push(ControlRecord::text(
-            id,
-            ids::LAST_CALIBRATED,
-            ctx.tr(StringKey::Battery_Calibration_LastCalibrated),
-            l.cal_header,
-            Some(last_cal.to_string()),
-        ));
-        id += 1;
-
-        if let (Some(cancel_r), Some(accept_r), Some(kind)) = (
-            l.cal_confirm_cancel_rect,
-            l.cal_confirm_accept_rect,
-            self.pending_cal_confirm,
-        ) {
-            frame.controls.push(ControlRecord::button(
-                id,
-                "Battery.CalibrationConfirmCancel",
-                ctx.tr(StringKey::Cancel),
-                cancel_r,
-                true,
-            ));
-            id += 1;
-            let accept_label = match kind {
-                PendingCalibrationConfirm::Start => ctx.tr(StringKey::Battery_Calibration_Start),
-                PendingCalibrationConfirm::Stop => ctx.tr(StringKey::Battery_Calibration_Stop),
-            };
-            frame.controls.push(ControlRecord::button(
-                id,
-                "Battery.CalibrationConfirmAccept",
-                accept_label,
-                accept_r,
-                true,
-            ));
-        } else if let Some(btn_r) = l.cal_btn_rect {
-            match self.snapshot.calibration_action_state() {
-                CalibrationActionState::StartEnabled => {
-                    frame.controls.push(ControlRecord::button(
-                        id,
-                        ids::START_CALIBRATION,
-                        ctx.tr(StringKey::Battery_Calibration_Start),
-                        btn_r,
-                        true,
-                    ));
-                }
-                CalibrationActionState::StartDisabledNeedsAc => {
-                    frame.controls.push(ControlRecord::button(
-                        id,
-                        ids::START_CALIBRATION,
-                        ctx.tr(StringKey::Battery_Calibration_Start),
-                        btn_r,
-                        false,
-                    ));
-                }
-                CalibrationActionState::CancelActive => {
-                    frame.controls.push(ControlRecord::button(
-                        id,
-                        ids::STOP_CALIBRATION,
-                        ctx.tr(StringKey::Battery_Calibration_Stop),
-                        btn_r,
-                        true,
-                    ));
-                }
-                CalibrationActionState::Hidden => {}
-            }
-        }
-        frame
-    }
-
-    fn paint(
-        &self,
-        canvas: &mut Canvas<'_>,
-        frame: &ViewFrame,
-        ctx: &ViewContext,
-    ) -> Result<(), RenderError> {
-        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
-        let cp = SpacingTokens::CARD_PADDING;
-        draw_title_bar(
-            canvas,
-            frame.title_bar_rect,
-            ctx.tr(StringKey::Battery),
-            "",
-            self.state_for("BtnClose", true),
-            ctx,
-        )?;
-
-        canvas.push_clip(l.scroll_viewport);
-
-        let odom_now = std::time::Instant::now();
-        if let Some(hc) = l.health_card {
-            canvas.fill_rounded_rect(hc, RadiiTokens::CARD, ctx.theme.card_bg)?;
-            let hp_text = self.snapshot.health_percent().map(|p| format!("{p:.1}%"));
-            let hdr_rect = DipRect::new(hc.x + cp, hc.y + cp, hc.width - cp * 2.0, 22.0);
-            draw_section_header(
-                canvas,
-                hdr_rect,
-                Some("Lucide.Battery"),
-                ctx.tr(StringKey::Diag_Label_BatteryHealth),
-                None,
-                None,
-                ctx,
-            )?;
-            if let Some(text) = hp_text.as_deref() {
-                let pfmt = TextFormatKey::new(
-                    TypographyTokens::FONT_FAMILY,
-                    TypographyTokens::FONT_SIZE_CONTROL,
-                    TextWeight::Medium,
-                    ctx.locale.code(),
-                )
-                .with_tabular(true)
-                .with_align(TextAlign::Center, VerticalAlign::Center);
-                let pw = (canvas
-                    .text_cache_mut()
-                    .measure_text(text, &pfmt, hdr_rect.width * 0.65, 24.0, None)?
-                    .width
-                    + 16.0)
-                    .min(hdr_rect.width * 0.68);
-                let prect = DipRect::new(hdr_rect.right() - pw, hdr_rect.center_y() - 11.0, pw, 22.0);
-                canvas.fill_rounded_rect(prect, RadiiTokens::TELEMETRY_PILL, ctx.theme.elevated_card_bg)?;
-                self.odometer.draw_text(
-                    canvas,
-                    DipRect::new(prect.x + 6.0, prect.y, (prect.width - 12.0).max(0.0), prect.height),
-                    text,
-                    &pfmt,
-                    ctx.theme.text_primary,
-                    1,
-                    odom_now,
-                )?;
-            }
-            self.health_meter.draw(
-                canvas,
-                l.health_meter_rect,
-                self.snapshot.health_percent().map(|p| p as f32),
-                ctx.theme.control_track_fill,
-                &ctx.theme,
-                &self.motion,
-            )?;
-            Self::draw_kv_rows(
-                canvas,
-                hc.x + cp,
-                hc.y + cp + 38.0,
-                hc.width - cp * 2.0,
-                &self.health_rows(ctx),
-                ctx,
-                None,
-            )?;
-        }
-
-        // Live card
-        canvas.fill_rounded_rect(l.live_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        draw_section_header(
-            canvas,
-            DipRect::new(
-                l.live_card.x + cp,
-                l.live_card.y + cp,
-                l.live_card.width - cp * 2.0,
-                22.0,
-            ),
-            Some("Lucide.Battery"),
-            ctx.tr(StringKey::Battery_Live_Information),
-            None,
-            None,
-            ctx,
-        )?;
-        let live_rows_y_off = if let Some(lm) = l.live_meter_rect {
-            self.live_meter.draw(
-                canvas,
-                lm,
-                self.snapshot.charge_percent.map(|p| p as f32),
-                ctx.theme.control_track_fill,
-                &ctx.theme,
-                &self.motion,
-            )?;
-            38.0
-        } else {
-            22.0
-        };
-        Self::draw_kv_rows(
-            canvas,
-            l.live_card.x + cp,
-            l.live_card.y + cp + live_rows_y_off,
-            l.live_card.width - cp * 2.0,
-            &self.live_rows(ctx),
-            ctx,
-            Some((&self.odometer, 100, odom_now)),
-        )?;
-
-        if let Some(ic) = l.info_card {
-            canvas.fill_rounded_rect(ic, RadiiTokens::CARD, ctx.theme.card_bg)?;
-            draw_section_header(
-                canvas,
-                DipRect::new(ic.x + cp, ic.y + cp, ic.width - cp * 2.0, 22.0),
-                None,
-                ctx.tr(StringKey::Battery_Information),
-                None,
-                None,
-                ctx,
-            )?;
-            Self::draw_kv_rows(
-                canvas,
-                ic.x + cp,
-                ic.y + cp + 22.0,
-                ic.width - cp * 2.0,
-                &self.info_rows(ctx),
-                ctx,
-                None,
-            )?;
-        }
-
-        // Battery Calibration card (never includes editable charge-limit controls)
-        canvas.fill_rounded_rect(l.maint_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
-        draw_section_header(
-            canvas,
-            DipRect::new(
-                l.cal_header.x,
-                l.cal_header.y,
-                (l.cal_header.width - 148.0).max(40.0),
-                l.cal_header.height,
-            ),
-            None,
-            ctx.tr(StringKey::Battery_Calibration),
-            None,
-            None,
-            ctx,
-        )?;
-        let (cal_text, cal_color) = match self.snapshot.calibration_capability {
+    fn calibration_status_display<'a>(
+        &'a self,
+        ctx: &'a ViewContext,
+    ) -> (&'a str, preysense_ui::theme::Rgba) {
+        match self.snapshot.calibration_capability {
             RuntimeCapabilityState::Unavailable => (
                 ctx.tr(StringKey::Battery_Calibration_State_Unsupported),
                 ctx.theme.text_muted,
@@ -1033,53 +1101,727 @@ impl NativeView for BatteryWindowView {
                     .unwrap_or_else(|| ctx.tr(StringKey::Battery_Calibration_Never)),
                 ctx.theme.text_secondary,
             ),
-        };
-        let cal_fmt = TextFormatKey::new(
+        }
+    }
+}
+
+impl NativeView for BatteryWindowView {
+    fn surface_id(&self) -> WindowSurfaceId {
+        WindowSurfaceId::Battery
+    }
+
+    fn title(&self, ctx: &ViewContext) -> String {
+        ctx.tr(StringKey::Battery).to_string()
+    }
+
+    fn build_frame(&self, ctx: &ViewContext, max_work_height_dip: f32) -> ViewFrame {
+        let (win_size, l) = self.compute_layout(ctx, max_work_height_dip);
+        let mut frame = ViewFrame::empty(win_size, ctx.tr(StringKey::Battery));
+        frame.scroll_viewport = Some(l.scroll_viewport);
+        frame.content_height = l.content_height;
+
+        let cp = SpacingTokens::CARD_PADDING;
+        let inner_w = (l.overview_card.width - cp * 2.0).max(0.0);
+
+        let mut id = 10u64;
+        frame
+            .controls
+            .push(title_bar_close_record(id, frame.title_bar_rect, ctx));
+        id += 1;
+
+        // 1. Battery Overview
+        if let Some(pct) = self.snapshot.charge_percent {
+            frame.controls.push(ControlRecord::progress(
+                id,
+                "Battery.ChargeBar",
+                ctx.tr(StringKey::Battery_Charge),
+                l.overview_meter_rect,
+                pct as f64,
+                100.0,
+            ));
+            id += 1;
+        }
+
+        // 2. Battery Management
+        if l.mgmt_card.is_some() {
+            if self.show_charge_limit_row() {
+                frame.controls.push(ControlRecord::toggle(
+                    id,
+                    CHARGE_LIMIT_SW_ID,
+                    ctx.tr(StringKey::Battery_Charge_Limit),
+                    l.charge_limit_rect,
+                    self.snapshot.charge_limit_enabled,
+                    true,
+                ));
+                id += 1;
+            }
+            if self.show_battery_mode_row() {
+                let items: Vec<String> = self
+                    .battery_modes()
+                    .map(|m| ctx.tr(power_mode_label_key(m)).to_string())
+                    .collect();
+                let cur_label = ctx
+                    .tr(power_mode_label_key(self.snapshot.battery_default_mode))
+                    .to_string();
+                let combo_rect = self.battery_mode_dropdown.combo_rect(l.battery_mode_rect);
+                frame.controls.push(ControlRecord::combo(
+                    id,
+                    BATTERY_MODE_COMBO_ID,
+                    format!(
+                        "{} ({})",
+                        ctx.tr(StringKey::Performance_Mode),
+                        ctx.tr(StringKey::On_Battery)
+                    ),
+                    combo_rect,
+                    cur_label,
+                    true,
+                ));
+                id += 1;
+                if self.battery_mode_dropdown.popup_open {
+                    let popup = self.battery_popup(&l);
+                    push_popup_item_controls(
+                        &mut frame,
+                        &mut id,
+                        BATTERY_MODE_COMBO_ID,
+                        &popup,
+                        &items,
+                    );
+                }
+            }
+            if self.show_usb_row() {
+                frame.controls.push(ControlRecord::slider(
+                    id,
+                    USB_SLIDER_ID,
+                    ctx.tr(StringKey::USB_Power_Off_Charging),
+                    l.usb_track_rect,
+                    UiaRangeState {
+                        value: self.usb_slider.draft_value,
+                        min: 0.0,
+                        max: 30.0,
+                        small_change: 10.0,
+                        large_change: 10.0,
+                    },
+                    self.snapshot.can_change_usb_charging,
+                ));
+                id += 1;
+            }
+        }
+
+        // 3. AC Adapter
+        if l.adapter_card.is_some() {
+            if self.show_adapter_row() {
+                let max_idx = self
+                    .snapshot
+                    .adapter_limit_presets_watts
+                    .len()
+                    .saturating_sub(1) as f64;
+                let mut slider_rec = ControlRecord::slider(
+                    id,
+                    ADAPTER_SLIDER_ID,
+                    ctx.tr(StringKey::AC_Adapter_Power_Limit),
+                    l.adapter_track_rect,
+                    UiaRangeState {
+                        value: self.adapter_slider.draft_value,
+                        min: 0.0,
+                        max: max_idx,
+                        small_change: 1.0,
+                        large_change: 1.0,
+                    },
+                    self.adapter_editable(),
+                );
+                slider_rec.value = Some(self.active_adapter_label());
+                frame.controls.push(slider_rec);
+                id += 1;
+            }
+            if let Some(pd_r) = l.adapter_pd_row_rect {
+                frame.controls.push(ControlRecord::text(
+                    id,
+                    "Battery.ActivePowerSource",
+                    ctx.tr(StringKey::Diag_Label_ActivePowerSource),
+                    pd_r,
+                    Some(self.usb_pd_label(ctx)),
+                ));
+                id += 1;
+            }
+        }
+
+        // 4. Live Battery Telemetry
+        let telemetry_rows = self.telemetry_rows(ctx);
+        let power_label = ctx.tr(StringKey::Battery_Power);
+        frame.controls.push(ControlRecord::text(
+            id,
+            "Battery.PowerValue",
+            power_label,
+            DipRect::new(
+                l.telemetry_card.x + cp + inner_w * 0.40,
+                l.telemetry_rows_y,
+                inner_w * 0.60,
+                KV_ROW_H,
+            ),
+            Some(format_signed_watts(
+                ctx.locale,
+                self.snapshot.signed_power_watts,
+            )),
+        ));
+        id += 1;
+        for (i, row) in telemetry_rows.iter().enumerate() {
+            frame.controls.push(ControlRecord::text(
+                id,
+                format!("Battery.LiveRow.{i}"),
+                &row.label,
+                DipRect::new(
+                    l.telemetry_card.x + cp,
+                    l.telemetry_rows_y + i as f32 * KV_ROW_PITCH,
+                    inner_w,
+                    KV_ROW_H,
+                ),
+                Some(row.value.clone()),
+            ));
+            id += 1;
+        }
+
+        // 5. Battery Health & Capacity
+        let health_rows = self.health_capacity_rows(ctx);
+        for (i, row) in health_rows.iter().enumerate() {
+            frame.controls.push(ControlRecord::text(
+                id,
+                format!("Battery.HealthRow.{i}"),
+                &row.label,
+                DipRect::new(
+                    l.health_card.x + cp,
+                    l.health_rows_y + i as f32 * KV_ROW_PITCH,
+                    inner_w,
+                    KV_ROW_H,
+                ),
+                Some(row.value.clone()),
+            ));
+            id += 1;
+        }
+
+        let (last_cal, _) = self.calibration_status_display(ctx);
+        frame.controls.push(ControlRecord::text(
+            id,
+            ids::LAST_CALIBRATED,
+            ctx.tr(StringKey::Battery_Calibration_LastCalibrated),
+            l.cal_header,
+            Some(last_cal.to_string()),
+        ));
+        id += 1;
+
+        if let Some(btn_r) = l.cal_btn_rect {
+            match self.snapshot.calibration_action_state() {
+                CalibrationActionState::StartEnabled => {
+                    frame.controls.push(ControlRecord::button(
+                        id,
+                        ids::START_CALIBRATION,
+                        ctx.tr(StringKey::Battery_Calibration_Start),
+                        btn_r,
+                        true,
+                    ));
+                    id += 1;
+                }
+                CalibrationActionState::StartDisabledNeedsAc => {
+                    frame.controls.push(ControlRecord::button(
+                        id,
+                        ids::START_CALIBRATION,
+                        ctx.tr(StringKey::Battery_Calibration_Start),
+                        btn_r,
+                        false,
+                    ));
+                    id += 1;
+                }
+                CalibrationActionState::CancelActive => {
+                    frame.controls.push(ControlRecord::button(
+                        id,
+                        ids::STOP_CALIBRATION,
+                        ctx.tr(StringKey::Battery_Calibration_Stop),
+                        btn_r,
+                        true,
+                    ));
+                    id += 1;
+                }
+                CalibrationActionState::Hidden => {}
+            }
+        }
+
+        // 6. Battery Hardware Information
+        if let Some(hc) = l.hw_card {
+            frame.controls.push(ControlRecord::toggle(
+                id,
+                HW_INFO_TOGGLE_ID,
+                ctx.tr(StringKey::Battery_Hardware_Information),
+                expander_header_band_rect(hc),
+                self.hw_info_section.expanded,
+                true,
+            ));
+            id += 1;
+            if self.hw_info_section.expanded {
+                let mut ry = l.hw_header_rect.bottom() + 8.0;
+                for (i, row) in self.info_rows(ctx, inner_w).into_iter().enumerate() {
+                    let h = row.height();
+                    frame.controls.push(ControlRecord::text(
+                        id,
+                        format!("Battery.InfoRow.{i}"),
+                        row.label,
+                        DipRect::new(l.hw_header_rect.x, ry, inner_w, h),
+                        Some(row.value),
+                    ));
+                    id += 1;
+                    ry += h + KV_ROW_GAP;
+                }
+            }
+        }
+
+        frame.clip_content_controls(l.scroll_viewport);
+        frame
+    }
+
+    fn paint(
+        &self,
+        canvas: &mut Canvas<'_>,
+        frame: &ViewFrame,
+        ctx: &ViewContext,
+    ) -> Result<(), RenderError> {
+        let (_, l) = self.compute_layout(ctx, frame.window_size.height);
+        self.last_locale.set(ctx.locale);
+        let cp = SpacingTokens::CARD_PADDING;
+        let inner_w = (l.overview_card.width - cp * 2.0).max(0.0);
+        let odom_now = std::time::Instant::now();
+
+        draw_title_bar(
+            canvas,
+            frame.title_bar_rect,
+            ctx.tr(StringKey::Battery),
+            "",
+            self.state_for("BtnClose", true),
+            ctx,
+        )?;
+
+        canvas.push_clip(l.scroll_viewport);
+
+        // 1. Battery Overview
+        canvas.fill_rounded_rect(l.overview_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
+        let caption_fmt = TextFormatKey::new(
             TypographyTokens::FONT_FAMILY,
             TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Normal,
+            ctx.locale.code(),
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let caption_right_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_CONTROL,
+            TextWeight::Normal,
+            ctx.locale.code(),
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Trailing, VerticalAlign::Center)
+        .with_ellipsis(true);
+        let status_text = self.overview_status_text(ctx);
+        let left_top_w = if status_text.is_empty() {
+            l.overview_top_row.width
+        } else {
+            l.overview_top_row.width * 0.44
+        };
+        canvas.draw_text(
+            ctx.tr(StringKey::Battery_Charge_Header),
+            DipRect::new(
+                l.overview_top_row.x,
+                l.overview_top_row.y,
+                left_top_w,
+                l.overview_top_row.height,
+            ),
+            &caption_fmt,
+            ctx.theme.text_secondary,
+            None,
+        )?;
+        if !status_text.is_empty() {
+            canvas.draw_text(
+                &status_text,
+                DipRect::new(
+                    l.overview_top_row.x + left_top_w,
+                    l.overview_top_row.y,
+                    l.overview_top_row.width - left_top_w,
+                    l.overview_top_row.height,
+                ),
+                &caption_right_fmt,
+                ctx.theme.text_secondary,
+                None,
+            )?;
+        }
+
+        let hero_fmt = TextFormatKey::new(
+            TypographyTokens::DISPLAY_FONT_FAMILY,
+            26.0,
+            TextWeight::SemiBold,
+            ctx.locale.code(),
+        )
+        .with_tabular(true)
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let charge_text = self
+            .snapshot
+            .charge_percent
+            .map(|p| format!("{}%", p.min(100)))
+            .unwrap_or_else(|| EM_DASH.to_string());
+        self.odometer.draw_text(
+            canvas,
+            DipRect::new(
+                l.overview_hero_row.x,
+                l.overview_hero_row.y,
+                l.overview_hero_row.width * 0.42,
+                l.overview_hero_row.height,
+            ),
+            &charge_text,
+            &hero_fmt,
+            ctx.theme.text_primary,
+            ODOM_CHARGE,
+            odom_now,
+        )?;
+        let energy_text = self.overview_energy_text();
+        if !energy_text.is_empty() {
+            let energy_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_BODY,
+                TextWeight::Normal,
+                ctx.locale.code(),
+            )
+            .with_tabular(true)
+            .with_align(TextAlign::Trailing, VerticalAlign::Center)
+            .with_ellipsis(true);
+            canvas.draw_text(
+                &energy_text,
+                DipRect::new(
+                    l.overview_hero_row.x + l.overview_hero_row.width * 0.35,
+                    l.overview_hero_row.y + 4.0,
+                    l.overview_hero_row.width * 0.65,
+                    l.overview_hero_row.height - 4.0,
+                ),
+                &energy_fmt,
+                ctx.theme.text_secondary,
+                None,
+            )?;
+        }
+
+        let meter_fill = match self.state_key() {
+            Some(StringKey::Battery_Charging) => ctx.theme.success_text,
+            Some(StringKey::Battery_Discharging_On_AC) => ctx.theme.warning_text,
+            _ => ctx.theme.control_track_fill,
+        };
+        self.charge_meter.draw(
+            canvas,
+            l.overview_meter_rect,
+            self.snapshot.charge_percent.map(|p| p as f32),
+            meter_fill,
+            &ctx.theme,
+            &self.motion,
+        )?;
+
+        if let Some(sr) = l.overview_summary_rect {
+            let health_text = self
+                .snapshot
+                .health_percent()
+                .map(|p| format!("{p:.1}%"))
+                .unwrap_or_else(|| EM_DASH.to_string());
+            let temp_text = format_temperature(
+                self.snapshot.temperature_c,
+                self.snapshot.temperature_unit,
+                false,
+            );
+            let cycles_text = self
+                .snapshot
+                .cycle_count
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| EM_DASH.to_string());
+            let cols = [
+                (
+                    ctx.tr(StringKey::Battery_Health_Short),
+                    health_text.as_str(),
+                    Some(ODOM_HEALTH),
+                    TextAlign::Leading,
+                ),
+                (
+                    ctx.tr(StringKey::Battery_Temperature_Short),
+                    temp_text.as_str(),
+                    None,
+                    TextAlign::Center,
+                ),
+                (
+                    ctx.tr(StringKey::Battery_Cycles_Short),
+                    cycles_text.as_str(),
+                    None,
+                    TextAlign::Trailing,
+                ),
+            ];
+            for (label, val, odom_slot, align) in cols {
+                let lbl_fmt = caption_fmt
+                    .clone()
+                    .with_align(align, VerticalAlign::Center);
+                let val_fmt = TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_BODY,
+                    TextWeight::SemiBold,
+                    ctx.locale.code(),
+                )
+                .with_tabular(true)
+                .with_align(align, VerticalAlign::Center)
+                .with_ellipsis(true);
+                canvas.draw_text(
+                    label,
+                    DipRect::new(sr.x, sr.y, sr.width, 16.0),
+                    &lbl_fmt,
+                    ctx.theme.text_secondary,
+                    None,
+                )?;
+                let vr = DipRect::new(sr.x, sr.y + 16.0, sr.width, 18.0);
+                if let Some(slot_id) = odom_slot {
+                    self.odometer.draw_text(
+                        canvas,
+                        vr,
+                        val,
+                        &val_fmt,
+                        ctx.theme.text_primary,
+                        slot_id,
+                        odom_now,
+                    )?;
+                } else {
+                    canvas.draw_text(val, vr, &val_fmt, ctx.theme.text_primary, None)?;
+                }
+            }
+        }
+
+        // 2. Battery Management
+        if let Some(mc) = l.mgmt_card {
+            canvas.fill_rounded_rect(mc, RadiiTokens::CARD, ctx.theme.card_bg)?;
+            draw_section_header(
+                canvas,
+                DipRect::new(mc.x + cp, mc.y + cp, inner_w, HEADER_H),
+                Some("Lucide.SlidersHorizontal"),
+                ctx.tr(StringKey::Battery_Management),
+                None,
+                None,
+                ctx,
+            )?;
+            if self.show_charge_limit_row() {
+                SettingSwitchRow {
+                    title: ctx.tr(StringKey::Battery_Charge_Limit).to_string(),
+                    icon_key: None,
+                    warning_tooltip: None,
+                    switch: RectangularSwitch {
+                        checked: self.snapshot.charge_limit_enabled,
+                        on_text: Some("80%".to_string()),
+                        off_text: Some("100%".to_string()),
+                        state: self.state_for(CHARGE_LIMIT_SW_ID, true),
+                        automation_id: CHARGE_LIMIT_SW_ID.to_string(),
+                    },
+                }
+                .draw_with_motion(
+                    canvas,
+                    l.charge_limit_rect,
+                    &ctx.theme,
+                    ctx.locale.code(),
+                    &self.motion,
+                    NODE_CHARGE_LIMIT_SW,
+                )?;
+            }
+            if self.show_battery_mode_row() {
+                let mut dd = self.battery_mode_dropdown.clone();
+                dd.title = format!(
+                    "{} ({})",
+                    ctx.tr(StringKey::Performance_Mode),
+                    ctx.tr(StringKey::On_Battery)
+                );
+                dd.items = self
+                    .battery_modes()
+                    .map(|m| ctx.tr(power_mode_label_key(m)).to_string())
+                    .collect();
+                dd.selected_index = self
+                    .battery_modes()
+                    .position(|m| m == self.snapshot.battery_default_mode)
+                    .unwrap_or(0);
+                dd.state = self.state_for(BATTERY_MODE_COMBO_ID, true);
+                dd.draw_with_motion(
+                    canvas,
+                    l.battery_mode_rect,
+                    &ctx.theme,
+                    ctx.locale.code(),
+                    &self.motion,
+                    NODE_BATTERY_MODE_DD,
+                )?;
+            }
+            if self.show_usb_row() {
+                let mut usb_sl = self.usb_slider.clone();
+                usb_sl.title = ctx.tr(StringKey::USB_Power_Off_Charging).to_string();
+                usb_sl.zero_value_text = Some(ctx.tr(StringKey::Disabled).to_string());
+                usb_sl.state = self.state_for(USB_SLIDER_ID, self.snapshot.can_change_usb_charging);
+                usb_sl.state.pressed = self.dragging_usb;
+                usb_sl.draw(
+                    canvas,
+                    l.usb_header_rect,
+                    l.usb_track_rect,
+                    &ctx.theme,
+                    ctx.locale.code(),
+                )?;
+            }
+        }
+
+        // 3. AC Adapter
+        if let Some(ac) = l.adapter_card {
+            canvas.fill_rounded_rect(ac, RadiiTokens::CARD, ctx.theme.card_bg)?;
+            draw_section_header(
+                canvas,
+                DipRect::new(ac.x + cp, ac.y + cp, inner_w, HEADER_H),
+                Some("Lucide.Zap"),
+                ctx.tr(StringKey::Power_Source_AcAdapter),
+                None,
+                None,
+                ctx,
+            )?;
+            if self.show_adapter_row() {
+                let enabled = self.adapter_editable();
+                let color = if enabled {
+                    ctx.theme.text_primary
+                } else {
+                    ctx.theme.text_muted
+                };
+                let label_fmt = TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_BODY,
+                    TextWeight::Medium,
+                    ctx.locale.code(),
+                )
+                .with_align(TextAlign::Leading, VerticalAlign::Center)
+                .with_ellipsis(true);
+                let val_fmt = TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_BODY,
+                    TextWeight::SemiBold,
+                    ctx.locale.code(),
+                )
+                .with_tabular(true)
+                .with_align(TextAlign::Trailing, VerticalAlign::Center);
+                let val = self.active_adapter_label();
+                let hdr = l.adapter_header_rect;
+                let val_w = canvas
+                    .text_cache_mut()
+                    .measure_text(&val, &val_fmt, hdr.width * 0.5, hdr.height, None)?
+                    .width
+                    .min(hdr.width * 0.5);
+                canvas.draw_text(
+                    ctx.tr(StringKey::AC_Adapter_Power_Limit),
+                    DipRect::new(hdr.x, hdr.y, (hdr.width - val_w - 8.0).max(0.0), hdr.height),
+                    &label_fmt,
+                    color,
+                    None,
+                )?;
+                canvas.draw_text(&val, hdr, &val_fmt, color, None)?;
+                let mut slider = self.adapter_slider.clone();
+                slider.state = self.state_for(ADAPTER_SLIDER_ID, enabled);
+                slider.state.pressed = self.dragging_adapter;
+                slider.draw(
+                    canvas,
+                    DipRect::ZERO,
+                    l.adapter_track_rect,
+                    &ctx.theme,
+                    ctx.locale.code(),
+                )?;
+            }
+            if let Some(pd_r) = l.adapter_pd_row_rect {
+                let pd_rows = [KvRow::plain(
+                    ctx.tr(StringKey::Diag_Label_ActivePowerSource).to_string(),
+                    self.usb_pd_label(ctx),
+                )];
+                Self::draw_kv_rows(canvas, pd_r.x, pd_r.y, pd_r.width, &pd_rows, ctx, None)?;
+            }
+        }
+
+        // 4. Live Battery Telemetry
+        canvas.fill_rounded_rect(l.telemetry_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
+        draw_section_header(
+            canvas,
+            DipRect::new(
+                l.telemetry_card.x + cp,
+                l.telemetry_card.y + cp,
+                inner_w,
+                HEADER_H,
+            ),
+            Some("Lucide.Activity"),
+            ctx.tr(StringKey::Battery_Live_Telemetry),
+            None,
+            None,
+            ctx,
+        )?;
+        let telemetry_rows = self.telemetry_rows(ctx);
+        Self::draw_kv_rows(
+            canvas,
+            l.telemetry_card.x + cp,
+            l.telemetry_rows_y,
+            inner_w,
+            &telemetry_rows,
+            ctx,
+            Some((&self.odometer, odom_now)),
+        )?;
+
+        // 5. Battery Health & Capacity
+        canvas.fill_rounded_rect(l.health_card, RadiiTokens::CARD, ctx.theme.card_bg)?;
+        draw_section_header(
+            canvas,
+            DipRect::new(l.health_card.x + cp, l.health_card.y + cp, inner_w, HEADER_H),
+            Some("Lucide.ShieldCheck"),
+            ctx.tr(StringKey::Battery_Health_And_Capacity),
+            None,
+            None,
+            ctx,
+        )?;
+        let health_rows = self.health_capacity_rows(ctx);
+        if !health_rows.is_empty() {
+            Self::draw_kv_rows(
+                canvas,
+                l.health_card.x + cp,
+                l.health_rows_y,
+                inner_w,
+                &health_rows,
+                ctx,
+                None,
+            )?;
+        }
+        if let Some(div_y) = l.health_divider_y {
+            canvas.fill_rect(
+                DipRect::new(l.health_card.x + cp, div_y, inner_w, 1.0),
+                ctx.theme.separator,
+            )?;
+        }
+        let lbl_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
+            TextWeight::Normal,
+            ctx.locale.code(),
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center)
+        .with_ellipsis(true);
+        canvas.draw_text(
+            ctx.tr(StringKey::Battery_Calibration_LastCalibrated),
+            DipRect::new(
+                l.cal_header.x,
+                l.cal_header.y,
+                (l.cal_header.width - 168.0).max(40.0),
+                l.cal_header.height,
+            ),
+            &lbl_fmt,
+            ctx.theme.text_secondary,
+            None,
+        )?;
+        let (cal_text, cal_color) = self.calibration_status_display(ctx);
+        let cal_fmt = TextFormatKey::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
             TextWeight::Medium,
             ctx.locale.code(),
         )
         .with_align(TextAlign::Trailing, VerticalAlign::Center)
         .with_ellipsis(true);
         canvas.draw_text(cal_text, l.cal_badge_rect, &cal_fmt, cal_color, None)?;
-        if let (Some(text_r), Some(cancel_r), Some(accept_r), Some(kind)) = (
-            l.cal_confirm_text_rect,
-            l.cal_confirm_cancel_rect,
-            l.cal_confirm_accept_rect,
-            self.pending_cal_confirm,
-        ) {
-            let msg = match kind {
-                PendingCalibrationConfirm::Start => ctx.tr(StringKey::Battery_Calibration_Confirm),
-                PendingCalibrationConfirm::Stop => {
-                    ctx.tr(StringKey::Battery_Calibration_ConfirmStop)
-                }
-            };
-            draw_wrapped_text(
-                canvas,
-                text_r,
-                msg,
-                TypographyTokens::FONT_SIZE_CAPTION,
-                TextWeight::Normal,
-                ctx.theme.text_secondary,
-                ctx,
-            )?;
-            let mut cancel_btn = Button::new(ctx.tr(StringKey::Cancel), ButtonVariant::Standard);
-            cancel_btn.automation_id = "Battery.CalibrationConfirmCancel".to_string();
-            cancel_btn.state = self.state_for("Battery.CalibrationConfirmCancel", true);
-            cancel_btn.draw(canvas, cancel_r, &ctx.theme, ctx.locale.code())?;
-            let mut accept_btn = match kind {
-                PendingCalibrationConfirm::Start => {
-                    Button::primary(ctx.tr(StringKey::Battery_Calibration_Start))
-                }
-                PendingCalibrationConfirm::Stop => {
-                    Button::subtle_danger(ctx.tr(StringKey::Battery_Calibration_Stop))
-                }
-            };
-            accept_btn.automation_id = "Battery.CalibrationConfirmAccept".to_string();
-            accept_btn.state = self.state_for("Battery.CalibrationConfirmAccept", true);
-            accept_btn.draw(canvas, accept_r, &ctx.theme, ctx.locale.code())?;
-        } else if let Some(br) = l.cal_btn_rect {
+        if let Some(br) = l.cal_btn_rect {
             match self.snapshot.calibration_action_state() {
                 CalibrationActionState::StartEnabled => {
                     let mut b = Button::primary(ctx.tr(StringKey::Battery_Calibration_Start));
@@ -1103,7 +1845,107 @@ impl NativeView for BatteryWindowView {
             }
         }
 
+        // 6. Battery Hardware Information (centralized CollapsibleSection, collapsed by default)
+        if let Some(hc) = l.hw_card {
+            canvas.fill_rounded_rect(hc, RadiiTokens::CARD, ctx.theme.card_bg)?;
+            let header_state = self.state_for(HW_INFO_TOGGLE_ID, true);
+            if header_state.pressed || header_state.hovered {
+                let highlight = if header_state.pressed {
+                    ctx.theme.button_second
+                } else {
+                    ctx.theme.button_hover
+                };
+                canvas.fill_rounded_rect(
+                    expander_header_band_rect(hc),
+                    RadiiTokens::CONTROL,
+                    highlight,
+                )?;
+            }
+            draw_section_header(
+                canvas,
+                DipRect::new(
+                    l.hw_header_rect.x,
+                    l.hw_header_rect.y,
+                    (l.hw_header_rect.width - 20.0).max(40.0),
+                    l.hw_header_rect.height,
+                ),
+                Some("Lucide.Info"),
+                ctx.tr(StringKey::Battery_Hardware_Information),
+                None,
+                None,
+                ctx,
+            )?;
+            l.hw_section.draw_chevron(
+                canvas,
+                DipRect::new(
+                    l.hw_header_rect.right() - 16.0,
+                    l.hw_header_rect.center_y() - 7.0,
+                    14.0,
+                    14.0,
+                ),
+                ctx.theme.text_secondary,
+                &self.motion,
+                NODE_HW_INFO_SECTION,
+            )?;
+
+            let section_inner = DipRect::new(
+                l.hw_header_rect.x,
+                l.hw_header_rect.y,
+                l.hw_header_rect.width,
+                (hc.bottom() - cp - l.hw_header_rect.y).max(0.0),
+            );
+            if let Some(body_clip) =
+                l.hw_section
+                    .body_clip_rect(section_inner, &self.motion, NODE_HW_INFO_SECTION)
+            {
+                let reveal_p = l
+                    .hw_section
+                    .reveal_progress(&self.motion, NODE_HW_INFO_SECTION);
+                let info_rows = self.info_rows(ctx, inner_w);
+                let state = CollapsibleSection::push_body_transition(canvas, body_clip, reveal_p);
+                Self::draw_kv_rows(
+                    canvas,
+                    l.hw_header_rect.x,
+                    body_clip.y,
+                    l.hw_header_rect.width,
+                    &info_rows,
+                    ctx,
+                    None,
+                )?;
+                CollapsibleSection::pop_body_transition(canvas, state);
+            }
+        }
+
         canvas.pop_clip();
+
+        let popup_p = self.popup_progress();
+        if self.show_battery_mode_row() && (self.battery_mode_dropdown.popup_open || popup_p > 0.001)
+        {
+            let items: Vec<String> = self
+                .battery_modes()
+                .map(|m| ctx.tr(power_mode_label_key(m)).to_string())
+                .collect();
+            let sel = self
+                .battery_modes()
+                .position(|m| m == self.snapshot.battery_default_mode)
+                .unwrap_or(0);
+            let popup = self
+                .last_battery_popup
+                .unwrap_or_else(|| self.battery_popup(&l));
+            popup.draw_animated(
+                canvas,
+                &ctx.theme,
+                ctx.locale.code(),
+                &items,
+                Some(sel),
+                if self.battery_mode_dropdown.popup_open {
+                    self.battery_popup_hovered
+                } else {
+                    None
+                },
+                popup_p,
+            )?;
+        }
         let mut sc = self.scroll;
         sc.viewport_height = l.scroll_viewport.height;
         sc.content_height = l.content_height;
@@ -1113,24 +1955,63 @@ impl NativeView for BatteryWindowView {
     fn cancel_pointer(&mut self) {
         self.hovered_id = None;
         self.pressed_id = None;
+        self.dragging_adapter = false;
+        self.adapter_slider.state.pressed = false;
+        self.adapter_slider.state.hovered = false;
+        self.dragging_usb = false;
+        self.usb_slider.state.pressed = false;
+        self.usb_slider.state.hovered = false;
     }
 
     fn on_hidden(&mut self) -> Vec<ViewAction> {
         self.cancel_pointer();
+        self.battery_mode_dropdown.popup_open = false;
+        self.battery_popup_hovered = None;
+        self.last_battery_popup = None;
         self.motion.clear_all();
         self.odometer.clear();
-        self.health_meter = BatteryMeterState::new(0x1201);
-        self.live_meter = BatteryMeterState::new(0x1202);
+        self.charge_meter = BatteryMeterState::new(NODE_CHARGE_METER);
         Vec::new()
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+        if self.dragging_usb && self.snapshot.can_change_usb_charging {
+            let now = std::time::Instant::now();
+            let prev = self.usb_slider.draft_value;
+            let next = self.usb_slider.drag_to_x(l.usb_track_rect, pt.x, now);
+            self.snapshot.usb_charging_cutoff_percent = next.round() as u8;
+            return next != prev;
+        }
+        if self.dragging_adapter && self.adapter_editable() {
+            let now = std::time::Instant::now();
+            let old = self.adapter_slider.draft_value;
+            return self
+                .adapter_slider
+                .drag_to_x(l.adapter_track_rect, pt.x, now)
+                != old;
+        }
+        if self.battery_mode_dropdown.popup_open {
+            let popup = self.battery_popup(&l);
+            let next_hov = popup.hit(pt);
+            if next_hov != self.battery_popup_hovered {
+                self.battery_popup_hovered = next_hov;
+                return true;
+            }
+            return false;
+        }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let next = frame
             .hit_control(pt)
             .filter(|c| c.is_enabled)
             .map(|c| c.automation_id.clone());
-        if next != self.hovered_id {
+        let hov_adapter = next.as_deref() == Some(ADAPTER_SLIDER_ID);
+        let hov_usb = next.as_deref() == Some(USB_SLIDER_ID);
+        let adapter_changed = self.adapter_slider.state.hovered != hov_adapter;
+        let usb_changed = self.usb_slider.state.hovered != hov_usb;
+        self.adapter_slider.state.hovered = hov_adapter;
+        self.usb_slider.state.hovered = hov_usb;
+        if next != self.hovered_id || adapter_changed || usb_changed {
             self.hovered_id = next;
             true
         } else {
@@ -1144,13 +2025,54 @@ impl NativeView for BatteryWindowView {
         button: MouseButton,
         ctx: &ViewContext,
     ) -> Vec<ViewAction> {
-        if button == MouseButton::Left {
-            let frame = self.build_frame(ctx, ctx.max_work_height_dip);
-            self.pressed_id = frame
-                .hit_control(pt)
-                .filter(|c| c.is_enabled)
-                .map(|c| c.automation_id.clone());
+        if button != MouseButton::Left {
+            return Vec::new();
         }
+        let now = std::time::Instant::now();
+        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+        if self.battery_mode_dropdown.popup_open {
+            let popup = self.battery_popup(&l);
+            self.last_battery_popup = Some(popup);
+            let mut actions = Vec::new();
+            if let Some(idx) = popup.hit(pt)
+                && let Some(mode) = self.battery_modes().nth(idx)
+                && mode != self.snapshot.battery_default_mode
+            {
+                actions.push(ViewAction::SetBatteryDefaultMode(mode));
+            }
+            let _ = self.dismiss_battery_popup(now);
+            return actions;
+        }
+        if self.show_usb_row()
+            && self.snapshot.can_change_usb_charging
+            && l.scroll_viewport.contains(pt)
+            && l.usb_track_rect.contains(pt)
+        {
+            self.dragging_usb = true;
+            self.pressed_id = Some(USB_SLIDER_ID.to_string());
+            self.usb_slider.state.pressed = true;
+            let next = self.usb_slider.drag_to_x(l.usb_track_rect, pt.x, now);
+            self.snapshot.usb_charging_cutoff_percent = next.round() as u8;
+            return Vec::new();
+        }
+        if self.show_adapter_row()
+            && self.adapter_editable()
+            && l.scroll_viewport.contains(pt)
+            && l.adapter_track_rect.contains(pt)
+        {
+            self.dragging_adapter = true;
+            self.pressed_id = Some(ADAPTER_SLIDER_ID.to_string());
+            self.adapter_slider.state.pressed = true;
+            let _ = self
+                .adapter_slider
+                .drag_to_x(l.adapter_track_rect, pt.x, now);
+            return Vec::new();
+        }
+        let frame = self.build_frame(ctx, ctx.max_work_height_dip);
+        self.pressed_id = frame
+            .hit_control(pt)
+            .filter(|c| c.is_enabled)
+            .map(|c| c.automation_id.clone());
         Vec::new()
     }
 
@@ -1164,6 +2086,36 @@ impl NativeView for BatteryWindowView {
         if button != MouseButton::Left {
             return Vec::new();
         }
+        if self.dragging_usb {
+            self.dragging_usb = false;
+            self.usb_slider.state.pressed = false;
+            if let Some(committed) = self.usb_slider.end_drag()
+                && self.snapshot.can_change_usb_charging
+            {
+                let pct = committed.round().clamp(0.0, 30.0) as u8;
+                self.snapshot.usb_charging_cutoff_percent = pct;
+                return vec![ViewAction::SetUsbChargingCutoff(pct)];
+            }
+            return Vec::new();
+        }
+        if self.dragging_adapter {
+            self.dragging_adapter = false;
+            self.adapter_slider.state.pressed = false;
+            let initial = self.adapter_slider.committed_value;
+            if let Some(val) = self.adapter_slider.end_drag()
+                && val != initial
+                && self.adapter_editable()
+            {
+                let max_idx = self
+                    .snapshot
+                    .adapter_limit_presets_watts
+                    .len()
+                    .saturating_sub(1);
+                let idx = (val.round() as usize).min(max_idx);
+                return vec![ViewAction::SetAdapterPowerLimitPreset(idx)];
+            }
+            return Vec::new();
+        }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         let Some(hit) = frame.hit_control(pt) else {
             return Vec::new();
@@ -1172,83 +2124,89 @@ impl NativeView for BatteryWindowView {
             return Vec::new();
         }
         match hit.automation_id.as_str() {
-            "BtnClose" => {
-                self.pending_cal_confirm = None;
-                vec![ViewAction::CloseWindow(WindowSurfaceId::Battery)]
+            "BtnClose" => vec![ViewAction::CloseWindow(WindowSurfaceId::Battery)],
+            CHARGE_LIMIT_SW_ID => {
+                let prev = self.snapshot.charge_limit_enabled;
+                let next = !prev;
+                self.snapshot.charge_limit_enabled = next;
+                self.motion.trigger_switch_progress(
+                    NODE_CHARGE_LIMIT_SW,
+                    prev,
+                    next,
+                    std::time::Instant::now(),
+                );
+                vec![ViewAction::SetBatteryChargeLimit(next)]
+            }
+            BATTERY_MODE_COMBO_ID if self.show_battery_mode_row() => {
+                let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+                self.last_battery_popup = Some(self.battery_popup(&l));
+                let next_open = !self.battery_mode_dropdown.popup_open;
+                self.battery_mode_dropdown.popup_open = next_open;
+                self.battery_popup_hovered = None;
+                self.motion.trigger_popup_open(
+                    NODE_BATTERY_MODE_POPUP,
+                    next_open,
+                    std::time::Instant::now(),
+                );
+                Vec::new()
+            }
+            HW_INFO_TOGGLE_ID => {
+                let next = !self.hw_info_section.expanded;
+                self.hw_info_section.animate_expanded(
+                    &mut self.motion,
+                    NODE_HW_INFO_SECTION,
+                    next,
+                    std::time::Instant::now(),
+                );
+                Vec::new()
             }
             ids::START_CALIBRATION
                 if self.snapshot.calibration_action_state()
                     == CalibrationActionState::StartEnabled =>
             {
-                // Require explicit confirmation before writing firmware calibration state.
-                self.pending_cal_confirm = Some(PendingCalibrationConfirm::Start);
-                Vec::new()
+                vec![ViewAction::StartBatteryCalibration]
             }
             ids::STOP_CALIBRATION
                 if self.snapshot.calibration_action_state()
                     == CalibrationActionState::CancelActive =>
             {
-                self.pending_cal_confirm = Some(PendingCalibrationConfirm::Stop);
-                Vec::new()
-            }
-            "Battery.CalibrationConfirmCancel" => {
-                self.pending_cal_confirm = None;
-                Vec::new()
-            }
-            "Battery.CalibrationConfirmAccept" => {
-                let kind = self.pending_cal_confirm.take();
-                match (kind, self.snapshot.calibration_action_state()) {
-                    (
-                        Some(PendingCalibrationConfirm::Start),
-                        CalibrationActionState::StartEnabled,
-                    ) => {
-                        // Never mutates `charge_limit_enabled`.
-                        vec![ViewAction::StartBatteryCalibration]
-                    }
-                    (
-                        Some(PendingCalibrationConfirm::Stop),
-                        CalibrationActionState::CancelActive,
-                    ) => {
-                        // Never mutates `charge_limit_enabled`.
-                        vec![ViewAction::StopBatteryCalibration]
-                    }
-                    _ => Vec::new(),
-                }
+                vec![ViewAction::StopBatteryCalibration]
             }
             _ => Vec::new(),
         }
     }
 
     fn handle_mouse_wheel(&mut self, pt: DipPoint, delta_notches: f32, ctx: &ViewContext) -> bool {
+        if self.dismiss_battery_popup(std::time::Instant::now()) {
+            return true;
+        }
         let frame = self.build_frame(ctx, ctx.max_work_height_dip);
         frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
-        if key == vk::ESCAPE {
-            if self.pending_cal_confirm.take().is_some() {
-                Vec::new()
-            } else {
-                vec![ViewAction::CloseWindow(WindowSurfaceId::Battery)]
-            }
-        } else {
-            Vec::new()
-        }
+    fn handle_key_down(&mut self, _key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+        Vec::new()
     }
 
     fn set_motion_allowed(&mut self, allowed: bool) {
         self.odometer.set_animations_allowed(allowed);
         self.motion.set_animations_allowed(allowed);
         if !allowed {
-            self.health_meter.clear(&mut self.motion);
-            self.live_meter.clear(&mut self.motion);
+            self.charge_meter.clear(&mut self.motion);
         }
     }
 
     fn poll_pending(&mut self, now: std::time::Instant) -> Vec<ViewAction> {
         let _ = self.odometer.tick(now);
         let _ = self.motion.tick(now);
+        if !self.battery_mode_dropdown.popup_open && self.popup_progress() <= 0.001 {
+            self.last_battery_popup = None;
+        }
         Vec::new()
+    }
+
+    fn has_resizing_motion(&self) -> bool {
+        self.motion.has_active_for_node(NODE_HW_INFO_SECTION)
     }
 
     fn next_deadline(&self) -> Option<std::time::Instant> {
@@ -1268,6 +2226,7 @@ impl NativeView for BatteryWindowView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::common::vk;
     use preysense_i18n::Locale;
     use preysense_ui::theme::ThemeTokens;
 
@@ -1326,8 +2285,7 @@ mod tests {
             CalibrationActionState::Hidden
         );
 
-        // On AC + bit 0x02 + Available enables Start and preserves charge_limit_enabled,
-        // and no editable charge-limit switch exists inside BatteryWindow.
+        // On AC + bit 0x02 + Available enables Start and preserves charge_limit_enabled.
         let mut v_ok = BatteryWindowView::new(BatterySnapshot {
             power_source: PowerSourceKind::Ac,
             signed_power_watts: Some(12.5),
@@ -1346,33 +2304,15 @@ mod tests {
                 .as_deref(),
             Some("+12.5 W")
         );
-        // First click opens inline confirmation (never writes hardware unconfirmed).
+        // Clicking Start Calibration emits StartBatteryCalibration (confirmed via modal in app host).
         let btn = f_ok.find_control(ids::START_CALIBRATION).unwrap().rect;
         let pt = DipPoint::new(btn.center_x(), btn.center_y());
         let _ = v_ok.handle_pointer_down(pt, MouseButton::Left, &ctx);
-        assert!(
-            v_ok.handle_pointer_up(pt, MouseButton::Left, &ctx)
-                .is_empty()
-        );
-
-        // Escape cancels confirmation without closing window.
-        assert!(v_ok.handle_key_down(vk::ESCAPE, &ctx).is_empty());
-        assert!(v_ok.pending_cal_confirm.is_none());
-
-        // Re-open confirmation and accept -> emits StartBatteryCalibration without mutating charge_limit_enabled.
-        let _ = v_ok.handle_pointer_down(pt, MouseButton::Left, &ctx);
-        let _ = v_ok.handle_pointer_up(pt, MouseButton::Left, &ctx);
-        let f_confirm = v_ok.build_frame(&ctx, 900.0);
-        let accept = f_confirm
-            .find_control("Battery.CalibrationConfirmAccept")
-            .expect("confirm accept button")
-            .rect;
-        let apt = DipPoint::new(accept.center_x(), accept.center_y());
-        let _ = v_ok.handle_pointer_down(apt, MouseButton::Left, &ctx);
         assert_eq!(
-            v_ok.handle_pointer_up(apt, MouseButton::Left, &ctx),
+            v_ok.handle_pointer_up(pt, MouseButton::Left, &ctx),
             vec![ViewAction::StartBatteryCalibration]
         );
+        assert!(v_ok.handle_key_down(vk::ESCAPE, &ctx).is_empty());
         assert!(v_ok.snapshot.charge_limit_enabled);
 
         // Live firmware state sync updates active calibration state without mutating charge_limit_enabled.
@@ -1391,42 +2331,126 @@ mod tests {
     }
 
     #[test]
-    fn battery_live_rows_include_state_charge_limit_derived_current_and_unit() {
+    fn six_section_order_no_duplicate_charge_limit_and_collapsible_hw_info() {
         let ctx = ViewContext::new(
             WindowSurfaceId::Battery,
             ThemeTokens::default(),
             Locale::EnUs,
         );
-        let view = BatteryWindowView::new(BatterySnapshot {
+        let mut view = BatteryWindowView::new(BatterySnapshot {
             has_battery: true,
-            charge_percent: Some(79),
+            charge_percent: Some(80),
             signed_power_watts: Some(16.83),
             power_source: PowerSourceKind::Ac,
             voltage_mv: Some(16_830),
             current_ma: None,
+            design_mwh: Some(76_320),
+            full_charge_mwh: Some(74_440),
+            remaining_mwh: Some(59_200),
+            cycle_count: Some(78),
             temperature_c: Some(30.0),
             temperature_unit: TemperatureUnit::Fahrenheit,
+            manufacturer: Some("SIMPLO".to_string()),
+            model: Some("AP24A7Q".to_string()),
+            chemistry: Some("Li-ion".to_string()),
+            cell_voltages_mv: vec![4241, 4243, 4243, 4245],
             charge_limit_enabled: true,
+            charge_limit_capability: RuntimeCapabilityState::Available,
+            adapter_limit_presets_watts: vec![180, 230, 330],
+            adapter_limit_active_watts: Some(230),
+            can_change_adapter_limit: true,
+            available_battery_modes: vec![PowerMode::Eco, PowerMode::Quiet, PowerMode::Balanced],
+            battery_default_mode: PowerMode::Eco,
+            function_list_flags: BATTERY_CALIBRATION_FUNCTION_BIT,
+            calibration_capability: RuntimeCapabilityState::Available,
             ..Default::default()
         });
-        let rows = view.live_rows(&ctx);
+        view.set_motion_allowed(false);
+
+        let telemetry = view.telemetry_rows(&ctx);
+        assert_eq!(telemetry.len(), 4);
         assert!(
-            rows.iter()
-                .any(|(k, v)| k == ctx.tr(StringKey::Battery_State)
-                    && v == ctx.tr(StringKey::Battery_Charging))
+            telemetry
+                .iter()
+                .any(|r| r.label == ctx.tr(StringKey::Battery_Current) && r.value == "1.00 A")
         );
         assert!(
-            rows.iter()
-                .any(|(k, v)| k == ctx.tr(StringKey::Battery_Current) && v == "1.00 A")
+            telemetry
+                .iter()
+                .any(|r| r.label == ctx.tr(StringKey::Diag_Label_BatteryTemp) && r.value.contains("86"))
         );
         assert!(
-            rows.iter()
-                .any(|(k, v)| k == ctx.tr(StringKey::Battery_Charge_Limit) && v == "80%")
+            !telemetry
+                .iter()
+                .any(|r| r.label == ctx.tr(StringKey::Battery_Charge_Limit))
         );
         assert!(
-            rows.iter()
-                .any(|(k, v)| k == ctx.tr(StringKey::Diag_Label_BatteryTemp) && v.contains("86"))
+            !telemetry
+                .iter()
+                .any(|r| r.label == ctx.tr(StringKey::Battery_Charge))
         );
+
+        let (_, l) = view.compute_layout(&ctx, 1200.0);
+        assert!(l.overview_card.y < l.mgmt_card.unwrap().y);
+        assert!(l.mgmt_card.unwrap().y < l.adapter_card.unwrap().y);
+        assert!(l.adapter_card.unwrap().y < l.telemetry_card.y);
+        assert!(l.telemetry_card.y < l.health_card.y);
+        assert!(l.health_card.y < l.hw_card.unwrap().y);
+
+        // Hardware Info starts collapsed with no InfoRow controls exposed.
+        let collapsed = view.build_frame(&ctx, 1200.0);
+        assert!(collapsed.find_control("Battery.InfoRow.0").is_none());
+        let toggle = collapsed.find_control(HW_INFO_TOGGLE_ID).unwrap().rect;
+        let pt = DipPoint::new(toggle.center_x(), toggle.center_y());
+        let _ = view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+        assert!(view.handle_pointer_up(pt, MouseButton::Left, &ctx).is_empty());
+
+        let expanded = view.build_frame(&ctx, 1200.0);
+        assert!(expanded.find_control("Battery.InfoRow.0").is_some());
+        assert!(expanded.content_height > collapsed.content_height);
+
+        // With animations enabled, toggling Hardware Info must report resizing motion
+        // so NativeViewWindow resizes the HWND on every MotionTick instead of clipping.
+        view.set_motion_allowed(true);
+        assert!(!view.has_resizing_motion());
+        let expanded_toggle = expanded.find_control(HW_INFO_TOGGLE_ID).unwrap().rect;
+        let tpt = DipPoint::new(expanded_toggle.center_x(), expanded_toggle.center_y());
+        let _ = view.handle_pointer_down(tpt, MouseButton::Left, &ctx);
+        let _ = view.handle_pointer_up(tpt, MouseButton::Left, &ctx);
+        assert!(view.has_resizing_motion());
+        let settled_at = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let _ = view.poll_pending(settled_at);
+        assert!(!view.has_resizing_motion());
+    }
+
+    #[test]
+    fn empty_adapter_card_omitted_and_usb_slider_syncs_without_adapter_presets() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Battery,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = BatteryWindowView::new(BatterySnapshot {
+            has_battery: true,
+            usb_charging_cutoff_percent: 20,
+            can_change_usb_charging: false,
+            adapter_limit_presets_watts: Vec::new(),
+            ..Default::default()
+        });
+        let (_, l) = view.compute_layout(&ctx, 1200.0);
+        assert!(l.adapter_card.is_none());
+        assert_eq!(view.usb_slider.draft_value, 20.0);
+        assert!(view.usb_slider.state.disabled);
+
+        view.set_snapshot(BatterySnapshot {
+            has_battery: true,
+            usb_charging_cutoff_percent: 30,
+            can_change_usb_charging: true,
+            adapter_limit_presets_watts: Vec::new(),
+            ..Default::default()
+        });
+        assert_eq!(view.usb_slider.draft_value, 30.0);
+        assert!(!view.usb_slider.state.disabled);
     }
 
     #[test]
@@ -1474,5 +2498,239 @@ mod tests {
             val_m.width,
             inner_w * 0.60
         );
+    }
+
+    #[test]
+    fn power_and_adapter_card_controls_and_usb_pd_disable() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Battery,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = BatteryWindowView::new(BatterySnapshot {
+            has_battery: true,
+            power_source: PowerSourceKind::Ac,
+            usb_c_pd_active: false,
+            charge_limit_enabled: false,
+            charge_limit_capability: RuntimeCapabilityState::Available,
+            usb_charging_cutoff_percent: 0,
+            can_change_usb_charging: true,
+            adapter_limit_presets_watts: vec![180, 230, 330],
+            adapter_limit_active_watts: Some(230),
+            can_change_adapter_limit: true,
+            available_battery_modes: vec![
+                PowerMode::Eco,
+                PowerMode::Quiet,
+                PowerMode::Balanced,
+                PowerMode::Performance,
+                PowerMode::Turbo,
+            ],
+            battery_default_mode: PowerMode::Eco,
+            ..Default::default()
+        });
+        let frame = view.build_frame(&ctx, 1200.0);
+        let charge_sw = frame.find_control(CHARGE_LIMIT_SW_ID).unwrap().rect;
+        let usb_slider = frame.find_control(USB_SLIDER_ID).unwrap();
+        assert!(usb_slider.is_enabled);
+        let mode_combo = frame.find_control(BATTERY_MODE_COMBO_ID).unwrap().rect;
+        let adapter_slider = frame.find_control(ADAPTER_SLIDER_ID).unwrap();
+        assert!(adapter_slider.is_enabled);
+        assert_eq!(adapter_slider.value.as_deref(), Some("230 W"));
+
+        // Toggling Charge Limit emits SetBatteryChargeLimit(true).
+        let pt = DipPoint::new(charge_sw.center_x(), charge_sw.center_y());
+        let _ = view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(pt, MouseButton::Left, &ctx),
+            vec![ViewAction::SetBatteryChargeLimit(true)]
+        );
+
+        // Opening the On-Battery Performance Mode dropdown excludes AC-only modes.
+        let cpt = DipPoint::new(mode_combo.center_x(), mode_combo.center_y());
+        let _ = view.handle_pointer_down(cpt, MouseButton::Left, &ctx);
+        let _ = view.handle_pointer_up(cpt, MouseButton::Left, &ctx);
+        let open_frame = view.build_frame(&ctx, 1200.0);
+        let items: Vec<_> = open_frame
+            .controls
+            .iter()
+            .filter(|c| {
+                c.automation_id.starts_with(BATTERY_MODE_COMBO_ID)
+                    && c.automation_id != BATTERY_MODE_COMBO_ID
+            })
+            .collect();
+        assert_eq!(items.len(), 3);
+        let quiet_pt = DipPoint::new(items[1].rect.center_x(), items[1].rect.center_y());
+        assert_eq!(
+            view.handle_pointer_down(quiet_pt, MouseButton::Left, &ctx),
+            vec![ViewAction::SetBatteryDefaultMode(PowerMode::Quiet)]
+        );
+        let _ = view.handle_pointer_up(quiet_pt, MouseButton::Left, &ctx);
+
+        // Dragging USB Power-Off Charging slider to right end emits SetUsbChargingCutoff(30).
+        let usb_r = usb_slider.rect;
+        let usb_start = DipPoint::new(usb_r.x + 12.0, usb_r.center_y());
+        let usb_end = DipPoint::new(usb_r.right() - 8.0, usb_r.center_y());
+        let _ = view.handle_pointer_down(usb_start, MouseButton::Left, &ctx);
+        let _ = view.handle_pointer_move(usb_end, &ctx);
+        assert_eq!(
+            view.handle_pointer_up(usb_end, MouseButton::Left, &ctx),
+            vec![ViewAction::SetUsbChargingCutoff(30)]
+        );
+
+        // While USB-C PD is active, AC Adapter Power Limit remains visible but disabled
+        // and Active Power Source shows negotiated PD wattage.
+        view.snapshot.usb_c_pd_active = true;
+        view.snapshot.usb_c_pd_watts = Some(100);
+        let pd_frame = view.build_frame(&ctx, 1200.0);
+        let pd_adapter = pd_frame.find_control(ADAPTER_SLIDER_ID).unwrap();
+        assert!(!pd_adapter.is_enabled);
+        assert_eq!(
+            pd_frame
+                .find_control("Battery.ActivePowerSource")
+                .unwrap()
+                .value
+                .as_deref(),
+            Some("USB-C (100 W)")
+        );
+    }
+
+    #[test]
+    #[ignore = "On-demand visual capture of Battery window into .artifacts/dev/battery-audit"]
+    fn capture_battery_window_audit_bitmaps() {
+        use crate::views::common::NativeViewWindow;
+        use preysense_platform::windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+        use preysense_platform::windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, SelectObject,
+        };
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+            GetClientRect, SendMessageW, WM_PRINTCLIENT,
+        };
+        use preysense_ui::window::BackdropMode;
+
+        let out_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.artifacts/dev/battery-audit");
+        std::fs::create_dir_all(&out_dir).expect("audit dir");
+        let label = std::env::var("BATTERY_AUDIT_LABEL").unwrap_or_else(|_| "capture".to_string());
+        let expand_hw = std::env::var("BATTERY_AUDIT_EXPAND_HW").is_ok_and(|v| v == "1");
+        let open_dd = std::env::var("BATTERY_AUDIT_OPEN_DROPDOWN").is_ok_and(|v| v == "1");
+        let charging = std::env::var("BATTERY_AUDIT_CHARGING").is_ok_and(|v| v == "1");
+        let theme = ThemeTokens::resolve_with_backdrop(
+            preysense_contracts::ApplicationTheme::Graphite,
+            None,
+            None,
+            false,
+            BackdropMode::Solid,
+        );
+        let mut ctx = ViewContext::new(WindowSurfaceId::Battery, theme, Locale::EnUs);
+        ctx.reduced_motion = true;
+        ctx.max_work_height_dip = 1100.0;
+        let mut view = BatteryWindowView::new(BatterySnapshot {
+            has_battery: true,
+            charge_percent: Some(80),
+            signed_power_watts: Some(if charging { 58.0 } else { 0.0 }),
+            power_source: PowerSourceKind::Ac,
+            usb_c_pd_active: false,
+            usb_c_pd_watts: None,
+            is_charging: Some(charging),
+            is_discharging: Some(false),
+            design_mwh: Some(76_320),
+            full_charge_mwh: Some(74_440),
+            remaining_mwh: Some(59_200),
+            cycle_count: Some(78),
+            voltage_mv: Some(16_764),
+            current_ma: Some(0),
+            temperature_c: Some(26.0),
+            temperature_unit: TemperatureUnit::Celsius,
+            manufacturer: Some("SIMPLO".to_string()),
+            model: Some("AP24A7Q".to_string()),
+            chemistry: Some("Li-ion".to_string()),
+            cell_voltages_mv: vec![4241, 4243, 4243, 4245],
+            charge_limit_enabled: true,
+            charge_limit_capability: RuntimeCapabilityState::Available,
+            usb_charging_cutoff_percent: 0,
+            can_change_usb_charging: true,
+            adapter_limit_presets_watts: vec![180, 230, 330],
+            adapter_limit_active_watts: Some(230),
+            can_change_adapter_limit: true,
+            available_battery_modes: vec![
+                PowerMode::Eco,
+                PowerMode::Quiet,
+                PowerMode::Balanced,
+                PowerMode::Performance,
+                PowerMode::Turbo,
+            ],
+            battery_default_mode: PowerMode::Eco,
+            function_list_flags: BATTERY_CALIBRATION_FUNCTION_BIT,
+            calibration_capability: RuntimeCapabilityState::Available,
+            calibration_active: false,
+            last_calibrated_text: None,
+            ..Default::default()
+        });
+        view.set_motion_allowed(false);
+        if expand_hw {
+            view.hw_info_section.expanded = true;
+        }
+        if open_dd {
+            view.battery_mode_dropdown.popup_open = true;
+        }
+        let mut win = NativeViewWindow::new(view, ctx);
+        assert!(win.show());
+        let hwnd = win.hwnd().expect("battery hwnd");
+        let mut cr = RECT::default();
+        // SAFETY: Valid owned HWND and stack RECT.
+        unsafe {
+            let _ = GetClientRect(hwnd, &mut cr);
+        }
+        let w = (cr.right - cr.left).max(1);
+        let h = (cr.bottom - cr.top).max(1);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = core::ptr::null_mut();
+        // SAFETY: Creates 32-bpp BGRA DIB, renders via WM_PRINTCLIENT, writes BMP, cleans up.
+        unsafe {
+            let hdc = CreateCompatibleDC(None);
+            let hbmp =
+                CreateDIBSection(Some(hdc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(hdc, hbmp.into());
+            let _ = SendMessageW(
+                hwnd,
+                WM_PRINTCLIENT,
+                Some(WPARAM(hdc.0 as usize)),
+                Some(LPARAM(4)),
+            );
+            let pixel_bytes = (w * h * 4) as usize;
+            let pixels = core::slice::from_raw_parts(bits as *const u8, pixel_bytes);
+            let file_size = (54 + pixel_bytes) as u32;
+            let mut bmp = Vec::with_capacity(file_size as usize);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&file_size.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&54u32.to_le_bytes());
+            bmp.extend_from_slice(&40u32.to_le_bytes());
+            bmp.extend_from_slice(&w.to_le_bytes());
+            bmp.extend_from_slice(&h.to_le_bytes());
+            bmp.extend_from_slice(&1u16.to_le_bytes());
+            bmp.extend_from_slice(&32u16.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+            bmp.extend_from_slice(&[0u8; 16]);
+            bmp.extend_from_slice(pixels);
+            std::fs::write(out_dir.join(format!("{label}.bmp")), &bmp).expect("write bmp");
+            let _ = SelectObject(hdc, old);
+            let _ = DeleteObject(hbmp.into());
+            let _ = DeleteDC(hdc);
+        }
+        win.close();
     }
 }
