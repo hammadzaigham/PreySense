@@ -5482,19 +5482,47 @@ impl AppRuntimeCore {
                     },
                     Ok(ControlWriteOutcome::Done),
                 ) if revision == self.cpu_thermal_limit_gen => {
-                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                        let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
-                            preysense_config::schema::CpuThermalLimitSettings {
-                                enabled: false,
-                                target_celsius: None,
-                                baseline: None,
-                                restore_pending: false,
-                            },
-                        );
-                        entry.enabled = enabled;
-                        entry.target_celsius = target_celsius;
-                        entry.restore_pending = false;
+                    let already_saved = self.store.read(|cfg| {
+                        cfg.profiles.cpu_thermal_limit.as_ref().is_some_and(|e| {
+                            e.enabled == enabled
+                                && e.target_celsius == target_celsius
+                                && !e.restore_pending
+                        })
                     });
+                    if !already_saved {
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
+                                preysense_config::schema::CpuThermalLimitSettings {
+                                    enabled: false,
+                                    target_celsius: None,
+                                    baseline: None,
+                                    restore_pending: false,
+                                },
+                            );
+                            entry.enabled = enabled;
+                            entry.target_celsius = target_celsius;
+                            entry.restore_pending = false;
+                        });
+                    }
+                    let saved_factory = self.store.read(|cfg| {
+                        cfg.profiles
+                            .cpu_thermal_limit
+                            .as_ref()
+                            .and_then(|s| s.baseline.as_ref())
+                            .filter(|b| !b.hardware_key.is_empty())
+                            .map(|b| (b.tj_max_celsius, b.offset_celsius))
+                    });
+                    if let Some(probe) = self.tuning_probe.thermal.as_mut() {
+                        let next_effective = if enabled {
+                            target_celsius.unwrap_or(probe.effective_celsius)
+                        } else {
+                            saved_factory
+                                .filter(|(tj, _)| *tj == probe.tj_max_celsius)
+                                .map(|(tj, off)| tj - off)
+                                .unwrap_or(probe.factory_celsius)
+                        };
+                        probe.effective_celsius = next_effective;
+                    }
                     self.request_tuning_probe();
                     self.sync_open_thermal_limit_snapshots();
                 }
@@ -5974,6 +6002,7 @@ impl AppRuntimeCore {
                     Overrides::from_mode(cfg.profiles.mode(mode_config_key(self.state.active_mode)))
                 });
                 self.apply_tuning_values(self.state.active_mode, saved);
+                self.reapply_saved_cpu_thermal_limit();
             }
             self.apply_auto_refresh_rate_for_source(live_source);
         }

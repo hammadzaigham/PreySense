@@ -14,6 +14,74 @@ impl AppRuntimeCore {
             .store
             .read(|cfg| Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode))));
         self.apply_tuning_values(mode, saved);
+        self.reapply_saved_cpu_thermal_limit();
+    }
+
+    /// Re-applies the user's set-and-forget PROCHOT override after mode switches
+    /// (Acer firmware can reset `MSR 0x1A2` to factory on mode transitions).
+    /// No-ops cleanly on the hardware worker if the target is already active.
+    pub(super) fn reapply_saved_cpu_thermal_limit(&mut self) {
+        if self.simulate_mode {
+            return;
+        }
+        let Some((target, baseline)) = self.store.read(|cfg| {
+            let s = cfg.profiles.cpu_thermal_limit.as_ref()?;
+            if !s.enabled {
+                return None;
+            }
+            let target = u8::try_from(s.target_celsius?).ok()?;
+            let baseline = s.baseline.as_ref().map(|b| {
+                preysense_core::hardware_runtime::PersistedProchotBaseline {
+                    hardware_key: b.hardware_key.clone(),
+                    tj_max_celsius: b.tj_max_celsius,
+                    offset_celsius: b.offset_celsius,
+                }
+            });
+            Some((target, baseline))
+        }) else {
+            return;
+        };
+        let revision = self.cpu_thermal_limit_gen;
+        let id = RequestId(self.next_request_id);
+        self.next_request_id = self.next_request_id.wrapping_add(1);
+        let HardwareBackendSlot::Production {
+            runtime,
+            events,
+            identity_loaded,
+        } = &mut self.backend
+        else {
+            return;
+        };
+        HardwareBackendSlot::ensure_production_identity(
+            &self.store,
+            runtime,
+            events,
+            identity_loaded,
+        );
+        self.battery_write_rx.push(runtime.transaction(move |rt| {
+            let outcome = rt
+                .reapply_cpu_thermal_limit_with_baseline(
+                    id,
+                    rt.coordinator().state().generation,
+                    target,
+                    baseline.as_ref(),
+                )
+                .outcome;
+            let res = if matches!(outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                Ok(ControlWriteOutcome::Done)
+            } else {
+                Err(format!("{outcome:?}"))
+            };
+            (
+                BatteryWriteKind::CpuThermalLimit {
+                    enabled: true,
+                    target_celsius: Some(i32::from(target)),
+                    reset: false,
+                    revision,
+                },
+                res,
+            )
+        }));
     }
 
     pub(super) fn apply_tuning_values(&mut self, mode: PowerMode, saved: Overrides) {

@@ -285,7 +285,8 @@ fn restore(
     let usb_c_pd_active = usb_c_pd.is_some_and(|(active, _)| active);
     let source = effective_mode_power_source(raw_source, usb_c_pd_active);
     let backend = rt.coordinator_mut().backend_mut();
-    let mut mode = backend.read_power_mode().ok();
+    let mut mode_res = backend.read_power_mode();
+    let mut mode = mode_res.as_ref().ok().copied();
     let mut modes = backend.probe_supported_power_modes();
     // A provider still starting at logon can miss the first read. Retry discovery
     // once on the hardware owner before selecting a profile or writing a mode.
@@ -295,12 +296,19 @@ fn restore(
         && (mode.is_none() || modes.is_empty())
     {
         std::thread::sleep(MODE_SETTLE);
-        mode = backend.read_power_mode().ok();
+        mode_res = backend.read_power_mode();
+        mode = mode_res.as_ref().ok().copied();
         if modes.is_empty() {
             modes = backend.probe_supported_power_modes();
         }
         if mode.is_none() || modes.is_empty() {
-            failures.push("power mode discovery unavailable after retry".into());
+            let detail = match &mode_res {
+                Err(err) => format!("mode read: {}", compact_log_reason(&err.to_string())),
+                Ok(_) => "supported modes empty".to_owned(),
+            };
+            failures.push(format!(
+                "power mode discovery unavailable after retry ({detail})"
+            ));
         }
     }
     rt.coordinator_mut().sync_power_mode(mode);

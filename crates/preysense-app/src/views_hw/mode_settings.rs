@@ -886,10 +886,14 @@ impl ModeSettingsView {
             .max(status.minimum_celsius);
         self.thermal_slider.min = f64::from(status.minimum_celsius);
         self.thermal_slider.max = f64::from(max_c);
-        self.thermal_limit_editor.apply_status(status);
-        self.thermal_slider.set_value_from_code(f64::from(
-            self.thermal_limit_editor.ui_state().draft_target_c,
-        ));
+        let dragging = self.thermal_slider.debounce.is_drag_active();
+        self.thermal_limit_editor
+            .apply_status_preserving_draft(status, dragging);
+        if !dragging {
+            self.thermal_slider.set_value_from_code(f64::from(
+                self.thermal_limit_editor.ui_state().draft_target_c,
+            ));
+        }
     }
 
     #[cfg(test)]

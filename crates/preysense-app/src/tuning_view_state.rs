@@ -128,6 +128,34 @@ impl CpuThermalLimitEditor {
         *self = Self::new(status);
     }
 
+    /// Refreshes backend status without wiping an active unsaved draft when a
+    /// background probe arrives before the user saves or resets.
+    pub fn apply_status_preserving_draft(
+        &mut self,
+        status: CpuThermalLimitStatus,
+        is_dragging: bool,
+    ) {
+        let max_c = status
+            .tj_max_celsius
+            .unwrap_or(PROCHOT_FALLBACK_MAX_CELSIUS)
+            .max(status.minimum_celsius);
+        let incoming_target = status
+            .target_celsius
+            .or(status.factory_celsius)
+            .unwrap_or(PROCHOT_MIN_CELSIUS)
+            .clamp(status.minimum_celsius, max_c);
+        let has_edit = is_dragging || self.has_draft();
+        let confirmed_draft = self.toggle_checked == status.enabled
+            && self.draft_target_c == incoming_target;
+        if !has_edit || confirmed_draft || !status.can_write {
+            *self = Self::new(status);
+            return;
+        }
+        self.status = status;
+        self.initial_target_c = incoming_target;
+        self.draft_target_c = self.draft_target_c.clamp(status.minimum_celsius, max_c);
+    }
+
     pub fn revert_failed_disable(&mut self) {
         if self.status.enabled {
             self.toggle_checked = true;
@@ -183,6 +211,36 @@ mod tests {
         assert!(!editor.ui_state().details_expanded);
         editor.revert_failed_disable();
         assert!(editor.ui_state().toggle_checked);
+
+        // Background probe reporting factory 90 C must not wipe an unsaved 97 C draft.
+        let stock_90 = CpuThermalLimitStatus {
+            can_write: true,
+            enabled: false,
+            tj_max_celsius: Some(105),
+            factory_celsius: Some(90),
+            target_celsius: Some(90),
+            minimum_celsius: 70,
+            requires_reset: false,
+        };
+        let mut draft_editor = CpuThermalLimitEditor::new(stock_90);
+        draft_editor.set_target_draft(97);
+        draft_editor.set_toggle(true);
+        assert!(draft_editor.ui_state().save_enabled);
+        draft_editor.apply_status_preserving_draft(stock_90, false);
+        assert_eq!(draft_editor.ui_state().draft_target_c, 97);
+        assert!(draft_editor.ui_state().save_enabled);
+
+        // Once the saved 97 C readback arrives, the draft clears and Save disables.
+        let applied_97 = CpuThermalLimitStatus {
+            enabled: true,
+            target_celsius: Some(97),
+            requires_reset: true,
+            ..stock_90
+        };
+        draft_editor.apply_status_preserving_draft(applied_97, false);
+        assert_eq!(draft_editor.ui_state().draft_target_c, 97);
+        assert!(!draft_editor.ui_state().save_enabled);
+        assert!(draft_editor.ui_state().reset_enabled);
     }
 
     #[test]
