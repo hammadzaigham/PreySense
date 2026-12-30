@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 
+use preysense_lighting::SharedKeyPressFeed;
 use preysense_lighting::transports::{OemUsbKeyboardFamily, OemUsbLightingProtocol};
 use preysense_platform::win32::{from_utf16_bytes_lossy, from_wide_null, to_wide_null};
 use preysense_platform::windows::Win32::Devices::DeviceAndDriverInstallation::{
@@ -542,6 +543,7 @@ pub struct BuiltInKeyboardWatcher<
 > {
     monitor: Arc<KeyboardActivityMonitor<C>>,
     transport: T,
+    lighting: Option<Arc<SharedKeyPressFeed>>,
     state: Mutex<WatcherState>,
 }
 
@@ -562,7 +564,9 @@ impl<C: InputClock> BuiltInKeyboardWatcher<C, Win32RawInputTransport> {
     /// Creates a lazy watcher backed by [`Win32RawInputTransport`].
     /// Does not register OS hooks or windows until [`Self::initialize`] is called.
     pub fn new(monitor: Arc<KeyboardActivityMonitor<C>>) -> Self {
-        Self::with_transport(monitor, Win32RawInputTransport)
+        let mut watcher = Self::with_transport(monitor, Win32RawInputTransport);
+        watcher.lighting = Some(Arc::clone(crate::tray_host::shared_key_press_feed()));
+        watcher
     }
 }
 
@@ -572,6 +576,7 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
         Self {
             monitor,
             transport,
+            lighting: None,
             state: Mutex::new(WatcherState::default()),
         }
     }
@@ -642,6 +647,9 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
             };
             self.monitor.set_built_in_wake_isolation_active(false);
             if was_registered {
+                if let Some(feed) = &self.lighting {
+                    feed.set_raw_input_registered(false);
+                }
                 self.transport.unregister_keyboard_sink();
             }
             return Err(err);
@@ -653,6 +661,9 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
                 true
             } else {
                 st.registered = true;
+                if let Some(feed) = &self.lighting {
+                    feed.set_raw_input_registered(true);
+                }
                 false
             }
         };
@@ -715,6 +726,16 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
         }
         let is_key_down = (raw.flags as u32 & RI_KEY_BREAK) == 0;
         let extended = (raw.flags as u32 & RI_KEY_E0) != 0;
+        // Lighting reacts to physical keyboards independently of built-in
+        // wake isolation and the user's backlight timeout setting.
+        if let Some(feed) = &self.lighting {
+            feed.push_raw_key(
+                raw.make_code.into(),
+                extended,
+                raw.vkey.into(),
+                !is_key_down,
+            );
+        }
         let built_in = self.is_built_in_keyboard_device(raw.device_handle);
         if self.is_disposed() {
             return None;
@@ -757,6 +778,10 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.disposed || !st.registered {
                 return false;
+            }
+            if let Some(feed) = &self.lighting {
+                // A detached keyboard may never send its last break.
+                feed.reset_held_keys();
             }
             st.cache_generation = st.cache_generation.wrapping_add(1);
             st.device_built_in_cache.clear();
@@ -806,6 +831,9 @@ impl<C: InputClock, T: RawInputTransport> BuiltInKeyboardWatcher<C, T> {
         };
         self.monitor.set_built_in_wake_isolation_active(false);
         if was_registered {
+            if let Some(feed) = &self.lighting {
+                feed.set_raw_input_registered(false);
+            }
             self.transport.unregister_keyboard_sink();
         }
     }
@@ -1047,6 +1075,144 @@ mod tests {
             Some(r"\\?\HID#VID_9999&PID_0005#0#{guid}"),
             Some(&null_policy_internal)
         ));
+    }
+
+    #[test]
+    fn tray_raw_input_reaches_reactive_lighting_without_hook_delivery() {
+        exercise_tray_lighting(|_| {});
+    }
+
+    #[test]
+    #[ignore = "Requires an interactive desktop and temporarily activates the simulated Dashboard"]
+    fn typing_lighting_across_dashboard_focus_changes() {
+        use crate::app_host::{AppHostOptions, AppRuntimeCore};
+        use crate::services::simulator::SimulatorScenario;
+        use crate::window_specs::WindowSurfaceId;
+        use preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+            SW_MINIMIZE, ShowWindow,
+        };
+        use preysense_ui::window::{bring_window_to_foreground, is_window_minimized};
+
+        let dir = std::env::temp_dir().join(format!("preysense-focus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut core = AppRuntimeCore::open(&AppHostOptions {
+            start_minimized: true,
+            simulate: Some(SimulatorScenario::Phn16s71),
+            config_path: dir.join("preysense.json"),
+            log_dir: Some(dir.clone()),
+        })
+        .unwrap();
+        core.show_dashboard();
+        let hwnd = core.hwnd_for_surface(WindowSurfaceId::Dashboard).unwrap();
+        // SAFETY: Only change keyboard focus on the test thread's dashboard.
+        exercise_tray_lighting(|state| unsafe {
+            match state {
+                0 | 3 => {
+                    bring_window_to_foreground(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
+                1 => {
+                    let _ = SetFocus(None);
+                }
+                _ => {
+                    let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                }
+            }
+            assert_eq!(
+                GetFocus() == hwnd,
+                matches!(state, 0 | 3),
+                "focus state {state}"
+            );
+            assert_eq!(is_window_minimized(hwnd), state == 2);
+        });
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn exercise_tray_lighting(mut change_focus: impl FnMut(usize)) {
+        use crate::tray_host::{TrayHost, TrayHostConfig};
+        use preysense_lighting::{
+            EffectRegistry, KeyMap, PreySenseKeyPressSource, UnifiedLightingEngine,
+        };
+        use preysense_platform::windows::Win32::Foundation::{LPARAM, WPARAM};
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        let mut tray = TrayHost::create(TrayHostConfig {
+            install_keyboard_hook: false,
+            ..Default::default()
+        })
+        .expect("tray window");
+        let transport = FakeTransport::default();
+        for (handle, flags) in [(100, 0), (101, RI_KEY_BREAK as u16)] {
+            transport.0.lock().unwrap().inputs.insert(
+                handle,
+                RawKeyboardInput {
+                    device_handle: 1,
+                    is_keyboard: true,
+                    make_code: 0x1e,
+                    flags,
+                    vkey: 0x41,
+                },
+            );
+        }
+        let monitor = Arc::new(KeyboardActivityMonitor::new(Win32InputClock));
+        let feed = Arc::new(SharedKeyPressFeed::new());
+        let mut watcher = BuiltInKeyboardWatcher::with_transport(monitor, transport);
+        watcher.lighting = Some(Arc::clone(&feed));
+        let watcher = Arc::new(watcher);
+        feed.set_active(true);
+        watcher.initialize(tray.wake_handle_raw()).unwrap();
+        let handler = Arc::clone(&watcher);
+        tray.set_raw_input_handler(Some(Arc::new(move |msg, param| {
+            handler.handle_window_message(msg, param)
+        })));
+        let mut engine = UnifiedLightingEngine::new();
+        engine.set_key_source_factory(PreySenseKeyPressSource::lazy_factory(Some(Arc::clone(
+            &feed,
+        ))));
+        engine.set_effect(EffectRegistry::create("reactive").unwrap());
+        engine.settings_mut().auto_color = true;
+        engine.start();
+        engine.step_once(0.01);
+        let cell = KeyMap::find("A").unwrap().cell;
+        let resting = engine.latest_frame().get(cell);
+        assert!(feed.has_consumer());
+        for (state, code) in [0, 1, 1, 0].into_iter().enumerate() {
+            change_focus(state);
+            let send = |packet| {
+                // SAFETY: The tray lives on this thread. Only the fake transport reads packet IDs.
+                unsafe {
+                    SendMessageW(
+                        tray.hwnd(),
+                        WM_INPUT,
+                        Some(WPARAM(code)),
+                        Some(LPARAM(packet)),
+                    )
+                };
+            };
+            send(100);
+            engine.step_once(0.01);
+            assert_ne!(
+                engine.latest_frame().get(cell),
+                resting,
+                "WM_INPUT code {code}"
+            );
+            assert!(!feed.push_hook_key(0x1e, false, 0x41, true, false));
+            assert!(!feed.push_hook_key(0x1e, false, 0x41, false, false));
+            engine.step_once(1.0);
+            send(100); // Held key auto-repeat
+            engine.step_once(0.01);
+            assert_eq!(engine.latest_frame().get(cell), resting);
+            send(101);
+            engine.step_once(0.01);
+        }
+        watcher.transport().0.lock().unwrap().fail_register = true;
+        assert!(watcher.recover_after_wake(tray.wake_handle_raw()).is_err());
+        assert!(!feed.push_hook_key(0x1e, false, 0x41, false, true));
+        assert!(feed.push_hook_key(0x1e, false, 0x41, false, false));
+        engine.step_once(0.01);
+        assert_ne!(engine.latest_frame().get(cell), resting);
     }
 
     #[test]

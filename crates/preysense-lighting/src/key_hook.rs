@@ -45,6 +45,7 @@ pub const KEY_EVENT_RING_CAPACITY: usize = 256;
 const RING_MASK: usize = KEY_EVENT_RING_CAPACITY - 1;
 const BIT_EXTENDED: u64 = 1u64 << 48;
 const BIT_UP: u64 = 1u64 << 49;
+const BIT_RESET_HELD: u64 = 1u64 << 50;
 
 /// Errors returned while installing the low-level reactive keyboard hook.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -96,6 +97,7 @@ pub struct KeyEventRing {
     head: AtomicUsize,
     tail: AtomicUsize,
     dropped: AtomicU64,
+    reset_before_next: AtomicBool,
 }
 
 impl fmt::Debug for KeyEventRing {
@@ -121,6 +123,7 @@ impl KeyEventRing {
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
             dropped: AtomicU64::new(0),
+            reset_before_next: AtomicBool::new(false),
         }
     }
 
@@ -131,15 +134,26 @@ impl KeyEventRing {
         let tail = self.tail.load(Ordering::Acquire);
         if head.wrapping_sub(tail) >= KEY_EVENT_RING_CAPACITY {
             self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.reset_before_next.store(true, Ordering::Release);
             return false;
         }
-        self.slots[head & RING_MASK].store(event.pack(), Ordering::Relaxed);
+        // A lost break must not leave a key held. Reset at the discontinuity,
+        // after any earlier makes that are still waiting in the queue.
+        let mut packed = event.pack();
+        if self.reset_before_next.swap(false, Ordering::AcqRel) {
+            packed |= BIT_RESET_HELD;
+        }
+        self.slots[head & RING_MASK].store(packed, Ordering::Relaxed);
         self.head.store(head.wrapping_add(1), Ordering::Release);
         true
     }
 
     /// Dequeues the oldest event, if any.
     pub fn try_pop(&self) -> Option<KeyHookEvent> {
+        self.pop_packed().map(KeyHookEvent::unpack)
+    }
+
+    fn pop_packed(&self) -> Option<u64> {
         let tail = self.tail.load(Ordering::Relaxed);
         let head = self.head.load(Ordering::Acquire);
         if tail == head {
@@ -147,7 +161,7 @@ impl KeyEventRing {
         }
         let raw = self.slots[tail & RING_MASK].load(Ordering::Relaxed);
         self.tail.store(tail.wrapping_add(1), Ordering::Release);
-        Some(KeyHookEvent::unpack(raw))
+        Some(raw)
     }
 
     pub fn len(&self) -> usize {
@@ -171,6 +185,13 @@ impl KeyEventRing {
         self.head.store(0, Ordering::Release);
         self.tail.store(0, Ordering::Release);
         self.dropped.store(0, Ordering::Release);
+        self.reset_before_next.store(false, Ordering::Release);
+    }
+
+    // Consumer-side detach/attach can race the producer. Never rewind its head.
+    fn discard_pending(&self) {
+        self.tail
+            .store(self.head.load(Ordering::Acquire), Ordering::Release);
     }
 }
 
@@ -216,10 +237,13 @@ impl KeyPressDecoder {
     pub fn drain_ring(&mut self, ring: &KeyEventRing, out: &mut Vec<usize>) {
         // Bound a drain even if the producer refills the ring continuously.
         for _ in 0..ring.len() {
-            let Some(event) = ring.try_pop() else {
+            let Some(raw) = ring.pop_packed() else {
                 break;
             };
-            if let Some(cell) = self.process(event) {
+            if raw & BIT_RESET_HELD != 0 {
+                self.reset();
+            }
+            if let Some(cell) = self.process(KeyHookEvent::unpack(raw)) {
                 out.push(cell);
             }
         }
@@ -236,6 +260,8 @@ impl KeyPressDecoder {
 #[derive(Debug)]
 pub struct SharedKeyPressFeed {
     active: AtomicBool,
+    raw_input: AtomicBool,
+    publishing: AtomicBool,
     producer_present: AtomicBool,
     consumers: AtomicUsize,
     ring: KeyEventRing,
@@ -251,6 +277,8 @@ impl SharedKeyPressFeed {
     pub const fn new() -> Self {
         Self {
             active: AtomicBool::new(false),
+            raw_input: AtomicBool::new(false),
+            publishing: AtomicBool::new(false),
             producer_present: AtomicBool::new(false),
             consumers: AtomicUsize::new(0),
             ring: KeyEventRing::new(),
@@ -260,8 +288,8 @@ impl SharedKeyPressFeed {
     pub fn set_active(&self, active: bool) {
         self.active.store(active, Ordering::Release);
         self.producer_present.store(active, Ordering::Release);
-        if !active {
-            self.ring.clear();
+        if !active && !self.raw_input.load(Ordering::Acquire) {
+            self.reset_held_keys();
         }
     }
 
@@ -275,7 +303,7 @@ impl SharedKeyPressFeed {
         self.producer_present.store(present, Ordering::Release);
         if !present {
             self.active.store(false, Ordering::Release);
-            self.ring.clear();
+            self.reset_held_keys();
         }
     }
 
@@ -285,7 +313,7 @@ impl SharedKeyPressFeed {
 
     /// True when a supplied feed should be reused instead of starting `WindowsKeyHook`.
     pub fn should_reuse_as_external_source(&self) -> bool {
-        self.is_active() || self.is_producer_present()
+        self.raw_input.load(Ordering::Acquire) || self.is_active() || self.is_producer_present()
     }
 
     pub fn has_consumer(&self) -> bool {
@@ -294,7 +322,7 @@ impl SharedKeyPressFeed {
 
     /// Drops queued events, then accepts subsequent hook keys until [`Self::end_consumer`].
     pub fn begin_consumer(&self) {
-        self.ring.clear();
+        self.ring.discard_pending();
         self.consumers.fetch_add(1, Ordering::AcqRel);
     }
 
@@ -305,7 +333,7 @@ impl SharedKeyPressFeed {
                 Some(count.saturating_sub(1))
             });
         if !self.has_consumer() {
-            self.ring.clear();
+            self.ring.discard_pending();
         }
     }
 
@@ -330,19 +358,49 @@ impl SharedKeyPressFeed {
         is_up: bool,
         injected: bool,
     ) -> bool {
-        if injected
-            || !self.is_active()
-            || !self.has_consumer()
-            || scan_code == ALTGR_FAKE_CTRL_SCAN_CODE
+        if injected || !self.is_active() {
+            return false;
+        }
+        self.publish(false, scan_code, extended, vk_code, is_up)
+    }
+
+    /// Prefer the registered Raw Input sink in every focus state. The hook is
+    /// the fallback when registration fails, never a second copy of a key.
+    pub fn set_raw_input_registered(&self, registered: bool) {
+        self.raw_input.store(registered, Ordering::Release);
+        self.reset_held_keys();
+    }
+
+    pub fn reset_held_keys(&self) {
+        self.ring.reset_before_next.store(true, Ordering::Release);
+    }
+
+    pub fn push_raw_key(&self, scan_code: u32, extended: bool, vk_code: u32, is_up: bool) -> bool {
+        self.publish(true, scan_code, extended, vk_code, is_up)
+    }
+
+    fn publish(&self, raw: bool, scan: u32, extended: bool, vk_code: u32, is_up: bool) -> bool {
+        if !self.has_consumer()
+            || scan == ALTGR_FAKE_CTRL_SCAN_CODE
+            || self.raw_input.load(Ordering::Acquire) != raw
         {
             return false;
         }
-        self.ring.try_push(KeyHookEvent {
-            scan_code: (scan_code & 0xFFFF) as u16,
-            vk_code,
-            extended,
-            is_up,
-        })
+        // The UI and hook threads may briefly overlap at registration or
+        // recovery. Keep the ring single-writer without waiting in either.
+        if self.publishing.swap(true, Ordering::Acquire) {
+            self.ring.reset_before_next.store(true, Ordering::Release);
+            return false;
+        }
+        let pushed = self.raw_input.load(Ordering::Acquire) == raw
+            && self.ring.try_push(KeyHookEvent {
+                scan_code: (scan & 0xFFFF) as u16,
+                vk_code,
+                extended,
+                is_up,
+            });
+        self.publishing.store(false, Ordering::Release);
+        pushed
     }
 
     pub fn dropped_count(&self) -> u64 {
@@ -354,7 +412,8 @@ impl SharedKeyPressFeed {
     }
 
     pub fn clear(&self) {
-        self.ring.clear();
+        self.ring.discard_pending();
+        self.reset_held_keys();
     }
 }
 
@@ -935,6 +994,42 @@ mod tests {
         assert!(feed.has_consumer());
         drop(source);
         assert!(!feed.has_consumer());
+    }
+
+    #[test]
+    fn raw_input_owns_presses_until_unregister_and_recovers_missing_breaks() {
+        let feed = Arc::new(SharedKeyPressFeed::new());
+        feed.set_active(true);
+        feed.set_raw_input_registered(true);
+        let mut source = PreySenseKeyPressSource::open(Some(Arc::clone(&feed))).unwrap();
+        let mut out = Vec::new();
+        let w = KeyMap::find("W").unwrap().cell;
+        for _ in 0..2 {
+            for up in [false, false, true] {
+                assert!(feed.push_raw_key(0x11, false, 0x57, up));
+            }
+            // A full, delayed copy from the hook cannot create a duplicate.
+            for up in [false, true] {
+                assert!(!feed.push_hook_key(0x11, false, 0x57, up, false));
+            }
+        }
+        source.drain_presses(&mut out);
+        assert_eq!(out, [w, w]);
+        out.clear();
+        for _ in 0..KEY_EVENT_RING_CAPACITY {
+            assert!(feed.push_raw_key(0x11, false, 0x57, false));
+        }
+        assert!(!feed.push_raw_key(0x11, false, 0x57, true));
+        source.drain_presses(&mut out);
+        assert_eq!(out, [w]);
+        assert!(feed.push_raw_key(0x11, false, 0x57, false));
+        feed.reset_held_keys();
+        assert!(feed.push_raw_key(0x11, false, 0x57, false));
+        feed.set_raw_input_registered(false);
+        assert!(!feed.push_raw_key(0x11, false, 0x57, false));
+        assert!(feed.push_hook_key(0x11, false, 0x57, false, false));
+        source.drain_presses(&mut out);
+        assert_eq!(out, [w, w, w, w]);
     }
 
     #[test]
