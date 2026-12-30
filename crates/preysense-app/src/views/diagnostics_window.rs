@@ -1480,12 +1480,6 @@ impl NativeView for DiagnosticsWindowView {
         let (_, l) =
             self.compute_layout(ctx, frame.window_size.height.min(ctx.max_work_height_dip));
         let cp = SpacingTokens::CARD_PADDING;
-        // Paint an opaque shell backdrop so windows behind Diagnostics never bleed through.
-        let shell_bg = ctx.theme.window_shell_bg.with_alpha(255);
-        canvas.fill_rect(
-            DipRect::new(0.0, 0.0, frame.window_size.width, frame.window_size.height),
-            shell_bg,
-        )?;
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
@@ -1756,18 +1750,6 @@ impl NativeView for DiagnosticsWindowView {
                 0x4301,
             )?;
         }
-
-        // Clear the entire footer region opaquely so scrolled content never shows behind it.
-        let footer_band_y = l.scroll_viewport.bottom();
-        canvas.fill_rect(
-            DipRect::new(
-                0.0,
-                footer_band_y,
-                frame.window_size.width,
-                (frame.window_size.height - footer_band_y).max(0.0),
-            ),
-            shell_bg,
-        )?;
 
         // Footer: single full-width Generate Report action (generates and opens save dialog).
         let mut run_btn = Button::primary(ctx.tr(StringKey::Generate_Report));

@@ -1550,13 +1550,6 @@ impl NativeView for BatteryWindowView {
         let inner_w = (l.overview_card.width - cp * 2.0).max(0.0);
         let odom_now = std::time::Instant::now();
 
-        // Paint an opaque shell backdrop so windows behind Battery never tint cards inconsistently.
-        let shell_bg = ctx.theme.window_shell_bg.with_alpha(255);
-        canvas.fill_rect(
-            DipRect::new(0.0, 0.0, frame.window_size.width, frame.window_size.height),
-            shell_bg,
-        )?;
-
         draw_title_bar(
             canvas,
             frame.title_bar_rect,
