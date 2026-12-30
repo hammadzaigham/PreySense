@@ -1,41 +1,116 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 220" width="430" height="220" role="img" aria-labelledby="cpu-title cpu-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 462" width="520" height="462" role="img" aria-labelledby="cpu-title cpu-desc">
   <title id="cpu-title">PreySense v4.0.3.5 CPU &amp; Runtime Overhead</title>
-  <desc>Observed CPU usage, threads, handles, and disk writes for PreySense v4.0.3.5 Release in simulated PHN16S-71 mode.</desc>
+  <desc id="cpu-desc">CPU and runtime overhead for PreySense v4.0.3.5 Release in simulated PHN16S-71 mode. Observed process CPU (no bar scaling): tray idle 0%, dashboard 0.0813% (average percent of total logical CPU). Observed disk writes: tray idle 0 B/s, dashboard 0 B/s across all sampled intervals. Threads on a separate 0 to 20 linear scale: tray 6.8 (range 4 to 7), dashboard 16.9 (range 16 to 18). Handles on a separate 0 to 400 linear scale: tray 198, dashboard 290.</desc>
   <defs>
     <style>
-      .bg { fill: #0b0f14; }
-      .heading { font: 600 15px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f1f5f9; }
-      .sub { font: 400 12px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #64748b; }
-      .lbl { font: 400 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #94a3b8; }
-      .val { font: 600 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #6ee7b7; }
-      .valw { font: 600 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #e2e8f0; }
-      .track { fill: #1a2330; }
-      .g { fill: #6ee7b7; }
-      .b { fill: #7cb9f7; }
+      .bg { fill: #0b0e13; stroke: #1e2633; stroke-width: 1; }
+      .card { fill: #161b24; stroke: #232b39; stroke-width: 1; }
+      .heading { font: 600 18px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f8fafc; letter-spacing: -0.2px; }
+      .ver { font: 500 13.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #94a3b8; font-variant-numeric: tabular-nums; }
+      .card-title { font: 600 13px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #cbd5e1; }
+      .stat-lbl { font: 400 13px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #9caab9; }
+      .stat-green { font: 600 16px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #6ee7b7; font-variant-numeric: tabular-nums; }
+      .stat-white { font: 600 16px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f8fafc; font-variant-numeric: tabular-nums; }
+      .card-note { font: 400 11.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #8b98ab; }
+      .panel-title { font: 600 14px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f1f5f9; }
+      .panel-scale { font: 400 12px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #8b98ab; font-variant-numeric: tabular-nums; }
+      .grid { stroke: #1f2836; stroke-width: 1; }
+      .axis { font: 400 11.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #8b98ab; font-variant-numeric: tabular-nums; }
+      .lbl { font: 400 13px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #cbd5e1; }
+      .val { font: 500 13px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f1f5f9; font-variant-numeric: tabular-nums; }
+      .val-sub { font: 400 11px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #8b98ab; font-variant-numeric: tabular-nums; }
+      .track { fill: #161b24; }
+      .bar-green { fill: #6ee7b7; }
+      .bar-blue { fill: #86bfff; }
+      .range { stroke: #f8fafc; stroke-width: 1.5; stroke-linecap: round; opacity: 0.85; }
+      .footer { font: 400 12px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #8b98ab; font-variant-numeric: tabular-nums; }
     </style>
   </defs>
-  <rect class="bg" x="1" y="1" width="428" height="218" rx="14" stroke="#1e293b" stroke-width="1"/>
-  <text class="heading" x="24" y="34">CPU &amp; Runtime Overhead</text>
-  <text class="sub" x="406" y="34" text-anchor="end">v4.0.3.5</text>
 
-  <text class="lbl" x="24" y="72">Tray CPU</text>
-  <rect class="track" x="128" y="61" width="200" height="12" rx="6"/>
-  <text class="val" x="406" y="72" text-anchor="end">0.00%</text>
+  <rect class="bg" x="0.5" y="0.5" width="519" height="461" rx="18"/>
 
-  <text class="lbl" x="24" y="104">Dash CPU</text>
-  <rect class="track" x="128" y="93" width="200" height="12" rx="6"/>
-  <rect class="g" x="128" y="93" width="16" height="12" rx="6"/>
-  <text class="val" x="406" y="104" text-anchor="end">0.08%</text>
+  <!-- Header -->
+  <text class="heading" x="28" y="42">CPU &amp; Runtime Overhead</text>
+  <text class="ver" x="492" y="42" text-anchor="end">v4.0.3.5</text>
 
-  <text class="lbl" x="24" y="138">Threads</text>
-  <rect class="track" x="128" y="127" width="200" height="12" rx="6"/>
-  <rect class="b" x="128" y="127" width="68" height="12" rx="6"/>
-  <text class="valw" x="406" y="138" text-anchor="end">6.8 / 16.9</text>
+  <!-- Observed CPU Stat Card (no arbitrary progress bars) -->
+  <g transform="translate(28, 60)">
+    <rect class="card" width="224" height="106" rx="14"/>
+    <text class="card-title" x="16" y="26">Observed process CPU</text>
+    <text class="stat-lbl" x="16" y="52">Tray idle</text>
+    <text class="stat-green" x="208" y="53" text-anchor="end">0%</text>
+    <text class="stat-lbl" x="16" y="76">Dashboard</text>
+    <text class="stat-white" x="208" y="77" text-anchor="end">0.0813%</text>
+    <text class="card-note" x="16" y="95">Avg % of total logical CPU</text>
+  </g>
 
-  <text class="lbl" x="24" y="170">Handles</text>
-  <rect class="track" x="128" y="159" width="200" height="12" rx="6"/>
-  <rect class="b" x="128" y="159" width="116" height="12" rx="6"/>
-  <text class="valw" x="406" y="170" text-anchor="end">198 / 290</text>
+  <!-- Observed Disk Writes Stat Card (no arbitrary progress bars) -->
+  <g transform="translate(268, 60)">
+    <rect class="card" width="224" height="106" rx="14"/>
+    <text class="card-title" x="16" y="26">Observed disk writes</text>
+    <text class="stat-lbl" x="16" y="52">Tray idle</text>
+    <text class="stat-green" x="208" y="53" text-anchor="end">0 B/s</text>
+    <text class="stat-lbl" x="16" y="76">Dashboard</text>
+    <text class="stat-white" x="208" y="77" text-anchor="end">0 B/s</text>
+    <text class="card-note" x="16" y="95">Across all sampled intervals</text>
+  </g>
 
-  <text class="sub" x="24" y="200">Tray / Dashboard avg &#183; Disk writes: 0 B/s observed</text>
+  <!-- Separate Linear Panel A: Threads -->
+  <text class="panel-title" x="28" y="198">Threads</text>
+  <text class="panel-scale" x="492" y="198" text-anchor="end">0&#x2013;20 linear scale (min&#x2013;max whisker)</text>
+  <line class="grid" x1="118" y1="212" x2="118" y2="272"/>
+  <text class="axis" x="118" y="289" text-anchor="start">0</text>
+  <line class="grid" x1="189.5" y1="212" x2="189.5" y2="272"/>
+  <text class="axis" x="189.5" y="289" text-anchor="middle">5</text>
+  <line class="grid" x1="261" y1="212" x2="261" y2="272"/>
+  <text class="axis" x="261" y="289" text-anchor="middle">10</text>
+  <line class="grid" x1="332.5" y1="212" x2="332.5" y2="272"/>
+  <text class="axis" x="332.5" y="289" text-anchor="middle">15</text>
+  <line class="grid" x1="404" y1="212" x2="404" y2="272"/>
+  <text class="axis" x="404" y="289" text-anchor="end">20</text>
+
+  <text class="lbl" x="28" y="233">Tray idle</text>
+  <rect class="track" x="118" y="221" width="286" height="14" rx="4"/>
+  <rect class="bar-green" x="118" y="221" width="97.24" height="14" rx="4"/>
+  <line class="range" x1="175.2" y1="228" x2="218.1" y2="228"/>
+  <line class="range" x1="175.2" y1="224" x2="175.2" y2="232"/>
+  <line class="range" x1="218.1" y1="224" x2="218.1" y2="232"/>
+  <text class="val" x="492" y="233" text-anchor="end">6.8 <tspan class="val-sub">(4&#x2013;7)</tspan></text>
+
+  <text class="lbl" x="28" y="261">Dashboard</text>
+  <rect class="track" x="118" y="249" width="286" height="14" rx="4"/>
+  <rect class="bar-blue" x="118" y="249" width="241.96" height="14" rx="4"/>
+  <line class="range" x1="346.8" y1="256" x2="375.4" y2="256"/>
+  <line class="range" x1="346.8" y1="252" x2="346.8" y2="260"/>
+  <line class="range" x1="375.4" y1="252" x2="375.4" y2="260"/>
+  <text class="val" x="492" y="261" text-anchor="end">16.9 <tspan class="val-sub">(16&#x2013;18)</tspan></text>
+
+  <!-- Separate Linear Panel B: Handles -->
+  <text class="panel-title" x="28" y="322">Handles</text>
+  <text class="panel-scale" x="492" y="322" text-anchor="end">0&#x2013;400 linear scale (constant across run)</text>
+  <line class="grid" x1="118" y1="336" x2="118" y2="396"/>
+  <text class="axis" x="118" y="413" text-anchor="start">0</text>
+  <line class="grid" x1="189.5" y1="336" x2="189.5" y2="396"/>
+  <text class="axis" x="189.5" y="413" text-anchor="middle">100</text>
+  <line class="grid" x1="261" y1="336" x2="261" y2="396"/>
+  <text class="axis" x="261" y="413" text-anchor="middle">200</text>
+  <line class="grid" x1="332.5" y1="336" x2="332.5" y2="396"/>
+  <text class="axis" x="332.5" y="413" text-anchor="middle">300</text>
+  <line class="grid" x1="404" y1="336" x2="404" y2="396"/>
+  <text class="axis" x="404" y="413" text-anchor="end">400</text>
+
+  <text class="lbl" x="28" y="357">Tray idle</text>
+  <rect class="track" x="118" y="345" width="286" height="14" rx="4"/>
+  <rect class="bar-green" x="118" y="345" width="141.57" height="14" rx="4"/>
+
+  <text class="val" x="492" y="357" text-anchor="end">198</text>
+
+  <text class="lbl" x="28" y="385">Dashboard</text>
+  <rect class="track" x="118" y="373" width="286" height="14" rx="4"/>
+  <rect class="bar-blue" x="118" y="373" width="207.35" height="14" rx="4"/>
+
+  <text class="val" x="492" y="385" text-anchor="end">290</text>
+
+  <!-- Footer -->
+  <text class="footer" x="28" y="438">Simulated PHN16S-71 &#183; Release &#183; 0% CPU reflects sampling resolution</text>
 </svg>

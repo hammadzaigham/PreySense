@@ -6,10 +6,9 @@ PreySense is a lightweight Windows app for supported Acer Predator and Nitro lap
 
 ## 1. Install and start
 
-1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows 10 or 11 (x64).
-2. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** and put it in a permanent folder you can write to (not `Downloads` or `Program Files`).
-3. Close PredatorSense or NitroSense before opening PreySense so the two apps don't fight over the same controls. Optional helper scripts for pausing Acer's background services are in [`docs/scripts/`](../scripts/).
-4. Run **PreySense.exe** as **Administrator** to use power limits, custom fan curves, and hardware diagnostics.
+1. Download **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** for Windows 10 or 11 (x64) and put it in a dedicated writable folder.
+2. Close PredatorSense and NitroSense before opening PreySense to avoid conflicting hardware settings. Optional [service helper scripts](../scripts/) can pause Acer's background services.
+3. Run **PreySense.exe** as **Administrator** to use power limits, custom fan curves, and hardware diagnostics.
 
 Your settings are saved in `preysense.json` beside `PreySense.exe`, and logs are saved in `preysense.log` in the same folder (or `%LOCALAPPDATA%\PreySense\` if that folder isn't writable).
 

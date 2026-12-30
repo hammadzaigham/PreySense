@@ -1,164 +1,158 @@
 <div align="center">
 
-<img src="assets/appicon.svg" alt="PreySense" width="76" height="76">
+<img src="assets/appicon.svg" alt="" width="72">
 
 # PreySense
 
-**一款轻量级、原生的 Rust 版 Acer PredatorSense 替代工具。**
+用一款便携式原生 Rust 应用，在 Windows 上管理宏碁 Predator 和 Nitro 笔记本的性能、散热、灯光和游戏配置。
 
-集性能调校、散热风扇控制、RGB 灯光、游戏配置与硬件监控于一体的单文件便携式 Windows 应用。
+[![Release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release&style=flat-square&color=269B78)](https://github.com/hammadzaigham/PreySense/releases/latest)
+![Windows 10 and 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square)
+[![GPL-3.0-or-later](https://img.shields.io/badge/GPL-3.0%2B-697588?style=flat-square)](LICENSE)
 
-[**下载 PreySense**](https://github.com/hammadzaigham/PreySense/releases/latest) · [用户指南](docs/user-guide/README.md) · [更新日志](https://github.com/hammadzaigham/PreySense/releases) · [社区讨论](https://github.com/hammadzaigham/PreySense/discussions) · [文档中心](docs/README.md) · [English](README.md)
+[**下载 PreySense.exe**](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe) · [用户指南](docs/user-guide/README.md) · [English](README.md)
 
-[![Latest release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release)](https://github.com/hammadzaigham/PreySense/releases/latest)
-![Windows x64](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)
-![Native Rust](https://img.shields.io/badge/Built%20with-Native%20Rust-DEA584)
-[![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
-
-<img src="pics/v4.0.0/Dashboard-Graphite.png" alt="PreySense v4.0.0 石墨灰主题主面板" width="460">
+<img src="pics/v4.0.3.5/Dashboard.png" width="500" alt="PreySense v4.0.3.5 主面板，显示模拟的温度、风扇转速、显示输出 GPU 和 240 Hz 刷新率">
 
 </div>
 
-## 快速开始
-
-PreySense **v4.0.0** 已全面重写为原生 Rust 应用，仅需单个独立便携的 Windows x64 可执行文件——**无需安装 .NET 运行库或安装程序**。
-
-主要基于 **Acer Predator Helios Neo 16S AI (PHN16S-71)** 开发与实机测试，同时为更多已验证的 Predator 与 Nitro 机型提供支持。应用会根据检测到的硬件与固件能力自动显示对应控制项。
-
-1. 下载 **[PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)** 并放入 Windows 10 或 Windows 11 (x64) 上任意可写的本地目录。
-2. 启动 PreySense 前请关闭官方 PredatorSense / NitroSense，以免同时抢占硬件控制接口。如有需要，仓库的 [OEM 服务辅助脚本](docs/scripts/) 中提供了可选工具。
-3. 请以**管理员身份**运行 `PreySense.exe`，以启用完整的调校、风扇控制与硬件诊断功能。
-
-所有配置保存在可执行文件同目录下的精简 **`preysense.json` (v5)** 中，日志保存在 `preysense.log` 中。已有 v4 配置会在首次启动时自动升级，并在同目录保留未修改的备份文件（`preysense.v4.bak.json`）。关闭主窗口后 PreySense 会继续驻留在系统托盘运行；可在托盘菜单点击 **Quit** 或在设置中点击 **Quit PreySense** 安全退出。
-
-> 详细使用说明请参阅 [用户指南](docs/user-guide/README.md)，当前可下载版本的改动详情请参阅 [最新发布说明](https://github.com/hammadzaigham/PreySense/releases/latest)。
-
-## v3.4.8.5 与 v4.0.0 对比
-
-从 .NET/WPF 迁移至原生 Rust 大幅降低了内存占用、启动延迟与后台开销，同时完整保留了硬件控制与行为。
+## 资源占用
 
 <p align="center">
-  <img src="pics/v4.0.0/benchmark-memory.svg" alt="内存占用对比：PreySense v3.4.8.5 与 v4.0.0" width="48%">
-  <img src="pics/v4.0.0/benchmark-runtime.svg" alt="启动时间、线程数、句柄数与托盘空闲 CPU 对比：PreySense v3.4.8.5 与 v4.0.0" width="48%">
+  <img src="docs/benchmarks/efficiency-overview.svg" alt="v4.0.3.5 托盘空闲时的平均专用内存为 2.65 MiB，观测 CPU 占用为 0%，磁盘写入为 0 B/s。可执行文件大小为 8.52 MiB。" width="520">
 </p>
 
-<div align="center">
-<table>
-<thead>
-<tr>
-<th align="left">指标</th>
-<th align="center">v3.4.8.5 (.NET 10)</th>
-<th align="center">v4.0.0 (Native Rust)</th>
-<th align="center">对比结果</th>
-</tr>
-</thead>
-<tbody>
-<tr><td align="left"><b>可执行文件大小</b></td><td align="center">7.81 MiB (8.19 MB)</td><td align="center">8.10 MiB (8.49 MB)</td><td align="center">增大 3.6%</td></tr>
-<tr><td align="left"><b>启动至首屏窗口</b></td><td align="center">1,500.4 ms</td><td align="center"><b>18.9 ms</b></td><td align="center"><b>快 79.4×</b></td></tr>
-<tr><td align="left"><b>托盘空闲内存（私有 / 工作集）</b></td><td align="center">92.19 / 171.13 MiB</td><td align="center"><b>4.95 / 25.80 MiB</b></td><td align="center"><b>降低 18.6× / 6.6×</b></td></tr>
-<tr><td align="left"><b>托盘空闲线程 / 句柄</b></td><td align="center">38.3 / 793.2</td><td align="center"><b>16.4 / 419.4</b></td><td align="center"><b>减少 57.2% / 47.1%</b></td></tr>
-<tr><td align="left"><b>托盘空闲 CPU</b></td><td align="center">0.44%</td><td align="center"><b>0.01%</b></td><td align="center"><b>降低 44×</b></td></tr>
-<tr><td align="left"><b>主面板内存（私有 / 工作集）</b></td><td align="center">97.68 / 190.75 MiB</td><td align="center"><b>48.48 / 76.05 MiB</b></td><td align="center"><b>降低 2.0× / 2.5×</b></td></tr>
-<tr><td align="left"><b>主面板线程 / 句柄</b></td><td align="center">38.4 / 825.6</td><td align="center"><b>32.7 / 558.9</b></td><td align="center"><b>减少 14.8% / 32.3%</b></td></tr>
-<tr><td align="left"><b>主面板 CPU</b></td><td align="center">0.16%</td><td align="center">0.43%</td><td align="center">含 60 Hz 实时动画</td></tr>
-</tbody>
-</table>
-<sub><i>在同一台 Windows 11 笔记本上使用独立临时配置实测。</i></sub>
-</div>
+以上为模拟 PHN16S-71 的 Release 构建实测值。空闲 CPU 显示为 0% 受采样精度限制。结果仅反映应用开销，无法据此推断实际续航。[测试方法、详细图表和原始数据](docs/benchmarks/README.md)
 
-## 主要功能
+## 功能
 
-- **固件与软件风扇曲线：** 原生风扇表写入（零轮询）、0 RPM 停转与 12 阶段编辑器。
-- **硬核功耗与温度调校：** PL1/PL2（5–250 W）、Tau、PROCHOT、精确 GPU 瓦数上限、Intel EPO 频率覆盖与适配器预设。
-- **实时显卡切换：** Auto、Optimus、仅核显、dGPU 与 BIOS dGPU Only。
-- **统一灯光工作室：** 120+ 特效、音乐与按键律动、自定义动画，支持设备可达 60 FPS，并具备卡顿隔离保护。
-- **开机外观自定义：** 在支持机型上的个性化 → 启动中开关**开机动画与启动音效**及设置**自定义开机 Logo**。
-- **游戏启动器与自动调校：** 识别 Steam/Epic/GOG/Xbox，支持手柄（`Predator + G`），退出自动恢复设置。
-- **轻量原生浮窗：** 全新 **Overlay Studio** 提供 18 种视觉布局、3 个分类页与九宫格定位，实时显示 FPS、帧时间、温度、频率、功耗、转速、显存、内存与电池状态。
-- **屏幕与电池养护：** 刷新率切换（带单个**自动**开关及确认回退倒计时）、LCD Overdrive、80% 充电上限、USB 关机供电截止与电池校准。
-- **流畅原生动画：** 60 Hz 弹性挤压拉伸开关、滚动数字里程表、标签滑块与微交互；遵循系统动画偏好，隐藏或空闲时零定时唤醒。
-- **便携纯净：** 单个独立 ~8.1 MiB（8.49 MB）`PreySense.exe`（无需运行库或 `.pdb`），无需 Acer 服务，精简 `preysense.json` v5（自动备份 `preysense.v4.bak.json`），`preysense.log`，**14 套内置主题 + 自定义主题** 与 **7 种语言**。
+下图使用模拟硬件读数和示例游戏库。展开各项查看截图，点击图片可查看原图。
 
-## 界面预览
+<details>
+<summary><strong>电源与显示</strong></summary>
 
-### 性能调校与散热
-
-| 性能调校 · 风扇（自动） | 性能调校 · 风扇（自定义曲线） |
-| :---: | :---: |
-| <img src="pics/v4.0.0/Tuning.png" alt="性能调校与风扇窗口 (v4.0.0)" width="410"> | <img src="pics/v4.0.0/Fans-Custom.png" alt="软件自定义风扇曲线 (v4.0.0)" width="410"> |
+可按机型和供电状态选择节能、安静、平衡、性能或极速模式，并为各模式设置 CPU 和 GPU 功耗上限。主面板显示当前驱动屏幕的 GPU。可手动选择刷新率，也可让内置屏幕在插拔电源时自动切换。
 
 <p align="center">
-  <strong>高级阶段编辑器</strong><br>
-  <img src="pics/v4.0.0/Fans-Advanced-Stage-Editor.png" alt="高级阶段编辑器 (v4.0.0)" width="380">
+  <img src="pics/v4.0.3.5/Tuning.png" alt="CPU 功耗限制、GPU 功耗上限与风扇控制" width="760">
 </p>
 
-### 灯光与个性化
+</details>
 
-| 灯光工作室 | 个性化与启动设置 |
-| :---: | :---: |
-| <img src="pics/v4.0.0/Lighting.png" alt="灯光工作室 (v4.0.0)" width="480"> | <img src="pics/v4.0.0/Personalization.png" alt="个性化与启动设置 (v4.0.0)" width="346"> |
+<details>
+<summary><strong>散热</strong></summary>
 
-### 游戏
+按 CPU 和 GPU 共享的温度档位自定义风扇曲线。在通过验证的固件上，还可以用高级档位编辑器调整每档的目标转速和切换延迟。
 
-| 游戏库（25 款示例游戏） | 游戏启动器（收藏） |
-| :---: | :---: |
-| <img src="pics/v4.0.0/Games.png" alt="游戏库 (v4.0.0)" width="360"> | <img src="pics/v4.0.0/Game-Launcher.png" alt="游戏启动器 (v4.0.0)" width="313"> |
+<p align="center">
+  <img src="pics/v4.0.3.5/Fans.png" alt="调校窗口中的自定义风扇曲线" width="800">
+</p>
 
-### 监控浮窗与系统
+<p align="center">
+  <img src="pics/v4.0.3.5/Stages.png" alt="高级档位编辑器与双风扇目标转速" width="590">
+</p>
 
-| 监控浮窗工作室（18 种布局） | 设置 | 硬件诊断 |
-| :---: | :---: | :---: |
-| <img src="pics/v4.0.0/Overlay-Settings.png" alt="监控浮窗工作室设置 (v4.0.0)" width="235"> | <img src="pics/v4.0.0/Settings.png" alt="设置 (v4.0.0)" width="265"> | <img src="pics/v4.0.0/Diagnostics.png" alt="硬件诊断 (v4.0.0)" width="270"> |
+</details>
 
-### 电池与快捷键
+<details>
+<summary><strong>键盘灯光</strong></summary>
 
-| 电池 | 快捷键 |
-| :---: | :---: |
-| <img src="pics/v4.0.0/Battery.png" alt="电池信息与校准 (v4.0.0)" width="210"> | <img src="pics/v4.0.0/Hotkeys.png" alt="快捷键 (v4.0.0)" width="298"> |
+按键或分区配色，浏览灯效库，或在底色上叠加按键灯效。可用选项取决于键盘控制器。
 
-## 硬件兼容性
+<p align="center">
+  <img src="pics/v4.0.3.5/Lighting.png" alt="四区键盘灯光编辑器与按键叠加灯效选项" width="790">
+</p>
 
-PreySense 会先检测您的笔记本型号、BIOS/EC 版本与固件接口，再安全启用底层控制。即使某些固件写入功能暂时被安全锁定，只读硬件诊断通常仍可正常使用。
+</details>
 
-| 机型 | 已验证支持的功能 |
-| --- | --- |
-| **Predator PHN16S-71** | 固件与软件风扇曲线、零转速停转、高级阶段编辑器、功耗与温度调校、适配器功耗预设、RGB 灯光、显示与诊断。 |
-| **Predator PHN16-73** | 固件与软件风扇曲线、零转速停转、高级阶段编辑器、功耗与温度调校、RGB 灯光以及只读适配器诊断。 |
-| **Predator PHN16-71** | 固件与软件风扇曲线、高级阶段编辑器、功耗调校与诊断。 |
-| **Predator PH16-71 / PH18-71** | 共享固件与软件风扇曲线、高级阶段编辑器、功耗调校与适配器预设（`PH18-71` 实机写入验证待完成）。 |
-| **Predator PH16-73** | Turbo/AC 固件与软件风扇控制、零转速停转及适配器预设；其余模式在完成验证前保持安全锁定。 |
-| **Predator PT314-51s** | 自动/最大/软件风扇控制、三分区 RGB 键盘、Turbo 键、四档性能调校、电池校准与刷新率切换。 |
-| **其他 Predator 与 Nitro 机型** | 根据检测到的硬件支持情况，自动启用兼容的性能模式、灯光、功耗上限、电池控制与刷新率调节。 |
+<details>
+<summary><strong>游戏库与配置</strong></summary>
 
-完整机型列表、固件版本与当前限制请参阅 [硬件兼容性列表](docs/hardware/compatibility-matrix.md)。Issue `#184`（睡眠唤醒后键盘灯光重置）仍处于开放状态；`#93`、`#94`、`#95`、`#99`、`#101`、`#185`、`#187`、`#188` 和 `#189` 已在 GitHub 关闭。
+为游戏指定性能模式、功耗上限和风扇设置。游戏退出后，PreySense 会恢复之前的设置。
 
-## 问题反馈
+<p align="center">
+  <img src="pics/v4.0.3.5/Games.png" alt="使用示例封面的游戏库" width="690">
+</p>
 
-[应用 Bug](https://github.com/hammadzaigham/PreySense/issues/new?template=bug_report.yml) · [硬件问题或新机型](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) · [功能建议](https://github.com/hammadzaigham/PreySense/issues/new?template=feature_request.yml)
+<p align="center">
+  <img src="pics/v4.0.3.5/GameTuning.png" alt="单个游戏的性能设置" width="440">
+</p>
 
-按表单提示附上所需文件（硬件问题请用 [PreySense Probe](https://github.com/hammadzaigham/Acer-Firmware-Archive/releases/latest/download/PreySense-Probe.zip)）。**缺少必需文件的反馈将不会回复。** 切勿上传 `preysense.json` 或密钥。
+</details>
 
-## 从源码编译
+<details>
+<summary><strong>性能悬浮窗</strong></summary>
 
-需要 Windows x64、Rust（`x86_64-pc-windows-msvc`，版本固定于 `rust-toolchain.toml`）和 Visual Studio C++ 生成工具。
+在悬浮窗编辑器中选择布局，游戏时查看帧率、温度和功耗。鼠标点击会穿透悬浮窗，直接传递给游戏。
 
-```powershell
-git clone https://github.com/hammadzaigham/PreySense.git; cd PreySense
-cargo build --release --locked --bin PreySense
-cargo test --workspace --locked
-```
+<p align="center">
+  <img src="pics/v4.0.3.5/OverlayStudio.png" alt="悬浮窗布局预设与预览" width="455">
+</p>
 
-生成的独立可执行文件位于 `target/release/PreySense.exe`。旧版 C#/.NET 代码（`v3.4.8.5`）已保留在 Git 历史记录中。
+<p align="center">
+  <img src="pics/v4.0.3.5/Overlay.png" alt="使用模拟 CPU、GPU 和帧率数据渲染的实时悬浮窗" width="506">
+</p>
 
-详情见 [贡献指南](CONTRIBUTING.md) 与 [开发文档](docs/developer/README.md)。
+</details>
 
-## 开源致谢
+<details>
+<summary><strong>电池与硬件诊断</strong></summary>
 
-- [RaptorSense](https://github.com/aaronparayil/RaptorSense)（`GPL-3.0-or-later`）：灯光引擎、特效、音乐/按键模式与动画系统。
-- [TrueSense](https://github.com/Order52/truesense)（`MIT`）：`PH16-71` 键位映射（经由 RaptorSense）。
-- [Faxcon](https://github.com/Faxcon)：[acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock) 研究。
-- [Lucide](https://github.com/lucide-icons/lucide)：图标。
+查看电池健康状况，在支持的机型上将充电上限设为 80%，并选择电池供电时的性能模式。硬件诊断可查看识别到的组件并导出报告。
 
-## 开源协议
+<p align="center">
+  <img src="pics/v4.0.3.5/Battery.png" alt="充电上限、电池健康与校准" width="395">
+</p>
 
-采用 [GPL-3.0-or-later](LICENSE) 许可证。第三方致谢见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。与 Acer 无关。
+<p align="center">
+  <img src="pics/v4.0.3.5/Diagnostics.png" alt="系统信息、固件版本与诊断报告选项" width="480">
+</p>
+
+</details>
+
+<details>
+<summary><strong>主题与快捷键</strong></summary>
+
+可选 14 款内置主题，也可自定义配色。界面支持七种语言，可为性能模式、游戏和悬浮窗设置快捷键。
+
+<p align="center">
+  <img src="pics/v4.0.3.5/Personalization.png" alt="石墨灰主题、语言和温度单位" width="460">
+</p>
+
+<p align="center">
+  <img src="pics/v4.0.3.5/Hotkeys.png" alt="快捷键与模式键行为" width="510">
+</p>
+
+</details>
+
+## 支持的硬件
+
+可用功能取决于宏碁笔记本的具体型号、BIOS、嵌入式控制器（EC）固件及供电状态。调整硬件设置前，请先在[兼容性列表](docs/hardware/compatibility-matrix.md)中核对完整型号。有关各项功能的验证情况，请参阅[硬件清单](docs/hardware/compatibility-inventory.json)和[固件验证依据](docs/hardware/equivalence-evidence.md)。
+
+## 安装与使用
+
+1. 下载适用于 Windows 10 或 11 x64 的 [PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe)，放到单独的可写文件夹中。请用[发布页](https://github.com/hammadzaigham/PreySense/releases/latest)上的 `SHA256SUMS.txt` 核对文件的 SHA-256。
+2. **请先关闭 PredatorSense 和 NitroSense。** 同时运行多款硬件控制软件可能导致风扇、电源和灯光设置相互冲突。
+3. 以管理员身份运行 PreySense。关闭主面板后，程序会留在系统托盘。要完全退出，请在托盘菜单中选择**退出**。
+
+## 指南与支持
+
+[用户指南](docs/user-guide/README.md) · [文档中心](docs/README.md) · [社区讨论](https://github.com/hammadzaigham/PreySense/discussions) · [反馈问题](https://github.com/hammadzaigham/PreySense/issues/new/choose)
+
+反馈硬件问题时，请提供机型、BIOS 和 EC 版本以及复现步骤。分享诊断报告或日志前请先检查并移除个人信息。请勿公开 `preysense.json`。
+
+## 常见问题
+
+**为什么找不到某个选项，或选项不可用？** 部分功能需要特定固件、外接电源或处于唤醒状态的 GPU。可在**设置 → 硬件诊断**中查看识别到的硬件。
+
+**设置保存在哪里？** [配置文件](docs/configuration_json.md) `preysense.json` 与可执行文件位于同一目录。
+
+**如何在不控制硬件的情况下体验界面？** 在单独的文件夹中运行 `PreySense.exe --simulate=phn16s-71`。
+
+## 参与贡献、致谢与许可
+
+构建步骤和参与方式请参阅[贡献指南](CONTRIBUTING.md)。感谢 RaptorSense 提供灯光引擎，TrueSense 提供键位映射，Faxcon 开展适配器功耗研究，Lucide 提供图标，以及 [Acer 固件档案库](https://github.com/hammadzaigham/Acer-Firmware-Archive)贡献者开展的固件研究。
+
+[GPL-3.0-or-later 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [研究参考资料](docs/engineering-references.md)
+
+PreySense 是独立项目，与宏碁无隶属关系。

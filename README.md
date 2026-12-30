@@ -1,159 +1,158 @@
 <div align="center">
 
+<img src="assets/appicon.svg" alt="" width="72">
+
 # PreySense
 
-**Lightweight native Windows hardware control for Acer Predator & Nitro laptops.**
+Manage performance, cooling, lighting, and game profiles on Acer Predator and Nitro laptops. PreySense is a portable Windows app built in Rust.
 
-Built in Rust with Direct2D, DirectWrite, and zero runtime bloat.
+[![Release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?label=Release&style=flat-square&color=269B78)](https://github.com/hammadzaigham/PreySense/releases/latest)
+![Windows 10 and 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=flat-square)
+[![GPL-3.0-or-later](https://img.shields.io/badge/GPL-3.0%2B-697588?style=flat-square)](LICENSE)
 
-[![Latest Release](https://img.shields.io/github/v/release/hammadzaigham/PreySense?style=flat-square&color=6ee7b7&labelColor=0b0f14)](https://github.com/hammadzaigham/PreySense/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-7cb9f7?style=flat-square&labelColor=0b0f14)](#installation-and-usage)
-[![License](https://img.shields.io/github/license/hammadzaigham/PreySense?style=flat-square&color=94a3b8&labelColor=0b0f14)](LICENSE)
+[**Download PreySense.exe**](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe) · [User guide](docs/user-guide/README.md) · [简体中文](README.zh-CN.md)
 
-[**Download Latest Release**](https://github.com/hammadzaigham/PreySense/releases/latest) &nbsp;·&nbsp; [Efficiency](#efficiency) &nbsp;·&nbsp; [Features](#features) &nbsp;·&nbsp; [Compatibility](#supported-hardware-and-compatibility) &nbsp;·&nbsp; [FAQ](#faq-and-troubleshooting)
-
-<br>
-
-<img src="pics/Dashboard.png" alt="PreySense Dashboard" width="880">
+<img src="pics/v4.0.3.5/Dashboard.png" width="500" alt="PreySense v4.0.3.5 Dashboard with simulated temperatures, fan speeds, display GPU and 240 Hz refresh rate">
 
 </div>
 
----
+## Resource use
 
-## Efficiency
+<p align="center">
+  <img src="docs/benchmarks/efficiency-overview.svg" alt="v4.0.3.5 averaged 2.65 MiB private memory in the tray, with 0% CPU and 0 B/s writes observed. The executable is 8.52 MiB." width="520">
+</p>
 
-PreySense is designed to stay out of your way while you work or game — a single portable executable with minimal background footprint.
-
-<div align="center">
-
-<img src="docs/benchmarks/efficiency-overview.svg" alt="PreySense v4.0.3.5 Efficiency Overview" width="880">
-
-<br>
-
-<img src="docs/benchmarks/memory-footprint.svg" alt="PreySense Memory Footprint" width="430">
-&nbsp;
-<img src="docs/benchmarks/cpu-utilization.svg" alt="PreySense CPU and Runtime Overhead" width="430">
-
-</div>
-
-| Scenario | Private Memory | Working Set | Observed CPU | Threads | Handles | Disk Writes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Tray idle** | `2.65 MiB` | `14.46 MiB` | `0%` | `6.8` | `198` | `0 B/s` |
-| **Dashboard open** | `21.25 MiB` | `36.98 MiB` | `0.0813%` | `16.9` | `290` | `0 B/s` |
-
-- **Executable size:** `8,928,768 bytes` (`8.52 MiB`) — single portable `PreySense.exe`.
-- **Methodology:** Measured with [`scripts/Measure-PreySensePerf.ps1`](scripts/Measure-PreySensePerf.ps1) against `PreySense v4.0.3.5` Release (`--simulate=phn16s-71`, 3 s warmup, 15 s tray / 12 s dashboard sampling). Raw reproducible data: [`v4.0.3.5-tray.json`](docs/benchmarks/v4.0.3.5-tray.json) and [`v4.0.3.5-dashboard.json`](docs/benchmarks/v4.0.3.5-dashboard.json).
-- *Observed `0%` idle CPU reflects sampling resolution and does not guarantee zero CPU usage. Simulated benchmarks measure application overhead only and do not claim physical GPU power savings.*
-
----
+Measured with the Release build in PHN16S-71 simulation. The observed 0% idle CPU reflects sampling precision. These measurements cover app overhead and cannot predict battery life. [Method, detailed charts and raw data](docs/benchmarks/README.md)
 
 ## Features
 
-### Performance Modes & Hardware Tuning
-Switch between Quiet, Balanced, Performance, and Turbo modes with per-mode CPU power limits (PL1/PL2), GPU power caps, PROCHOT thermal limits, and automatic AC/battery switching.
+Screenshots use simulated hardware readings and a sample game library. Expand a section to see its controls and select an image for full resolution.
+
+<details>
+<summary><strong>Power and display</strong></summary>
+
+Choose Eco, Quiet, Balanced, Performance, or Turbo where available. Set CPU and GPU power limits per mode. The Dashboard shows which GPU drives the display. Choose a refresh rate manually or let the built-in panel switch with AC power.
 
 <p align="center">
-  <img src="pics/Tuning.png" alt="CPU and GPU Tuning" width="48%">
-  <img src="pics/Fans.png" alt="Fan Curve Editor" width="48%">
+  <img src="pics/v4.0.3.5/Tuning.png" alt="CPU power limits, GPU power cap and fan controls" width="760">
 </p>
 
-### Coupled Fan Control & Custom Curves
-Every fan supports 0 RPM requests where hardware permits. Build custom multi-point software fan curves with linear interpolation, hysteresis, and decrease delay — or edit verified firmware thermal stages directly on supported models.
+</details>
 
-### RGB & Keyboard Lighting
-Control per-key, 4-zone, and EC/HID lightbars with hardware effects, software animations, screen mirror, audio reactive, and typing overlays. Capture stays demand-driven so inactive effects consume no background capture resources.
+<details>
+<summary><strong>Cooling</strong></summary>
+
+Set a custom fan curve with shared CPU and GPU temperature stages. On qualified firmware, the Advanced Stage Editor also exposes the fan targets and transition delays for each stage.
 
 <p align="center">
-  <img src="pics/Lighting.png" alt="RGB and Keyboard Lighting" width="48%">
-  <img src="pics/Overlay-Settings.png" alt="Overlay and Studio Customization" width="48%">
+  <img src="pics/v4.0.3.5/Fans.png" alt="Custom fan curve in Tuning" width="800">
 </p>
-
-### Games Library & Per-Game Profiles
-Detect installed games, launch with 2:3 portrait artwork, and automatically apply per-game power modes, CPU/GPU limits, and fan profiles — then cleanly restore your baseline on exit.
 
 <p align="center">
-  <img src="pics/Game-Tuning.png" alt="Game Tuning" width="48%">
-  <img src="pics/Settings.png" alt="Settings and Personalization" width="48%">
+  <img src="pics/v4.0.3.5/Stages.png" alt="Advanced Stage Editor with CPU and GPU targets" width="590">
 </p>
 
-### Native Overlay & Studio
-Click-through Direct2D performance overlay with FPS, CPU/GPU telemetry, thermals, and customizable Studio layouts.
+</details>
 
-### Themes & Localization
-14 built-in themes (including Dark, Light, Predator, and Glass) plus custom editable palettes, and full compile-time localization across **7 languages**: English (`en-US`), Simplified Chinese (`zh-CN`), Traditional Chinese (`zh-TW`), Hindi (`hi-IN`), Spanish (`es-ES`), French (`fr-FR`), and Turkish (`tr-TR`).
+<details>
+<summary><strong>Keyboard lighting</strong></summary>
+
+Pick colors by key or zone, browse the effect gallery, and layer typing effects over a base color. Lighting options depend on the keyboard controller.
 
 <p align="center">
-  <img src="pics/Theme-Predator.png" alt="Predator Theme" width="32%">
-  <img src="pics/Theme-Glass.png" alt="Glass Theme" width="32%">
-  <img src="pics/Theme-Light.png" alt="Light Theme" width="32%">
+  <img src="pics/v4.0.3.5/Lighting.png" alt="Lighting editor with four colored zones and a typing overlay selector" width="790">
 </p>
 
----
+</details>
 
-## Supported Hardware and Compatibility
+<details>
+<summary><strong>Games and profiles</strong></summary>
 
-PreySense uses centralized, evidence-backed hardware profiles with explicit 3-state capability reporting (`Available`, `Unavailable`, `TemporarilyInaccessible`). Features that are not verified for your laptop's EC/BIOS are safely disabled rather than guessed.
+Launch a game with its own performance mode, power limits, and fan settings. PreySense restores your previous settings when the game exits.
 
-See the detailed hardware documentation:
-- [`docs/hardware/compatibility-matrix.md`](docs/hardware/compatibility-matrix.md)
-- [`docs/hardware/compatibility-inventory.json`](docs/hardware/compatibility-inventory.json)
-- [`docs/hardware/equivalence-evidence.md`](docs/hardware/equivalence-evidence.md)
+<p align="center">
+  <img src="pics/v4.0.3.5/Games.png" alt="Games library with sample cover art" width="690">
+</p>
 
-**Warning:** Hardware control modifies EC/MSR/GPU settings directly. Unsupported models or modified firmware may behave differently. Live hardware verification is still pending for some EC/USB lighting variants (tracked in GitHub issues **#184** and **#204**).
+<p align="center">
+  <img src="pics/v4.0.3.5/GameTuning.png" alt="Performance overrides for one game" width="440">
+</p>
 
----
+</details>
 
-## Installation and Usage
+<details>
+<summary><strong>Metrics overlay</strong></summary>
 
-1. Download the latest portable `PreySense.exe` from [GitHub Releases](https://github.com/hammadzaigham/PreySense/releases/latest).
-2. Place it in a dedicated writable folder (for example, `D:\Applications\PreySense\PreySense.exe`).
-3. Run `PreySense.exe` as Administrator so hardware sensors and controls can initialize.
+Choose a layout in Overlay Studio and track FPS, temperatures, and power while playing. The overlay lets clicks pass through to the game.
 
-Configuration is stored in a single `preysense.json` file (SchemaVersion 5) next to `PreySense.exe`. Logs are written to a single bounded `preysense.log` (20 MB cap, trimmed automatically). No extra databases or background services are installed.
+<p align="center">
+  <img src="pics/v4.0.3.5/OverlayStudio.png" alt="Overlay Studio layout presets and preview" width="455">
+</p>
 
-### Useful Command-Line Flags
-```text
-PreySense.exe --minimized                      Start minimized to the system tray
-PreySense.exe --simulate=phn16s-71             Launch with simulated hardware data
-PreySense.exe --selftest --simulate=phn16s-71  Run automated startup self-test
-PreySense.exe --validate-layout=all --dpi=144  Validate UI layout and bounds
-```
+<p align="center">
+  <img src="pics/v4.0.3.5/Overlay.png" alt="Compact live overlay rendered with simulated CPU, GPU and FPS readings" width="506">
+</p>
 
----
+</details>
 
-## FAQ and Troubleshooting
+<details>
+<summary><strong>Battery and diagnostics</strong></summary>
 
-**Windows shows "Unknown Publisher" when running `PreySense.exe`.**
+Check battery health, set an 80% charge limit where supported, and choose a mode for battery use. Hardware Diagnostics shows detected components and lets you export a report.
 
-PreySense is distributed as an unsigned open-source portable binary. Verify the SHA-256 checksum published on the release page before running.
+<p align="center">
+  <img src="pics/v4.0.3.5/Battery.png" alt="Charge limit, battery health and calibration" width="395">
+</p>
 
-**Why is a hardware slider or mode disabled?**
+<p align="center">
+  <img src="pics/v4.0.3.5/Diagnostics.png" alt="Detected system, firmware and diagnostic report controls" width="480">
+</p>
 
-PreySense disables controls that are not verified for your model's firmware, require AC power (such as battery calibration), or are temporarily inaccessible while the dGPU is asleep.
+</details>
 
-**Where are my settings stored?**
+<details>
+<summary><strong>Themes and hotkeys</strong></summary>
 
-In `preysense.json` beside `PreySense.exe`. Unknown JSON keys are silently ignored at runtime.
+Choose from 14 built-in themes or edit a custom palette. Switch between seven languages and assign shortcuts for modes, games, and the overlay.
 
-**How do I report a bug or unsupported model?**
+<p align="center">
+  <img src="pics/v4.0.3.5/Personalization.png" alt="Graphite theme, language and temperature preferences" width="460">
+</p>
 
-Open an issue on [GitHub Issues](https://github.com/hammadzaigham/PreySense/issues) with your laptop model, BIOS/EC version, and relevant excerpts from `preysense.log` (remove any personal paths first).
+<p align="center">
+  <img src="pics/v4.0.3.5/Hotkeys.png" alt="Keyboard shortcuts and mode key behavior" width="510">
+</p>
 
----
+</details>
 
-## Building from Source
+## Supported hardware
 
-Requires Windows 10/11 x64, Rust toolchain, and MSVC Build Tools.
+Support varies by Acer model, BIOS, embedded controller firmware, and power source. Check your exact model in the [compatibility matrix](docs/hardware/compatibility-matrix.md) before changing hardware settings. The [hardware inventory](docs/hardware/compatibility-inventory.json) and [firmware evidence](docs/hardware/equivalence-evidence.md) explain which controls have been verified.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\Invoke-Cargo.ps1 -ArgsLine "build --release --locked -p preysense-app --bin PreySense"
-powershell -ExecutionPolicy Bypass -File .\scripts\Invoke-Cargo.ps1 -ArgsLine "nextest run --workspace --locked"
-```
+## Installation and use
 
----
+1. Download [PreySense.exe](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense.exe) for Windows 10 or 11 x64. Put it in a dedicated writable folder and verify its SHA-256 against `SHA256SUMS.txt` on the [release page](https://github.com/hammadzaigham/PreySense/releases/latest).
+2. **Close PredatorSense and NitroSense first.** Running multiple hardware controllers together can cause conflicting fan, power, and lighting settings.
+3. Run PreySense as administrator. Closing the Dashboard leaves it in the system tray. Choose **Quit** in the tray menu to exit.
 
-## License and Credits
+## Guides and support
 
-Licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`).
+[User guide](docs/user-guide/README.md) · [Documentation center](docs/README.md) · [Discussions](https://github.com/hammadzaigham/PreySense/discussions) · [Report an issue](https://github.com/hammadzaigham/PreySense/issues/new/choose)
 
-PreySense builds on community reverse-engineering and firmware research, including contributions from the Acer-Firmware-Archive project and RaptorSense contributors (credited in individual source headers).
+For hardware problems, include the model, BIOS and EC versions, and steps to reproduce. Review diagnostic reports and logs for personal information before sharing. Keep `preysense.json` private.
+
+## FAQ
+
+**Why is a control missing or disabled?** Some features require specific firmware, AC power, or an awake GPU. Check **Settings → Hardware Diagnostics** for the detected hardware.
+
+**Where are my settings?** PreySense saves [configuration](docs/configuration_json.md) in `preysense.json` beside the executable.
+
+**Can I try the interface without controlling my hardware?** Run `PreySense.exe --simulate=phn16s-71` from a separate folder.
+
+## Contributing, credits and license
+
+See [Contributing](CONTRIBUTING.md) for build instructions and ways to help. Thanks to RaptorSense for the lighting engine, TrueSense for key mapping, Faxcon for adapter power research, Lucide for icons, and the [Acer Firmware Archive](https://github.com/hammadzaigham/Acer-Firmware-Archive) contributors for firmware research.
+
+[GPL-3.0-or-later](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Research references](docs/engineering-references.md)
+
+PreySense is an independent project unaffiliated with Acer.

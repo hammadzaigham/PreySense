@@ -1,41 +1,76 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 430 220" width="430" height="220" role="img" aria-labelledby="mem-title mem-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 338" width="520" height="338" role="img" aria-labelledby="mem-title mem-desc">
   <title id="mem-title">PreySense v4.0.3.5 Memory Footprint</title>
-  <desc>Private and working set memory in MiB for PreySense v4.0.3.5 Release in simulated PHN16S-71 mode.</desc>
+  <desc id="mem-desc">Memory footprint for PreySense v4.0.3.5 Release in simulated PHN16S-71 mode on a shared 0 to 40 MiB linear scale. Tray private average 2.65 MiB (min 2.56, max 2.66); tray working set average 14.46 MiB (min 14.40, max 14.46); dashboard private average 21.25 MiB (min 19.22, max 23.05); dashboard working set average 36.98 MiB (min 36.44, max 37.47).</desc>
   <defs>
     <style>
-      .bg { fill: #0b0f14; }
-      .heading { font: 600 15px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f1f5f9; }
-      .sub { font: 400 12px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #64748b; }
-      .lbl { font: 400 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #94a3b8; }
-      .val { font: 600 12.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #e2e8f0; }
-      .track { fill: #1a2330; }
-      .g { fill: #6ee7b7; }
-      .b { fill: #7cb9f7; }
+      .bg { fill: #0b0e13; stroke: #1e2633; stroke-width: 1; }
+      .heading { font: 600 18px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f8fafc; letter-spacing: -0.2px; }
+      .ver { font: 500 13.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #94a3b8; font-variant-numeric: tabular-nums; }
+      .grid { stroke: #1f2836; stroke-width: 1; }
+      .axis { font: 400 11.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #8b98ab; font-variant-numeric: tabular-nums; }
+      .lbl { font: 400 13.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #cbd5e1; }
+      .val { font: 500 13.5px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #f1f5f9; font-variant-numeric: tabular-nums; }
+      .track { fill: #161b24; }
+      .bar-green { fill: #6ee7b7; }
+      .bar-blue { fill: #86bfff; }
+      .range { stroke: #f8fafc; stroke-width: 1.5; stroke-linecap: round; opacity: 0.85; }
+      .legend { font: 400 12px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #9caab9; }
+      .footer { font: 400 12px 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif; fill: #8b98ab; font-variant-numeric: tabular-nums; }
     </style>
   </defs>
-  <rect class="bg" x="1" y="1" width="428" height="218" rx="14" stroke="#1e293b" stroke-width="1"/>
-  <text class="heading" x="24" y="34">Memory Footprint</text>
-  <text class="sub" x="406" y="34" text-anchor="end">MiB (avg)</text>
 
-  <text class="lbl" x="24" y="72">Tray private</text>
-  <rect class="track" x="128" y="61" width="212" height="12" rx="6"/>
-  <rect class="g" x="128" y="61" width="14" height="12" rx="6"/>
-  <text class="val" x="406" y="72" text-anchor="end">2.65 MiB</text>
+  <rect class="bg" x="0.5" y="0.5" width="519" height="337" rx="18"/>
 
-  <text class="lbl" x="24" y="104">Tray working</text>
-  <rect class="track" x="128" y="93" width="212" height="12" rx="6"/>
-  <rect class="b" x="128" y="93" width="77" height="12" rx="6"/>
-  <text class="val" x="406" y="104" text-anchor="end">14.46 MiB</text>
+  <!-- Header -->
+  <text class="heading" x="28" y="42">Memory Footprint</text>
+  <text class="ver" x="492" y="42" text-anchor="end">v4.0.3.5 &#183; MiB (avg)</text>
 
-  <text class="lbl" x="24" y="138">Dash private</text>
-  <rect class="track" x="128" y="127" width="212" height="12" rx="6"/>
-  <rect class="g" x="128" y="127" width="113" height="12" rx="6"/>
-  <text class="val" x="406" y="138" text-anchor="end">21.25 MiB</text>
+  <!-- Shared Linear Axis & Grid -->
+  <line class="grid" x1="128" y1="64" x2="128" y2="236"/>
+  <text class="axis" x="128" y="253" text-anchor="start">0 MiB</text>
+  <line class="grid" x1="198" y1="64" x2="198" y2="236"/>
+  <text class="axis" x="198" y="253" text-anchor="middle">10 MiB</text>
+  <line class="grid" x1="268" y1="64" x2="268" y2="236"/>
+  <text class="axis" x="268" y="253" text-anchor="middle">20 MiB</text>
+  <line class="grid" x1="338" y1="64" x2="338" y2="236"/>
+  <text class="axis" x="338" y="253" text-anchor="middle">30 MiB</text>
+  <line class="grid" x1="408" y1="64" x2="408" y2="236"/>
+  <text class="axis" x="408" y="253" text-anchor="end">40 MiB</text>
 
-  <text class="lbl" x="24" y="170">Dash working</text>
-  <rect class="track" x="128" y="159" width="212" height="12" rx="6"/>
-  <rect class="b" x="128" y="159" width="196" height="12" rx="6"/>
-  <text class="val" x="406" y="170" text-anchor="end">36.98 MiB</text>
+  <!-- Bars & Min-Max Whiskers -->
+  <text class="lbl" x="28" y="93">Tray private</text>
+  <rect class="track" x="128" y="81" width="280" height="14" rx="4"/>
+  <rect class="bar-green" x="128" y="81" width="18.55" height="14" rx="4"/>
+  <text class="val" x="492" y="93" text-anchor="end">2.65 MiB</text>
+  <text class="lbl" x="28" y="135">Tray working</text>
+  <rect class="track" x="128" y="123" width="280" height="14" rx="4"/>
+  <rect class="bar-blue" x="128" y="123" width="101.22" height="14" rx="4"/>
+  <text class="val" x="492" y="135" text-anchor="end">14.46 MiB</text>
+  <text class="lbl" x="28" y="177">Dash private</text>
+  <rect class="track" x="128" y="165" width="280" height="14" rx="4"/>
+  <rect class="bar-green" x="128" y="165" width="148.75" height="14" rx="4"/>
+  <line class="range" x1="262.54" y1="172" x2="289.35" y2="172"/>
+  <line class="range" x1="262.54" y1="168" x2="262.54" y2="176"/>
+  <line class="range" x1="289.35" y1="168" x2="289.35" y2="176"/>
+  <text class="val" x="492" y="177" text-anchor="end">21.25 MiB</text>
+  <text class="lbl" x="28" y="219">Dash working</text>
+  <rect class="track" x="128" y="207" width="280" height="14" rx="4"/>
+  <rect class="bar-blue" x="128" y="207" width="258.86" height="14" rx="4"/>
+  <line class="range" x1="383.08" y1="214" x2="390.29" y2="214"/>
+  <line class="range" x1="383.08" y1="210" x2="383.08" y2="218"/>
+  <line class="range" x1="390.29" y1="210" x2="390.29" y2="218"/>
+  <text class="val" x="492" y="219" text-anchor="end">36.98 MiB</text>
 
-  <text class="sub" x="24" y="200">v4.0.3.5 Release &#183; Simulated PHN16S-71 &#183; 40 MiB scale</text>
+  <!-- Legend -->
+  <circle cx="33" cy="282" r="4.5" fill="#6ee7b7"/>
+  <text class="legend" x="44" y="286">Private memory</text>
+  <circle cx="155" cy="282" r="4.5" fill="#86bfff"/>
+  <text class="legend" x="166" y="286">Working set</text>
+  <line x1="258" y1="282" x2="274" y2="282" stroke="#f8fafc" stroke-width="1.5" stroke-linecap="round" opacity="0.85"/>
+  <line x1="258" y1="278" x2="258" y2="286" stroke="#f8fafc" stroke-width="1.5" stroke-linecap="round" opacity="0.85"/>
+  <line x1="274" y1="278" x2="274" y2="286" stroke="#f8fafc" stroke-width="1.5" stroke-linecap="round" opacity="0.85"/>
+  <text class="legend" x="282" y="286">Min&#x2013;max range</text>
+
+  <!-- Footer -->
+  <text class="footer" x="28" y="314">Simulated PHN16S-71 &#183; Release &#183; Shared 0&#x2013;40 MiB linear scale (n=15 / n=12)</text>
 </svg>
