@@ -9,6 +9,7 @@ use preysense_platform::wmi::{WmiError, WmiSession, WmiValue};
 const WMI_APGE_COOL_BOOST_KIND_QUERY: u64 = 0x0007;
 const WMI_APGE_COOL_BOOST_STATE_QUERY: u64 = 0x0207;
 const WMI_APGE_KIND_COOL_BOOST: u8 = 1;
+const MODE_SETTLE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum OverdriveRestore {
@@ -283,12 +284,26 @@ fn restore(
     };
     let usb_c_pd_active = usb_c_pd.is_some_and(|(active, _)| active);
     let source = effective_mode_power_source(raw_source, usb_c_pd_active);
-    let mut mode = rt.coordinator_mut().backend_mut().read_power_mode().ok();
+    let backend = rt.coordinator_mut().backend_mut();
+    let mut mode = backend.read_power_mode().ok();
+    let mut modes = backend.probe_supported_power_modes();
+    // A provider still starting at logon can miss the first read. Retry discovery
+    // once on the hardware owner before selecting a profile or writing a mode.
+    if saved
+        && game_mode.is_none()
+        && source != PowerSourceKind::Unknown
+        && (mode.is_none() || modes.is_empty())
+    {
+        std::thread::sleep(MODE_SETTLE);
+        mode = backend.read_power_mode().ok();
+        if modes.is_empty() {
+            modes = backend.probe_supported_power_modes();
+        }
+        if mode.is_none() || modes.is_empty() {
+            failures.push("power mode discovery unavailable after retry".into());
+        }
+    }
     rt.coordinator_mut().sync_power_mode(mode);
-    let modes = rt
-        .coordinator_mut()
-        .backend_mut()
-        .probe_supported_power_modes();
     let active_game = mode.is_some()
         && game_mode.is_some_and(|m| {
             modes.contains(&m) && (!m.requires_ac() || source == PowerSourceKind::Ac)
@@ -299,6 +314,7 @@ fn restore(
         && mode.is_some()
         && let Some(target) = requested_mode(cfg, source, &modes)
         && mode != Some(target)
+        && rt.coordinator().backend().power_source() == raw_source
     {
         mode_written = true;
         let res = command(rt, HardwareCommand::SetPowerMode(target));
@@ -311,8 +327,20 @@ fn restore(
         );
         // Allow Acer EC firmware to finish its async mode transition before reading back
         // the settled power mode and writing PL1/PL2/Tau.
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        mode = rt.coordinator_mut().backend_mut().read_power_mode().ok();
+        std::thread::sleep(MODE_SETTLE);
+        let backend = rt.coordinator_mut().backend_mut();
+        mode = backend.read_power_mode().ok();
+        if mode != Some(target) {
+            std::thread::sleep(MODE_SETTLE);
+            mode = backend.read_power_mode().ok();
+        }
+        if mode != Some(target)
+            && matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp)
+        {
+            failures.push(format!(
+                "power mode {target:?} did not settle (readback {mode:?})"
+            ));
+        }
         rt.coordinator_mut().sync_power_mode(mode);
     }
     let mut prochot_restored = false;
@@ -710,6 +738,117 @@ impl AppRuntimeCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use preysense_platform::wmi::WmiObject;
+
+    #[test]
+    fn battery_boot_recovers_initial_mode_read_and_confirms_eco_on_owner() {
+        struct BootWmi {
+            first_read: bool,
+            mode: PowerMode,
+            eco_reads: usize,
+        }
+        impl WmiSession for BootWmi {
+            fn namespace(&self) -> &str {
+                "root\\wmi"
+            }
+            fn get_object(&mut self, _: &str) -> Result<WmiObject, WmiError> {
+                Err(WmiError::NotFound("unused".into()))
+            }
+            fn exec_query(&mut self, _: &str) -> Result<Vec<WmiObject>, WmiError> {
+                Ok(Vec::new())
+            }
+            fn exec_method(
+                &mut self,
+                _: &str,
+                method: &str,
+                inputs: &[(&str, WmiValue)],
+            ) -> Result<WmiObject, WmiError> {
+                let input = inputs.first().and_then(|(_, v)| v.as_u64());
+                let value = match (method, input) {
+                    ("GetGamingMiscSetting", Some(0x0b)) if std::mem::take(&mut self.first_read) => {
+                        return Err(WmiError::NotFound("provider starting".into()));
+                    }
+                    ("GetGamingMiscSetting", Some(0x0b)) if self.mode == PowerMode::Eco => {
+                        self.eco_reads += 1;
+                        // The write was acknowledged, then the first settled read failed.
+                        if self.eco_reads == 2 {
+                            return Err(WmiError::NotFound("transition".into()));
+                        }
+                        0x0600
+                    }
+                    ("GetGamingMiscSetting", Some(0x0b)) => u64::from(self.mode.to_wmi_byte()) << 8,
+                    ("GetGamingMiscSetting", Some(0x0a)) => 0x4200, // Balanced and Eco
+                    ("SetGamingMiscSetting", Some(0x060b)) => {
+                        assert_eq!(self.mode, PowerMode::Balanced);
+                        self.mode = PowerMode::Eco;
+                        0
+                    }
+                    ("SetGamingMiscSetting", _) => panic!("unexpected mode write"),
+                    _ => return Err(WmiError::NotFound("unsupported".into())),
+                };
+                let mut out = WmiObject::default();
+                out.properties.insert("gmOutput".into(), WmiValue::U64(value));
+                Ok(out)
+            }
+        }
+
+        let config = HardwareRuntimeConfig::new("PHN16S-71", Arc::new(SystemClock::new()));
+        let mut subsystems = RuntimeSubsystems::with_providers(
+            Arc::clone(&config.clock),
+            Arc::new(preysense_gpu::power_gate::FakePowerStateProvider::with_power_state(None)),
+            Arc::new(|| PowerSourceKind::Battery),
+        );
+        subsystems.wmi_session = Some(Box::new(BootWmi {
+            first_read: true,
+            mode: PowerMode::Balanced,
+            eco_reads: 0,
+        }));
+        let (rt, _events) = HardwareRuntimeFactory::open_with_subsystems(config, subsystems);
+        let mut owner = crate::services::hardware_owner::RuntimeSlot::new(Box::new(rt));
+        owner.start(Duration::from_secs(1), 0).unwrap();
+        let (mut core, dir) = super::super::tests::simulated_test_core("battery_boot_owner");
+        let HardwareBackendSlot::Simulator(sim) = &mut core.backend else {
+            unreachable!()
+        };
+        sim.power_source = PowerSourceKind::Battery;
+        core.store
+            .update(|cfg| {
+                cfg.session.battery_power_mode = PowerMode::Eco.to_wmi_byte();
+                cfg.display.auto_refresh_rate = true;
+            })
+            .unwrap();
+        let cfg = core.store.shared_snapshot();
+        let rx = owner.transaction(move |rt| {
+            let report = restore(rt, &cfg, true, false, None, false, 1);
+            (report, rt.coordinator().state().power_mode.confirmed)
+        });
+        owner.park(false);
+        let (report, confirmed) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        owner.stop();
+        assert_eq!(report.source, PowerSourceKind::Battery);
+        assert_eq!(report.mode, Some(PowerMode::Eco));
+        assert_eq!(report.mode, confirmed);
+        assert!(report.mode_written);
+        let (tx, rx) = mpsc::channel();
+        tx.send(report).unwrap();
+        core.session_restore_rx = Some(rx);
+        core.finish_session_restore();
+        assert_eq!(core.state.dashboard_model.active_mode, PowerMode::Eco);
+        assert!(core.auto_refresh_retry_pending);
+        let mode = core.state.active_mode;
+        let tuning = core.store.read(|cfg| {
+            Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode)))
+        });
+        assert_eq!(
+            tuning.windows.unwrap_or_else(|| windows_power::default_for(mode)),
+            WindowsPowerMode::Efficiency
+        );
+        assert!(mode_tuning::limit_command(tuning).is_none());
+        assert!(!game_session_tuning::policy(tuning).apply_enabled);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn restore_uses_current_source_and_verified_modes() {
         let mut cfg = PreySenseConfigV5::default();

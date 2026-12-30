@@ -7288,6 +7288,39 @@ impl AppRuntimeCore {
         self.display_summary = Some(summary);
     }
 
+    fn finish_auto_refresh(
+        &mut self,
+        source: PowerSourceKind,
+        outcome: &preysense_core::display::DisplayRefreshOutcome,
+        now: Instant,
+    ) {
+        use preysense_core::display::DisplayRefreshOutcome as O;
+        let recheck = match outcome {
+            O::Applied { .. } => false,
+            // At logon Windows can initially enumerate only the active high rate.
+            // Let the existing one-shot battery retry discover late panel modes.
+            O::NoOp { refresh_hz, .. } => *refresh_hz > 60,
+            _ => {
+                let detail = format_display_refresh_outcome(outcome);
+                self.log.logger().warn(&format!(
+                    "Auto AC/Battery refresh rate ({source:?}) could not be confirmed: {detail}"
+                ));
+                true
+            }
+        };
+        self.auto_refresh_retry_at = None;
+        if std::mem::take(&mut self.auto_refresh_retry_pending)
+            && recheck
+            && source == PowerSourceKind::Battery
+            && self.live_mode_power_source() == PowerSourceKind::Battery
+            && self.store.read(|cfg| cfg.display.auto_refresh_rate)
+            && !self.suspended
+            && !self.shut_down
+        {
+            self.auto_refresh_retry_at = Some(now + Duration::from_secs(5));
+        }
+    }
+
     fn poll_display_tasks(&mut self) {
         if let Some((epoch, rx)) = self.display_summary_rx.as_ref() {
             let epoch = *epoch;
@@ -7324,9 +7357,8 @@ impl AppRuntimeCore {
         for report in &reports {
             use preysense_core::display::DisplayRefreshOutcome as O;
             match (&report.write, &report.outcome) {
-                (DisplayWrite::Auto(_), O::Applied { .. } | O::NoOp { .. }) => {
-                    self.auto_refresh_retry_pending = false;
-                    self.auto_refresh_retry_at = None;
+                (DisplayWrite::Auto(source), outcome) => {
+                    self.finish_auto_refresh(*source, outcome, Instant::now());
                 }
                 (
                     DisplayWrite::Manual {
@@ -7358,25 +7390,6 @@ impl AppRuntimeCore {
                         && self.refresh_confirm_deadline.is_none()
                     {
                         self.clear_or_revert_pending_refresh_rate(false);
-                    }
-                }
-                (DisplayWrite::Auto(source), outcome) => {
-                    let detail = format_display_refresh_outcome(outcome);
-                    self.log.logger().warn(&format!(
-                        "Auto AC/Battery refresh rate ({source:?}) could not be confirmed: {detail}"
-                    ));
-                    if self.auto_refresh_retry_pending
-                        && *source == PowerSourceKind::Battery
-                        && self.live_mode_power_source() == PowerSourceKind::Battery
-                        && self.store.read(|cfg| cfg.display.auto_refresh_rate)
-                        && !self.suspended
-                        && !self.shut_down
-                    {
-                        self.auto_refresh_retry_pending = false;
-                        self.auto_refresh_retry_at =
-                            Some(Instant::now() + Duration::from_secs(5));
-                    } else {
-                        self.auto_refresh_retry_pending = false;
                     }
                 }
                 (
@@ -8921,6 +8934,11 @@ impl AppRuntimeCore {
                 };
                 if !self.write_display_refresh(monitor.clone(), hz, prev) {
                     return false;
+                }
+                if self.selected_display_id == crate::services::display_platform::INTERNAL_DISPLAY_ID
+                {
+                    self.auto_refresh_retry_pending = false;
+                    self.auto_refresh_retry_at = None;
                 }
                 self.preview_monitor = Some(monitor);
                 self.previous_refresh_rate_hz = Some(prev);
@@ -13052,6 +13070,44 @@ mod tests {
         pending = Some(rx);
         assert_eq!(take_ready(&mut pending), None);
         assert!(pending.is_none());
+    }
+
+    #[test]
+    fn battery_boot_rechecks_high_rate_once_and_yields_to_manual_selection() {
+        use preysense_core::display::DisplayRefreshOutcome as O;
+        let (mut core, dir) = simulated_test_core("battery_boot_refresh");
+        let HardwareBackendSlot::Simulator(sim) = &mut core.backend else {
+            unreachable!()
+        };
+        sim.power_source = PowerSourceKind::Battery;
+        core.store
+            .update(|cfg| cfg.display.auto_refresh_rate = true)
+            .unwrap();
+        let now = Instant::now();
+        let battery = PowerSourceKind::Battery;
+        let noop = |refresh_hz| O::NoOp {
+            display_id: "internal".into(),
+            refresh_hz,
+        };
+        for result in [noop(240), O::Failed("transient display change".into())] {
+            core.auto_refresh_retry_pending = true;
+            core.finish_auto_refresh(battery, &result, now);
+            assert_eq!(
+                core.auto_refresh_retry_at.take(),
+                Some(now + Duration::from_secs(5))
+            );
+            core.finish_auto_refresh(battery, &result, now);
+            assert!(core.auto_refresh_retry_at.is_none());
+        }
+        core.auto_refresh_retry_pending = true;
+        core.finish_auto_refresh(battery, &noop(60), now);
+        assert!(core.auto_refresh_retry_at.is_none());
+        core.auto_refresh_retry_pending = true;
+        core.finish_auto_refresh(battery, &noop(240), now);
+        core.handle_view_action(ViewAction::SelectRefreshRateHz(120));
+        assert!(core.auto_refresh_retry_at.is_none());
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

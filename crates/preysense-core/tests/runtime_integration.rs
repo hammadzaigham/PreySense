@@ -1777,9 +1777,7 @@ fn calibration_cancel_requires_confirmed_idle_readback() {
     }
 }
 
-#[test]
-fn display_auto_refresh_restricted_to_internal_panel_and_manual_external_allowed() {
-    let clock = Arc::new(FakeClock::new(0, 0));
+fn dual_display_os() -> FakeDisplayOs {
     let m240 = DisplayMode {
         width: 2560,
         height: 1600,
@@ -1826,6 +1824,34 @@ fn display_auto_refresh_restricted_to_internal_panel_and_manual_external_allowed
         .insert(r"\\.\DISPLAY1".into(), (m240, vec![m60, m240]));
     os.modes
         .insert(r"\\.\DISPLAY2".into(), (m240, vec![m60, m240]));
+    os
+}
+
+#[test]
+fn battery_boot_reenumerates_panel_when_modes_arrive_after_logon() {
+    use preysense_core::display::{DisplayRefreshOutcome, apply_auto_refresh};
+
+    let source = r"\\.\DISPLAY1";
+    let mut mgr = DisplayManager::new(dual_display_os());
+    let rates = &mut mgr.adapter_mut().modes.get_mut(source).unwrap().1;
+    let low = rates.remove(0);
+    assert!(matches!(
+        apply_auto_refresh(&mut mgr, PowerSourceKind::Battery),
+        DisplayRefreshOutcome::NoOp { refresh_hz: 240, .. }
+    ));
+    assert!(mgr.adapter().writes.lock().unwrap().is_empty());
+    mgr.adapter_mut().modes.get_mut(source).unwrap().1.push(low);
+    assert!(matches!(
+        apply_auto_refresh(&mut mgr, PowerSourceKind::Battery),
+        DisplayRefreshOutcome::Applied { refresh_hz: 60, .. }
+    ));
+    assert_eq!(*mgr.adapter().writes.lock().unwrap(), [(source.to_owned(), 60)]);
+}
+
+#[test]
+fn display_auto_refresh_restricted_to_internal_panel_and_manual_external_allowed() {
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let os = dual_display_os();
     let writes = os.writes.clone();
 
     let mut sub = RuntimeSubsystems::with_providers(
