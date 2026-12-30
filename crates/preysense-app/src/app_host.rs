@@ -6002,7 +6002,6 @@ impl AppRuntimeCore {
                     Overrides::from_mode(cfg.profiles.mode(mode_config_key(self.state.active_mode)))
                 });
                 self.apply_tuning_values(self.state.active_mode, saved);
-                self.reapply_saved_cpu_thermal_limit();
             }
             self.apply_auto_refresh_rate_for_source(live_source);
         }
