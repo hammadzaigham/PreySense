@@ -161,6 +161,12 @@ impl TuningWorkspace {
     /// Keeps the shared selector and both panes on the same performance mode
     /// without emitting a second hardware write.
     pub fn sync_shared_mode(&mut self, mode: PowerMode) {
+        if self.tuning.selected_mode != mode {
+            self.tuning.unsaved_draft = false;
+        }
+        if self.fans.selected_mode != mode {
+            self.fans.unsaved_custom_draft = false;
+        }
         self.tuning.selected_mode = mode;
         self.tuning.mode_dropdown.selected_index = power_mode_to_index(mode);
         self.fans.selected_mode = mode;

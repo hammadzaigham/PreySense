@@ -5147,10 +5147,15 @@ impl AppRuntimeCore {
                         v.tuning.factory_pl1_readout_watts = factory_pl1;
                         v.tuning.factory_pl2_readout_watts = factory_pl2;
                         v.tuning.set_factory_tau(factory_tau);
+                        let effective_gpu_cap = if v.tuning.unsaved_draft {
+                            Some(v.tuning.gpu_power_cap.draft_value.round().max(1.0) as u32)
+                        } else {
+                            gpu_cap
+                        };
                         v.tuning.set_gpu_power_cap_range(
                             gpu_range.map(|(lo, _)| lo.max(1) as u32),
                             gpu_range.map(|(_, hi)| hi.max(1) as u32),
-                            gpu_cap,
+                            effective_gpu_cap,
                         );
                     });
                     win.invalidate();
@@ -7798,9 +7803,11 @@ impl AppRuntimeCore {
                                 source,
                             ),
                         );
+                        let mode_changed = v.selected_mode() != active_mode;
                         v.sync_shared_mode(active_mode);
                         v.sync_locale(&ctx);
                         let v = &mut v.tuning;
+                        let keep_unsaved_tuning = v.unsaved_draft && !mode_changed;
                         v.set_reduced_motion(reduced);
                         if let Some(p) = prochot_snapshot {
                             let saved_factory = saved_thermal
@@ -7822,25 +7829,32 @@ impl AppRuntimeCore {
                             };
                             v.set_thermal_limit_status(status, Some(p.effective_celsius));
                         }
-                        v.apply_windows_power_mode = apply_windows_power_mode;
-                        v.windows_power_mode = windows_power_mode;
-                        v.apply_cpu_limits = apply_cpu_limits;
                         v.factory_pl1_readout_watts = factory_pl1_readout;
                         v.factory_pl2_readout_watts = factory_pl2_readout;
-                        v.set_pl1_manual(pl1);
-                        v.set_pl2_manual(pl2);
                         v.set_factory_tau(factory_tau_by_mode);
-                        v.set_tau_seconds(tau);
-                        v.apply_cpu_boost = apply_cpu_boost;
-                        v.cpu_boost_mode = cpu_boost_mode;
-                        v.apply_cpu_policy = apply_cpu_policy;
-                        v.set_cpu_frequency_caps(p_core, e_core);
-                        v.apply_gpu_limits = apply_gpu_limits;
                         v.on_battery = on_battery;
+                        if !keep_unsaved_tuning {
+                            v.apply_windows_power_mode = apply_windows_power_mode;
+                            v.windows_power_mode = windows_power_mode;
+                            v.apply_cpu_limits = apply_cpu_limits;
+                            v.set_pl1_manual(pl1);
+                            v.set_pl2_manual(pl2);
+                            v.set_tau_seconds(tau);
+                            v.apply_cpu_boost = apply_cpu_boost;
+                            v.cpu_boost_mode = cpu_boost_mode;
+                            v.apply_cpu_policy = apply_cpu_policy;
+                            v.set_cpu_frequency_caps(p_core, e_core);
+                            v.apply_gpu_limits = apply_gpu_limits;
+                        }
+                        let effective_gpu_cap = if keep_unsaved_tuning {
+                            Some(v.gpu_power_cap.draft_value.round().max(1.0) as u32)
+                        } else {
+                            gpu_cap
+                        };
                         v.set_gpu_power_cap_range(
                             gpu_range.map(|(lo, _)| lo.max(1) as u32),
                             gpu_range.map(|(_, hi)| hi.max(1) as u32),
-                            gpu_cap,
+                            effective_gpu_cap,
                         );
                         v.set_adapter_presets(adapter_presets, adapter_watts_effective);
                         v.intel_epo_supported = epo_ui.supported;
@@ -16249,6 +16263,122 @@ mod tests {
                 preysense_contracts::UpdateCheckFrequency::Weekly
             );
         });
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_power_mode_selection_survives_sync_and_only_applies_on_save() {
+        use crate::tuning_view_state::WindowsPowerModeChoice;
+        let (mut core, dir) = simulated_test_core("win_mode_draft_save");
+        core.store
+            .update(|cfg| {
+                let t = &mut cfg.profiles.mode_mut("Balanced").tuning;
+                t.apply_windows_power_mode = true;
+                t.windows_power_mode = SparseOverride::Value(WindowsPowerMode::Performance);
+            })
+            .expect("seed balanced windows power mode");
+
+        core.open_window(WindowSurfaceId::ModeSettings);
+        core.windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view(|v| {
+                assert!(v.tuning.apply_windows_power_mode);
+                assert_eq!(
+                    v.tuning.windows_power_mode,
+                    WindowsPowerModeChoice::BestPerformance
+                );
+                assert!(!v.tuning.unsaved_draft);
+            });
+
+        // Switch draft to Balanced via the real UI click path inside TuningWorkspace.
+        let ctx = HwViewContext::default();
+        core.windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view_mut(|v| {
+                use crate::views_hw::common::HwViewSurface as _;
+                let bounds = preysense_ui::dpi::DipRect::new(0.0, 0.0, 1056.0, 820.0);
+                let mut store = preysense_ui::uia::UiaTreeStore::new(Default::default(), 1);
+                v.register_uia(
+                    &mut store,
+                    &ctx,
+                    preysense_ui::dpi::PxRect::new(0, 0, 1056, 820),
+                );
+                let r = store.get(1025).expect("Balanced segment").bounds_screen_px;
+                let pt = preysense_ui::dpi::DipPoint::new(
+                    (r.left + r.right) as f32 * 0.5,
+                    (r.top + r.bottom) as f32 * 0.5,
+                );
+                assert!(v.handle_pointer_down(
+                    pt,
+                    preysense_ui::window::MouseButton::Left,
+                    bounds,
+                    &ctx,
+                ));
+                assert!(v.handle_pointer_up(
+                    pt,
+                    preysense_ui::window::MouseButton::Left,
+                    bounds,
+                    &ctx,
+                ));
+                assert_eq!(
+                    v.tuning.windows_power_mode,
+                    WindowsPowerModeChoice::Balanced
+                );
+                assert!(v.tuning.unsaved_draft);
+                assert!(v.drain_actions().is_empty());
+            });
+
+        // Same-mode refresh must not revert the unsaved Balanced choice back to Performance.
+        core.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+        core.windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view(|v| {
+                assert_eq!(
+                    v.tuning.windows_power_mode,
+                    WindowsPowerModeChoice::Balanced
+                );
+                assert!(v.tuning.unsaved_draft);
+            });
+        core.store.read(|cfg| {
+            assert_eq!(
+                cfg.profiles.mode("Balanced").tuning.windows_power_mode,
+                SparseOverride::Value(WindowsPowerMode::Performance)
+            );
+        });
+
+        // Saving commits Balanced and clears unsaved_draft.
+        core.windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view_mut(|v| v.tuning.click_save());
+        core.drain_window_actions();
+        core.store.read(|cfg| {
+            assert_eq!(
+                cfg.profiles.mode("Balanced").tuning.windows_power_mode,
+                SparseOverride::Value(WindowsPowerMode::Balanced)
+            );
+        });
+        core.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+        core.windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view(|v| {
+                assert_eq!(
+                    v.tuning.windows_power_mode,
+                    WindowsPowerModeChoice::Balanced
+                );
+                assert!(!v.tuning.unsaved_draft);
+            });
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);

@@ -298,6 +298,8 @@ pub struct ModeSettingsView {
     pub selected_mode: PowerMode,
     available_modes: Vec<PowerMode>,
     pub hardware_tuning_enabled: bool,
+    /// Keeps unsaved tuning draft edits across same-mode background snapshot refreshes.
+    pub unsaved_draft: bool,
     pub mode_dropdown: SettingDropdownRow,
 
     // Windows Power Mode
@@ -458,6 +460,7 @@ impl ModeSettingsView {
             selected_mode: PowerMode::Balanced,
             available_modes: PowerMode::ALL.to_vec(),
             hardware_tuning_enabled: true,
+            unsaved_draft: false,
             mode_dropdown,
             windows_power_mode_supported: true,
             apply_windows_power_mode: true,
@@ -642,6 +645,7 @@ impl ModeSettingsView {
             return;
         };
         self.selected_mode = mode;
+        self.unsaved_draft = false;
         self.mode_dropdown.selected_index = index;
         self.pending_actions
             .push(HwViewAction::SelectPerformanceMode(mode));
@@ -964,6 +968,7 @@ impl ModeSettingsView {
         if !self.hardware_tuning_enabled {
             return;
         }
+        self.unsaved_draft = false;
         self.pending_actions
             .push(HwViewAction::ResetTuningProfile(self.selected_mode));
     }
@@ -972,6 +977,7 @@ impl ModeSettingsView {
         if !self.hardware_tuning_enabled {
             return;
         }
+        self.unsaved_draft = false;
         let win_mode = match self.windows_power_mode {
             WindowsPowerModeChoice::BestPowerEfficiency => 0,
             WindowsPowerModeChoice::Balanced => 1,
@@ -1499,6 +1505,7 @@ impl ModeSettingsView {
             Item(i) => {
                 if self.boost_open {
                     self.cpu_boost_mode = Some(i as u8);
+                    self.unsaved_draft = true;
                 } else if let Some(&mode) = self.available_modes.get(i)
                     && self.selected_mode != mode
                 {
@@ -1510,6 +1517,7 @@ impl ModeSettingsView {
                 let prev = self.apply_windows_power_mode;
                 let next = !prev;
                 self.apply_windows_power_mode = next;
+                self.unsaved_draft = true;
                 self.motion
                     .trigger_switch_progress(NODE_TUNING_WINDOWS_SW, prev, next, now);
                 self.motion
@@ -1520,12 +1528,14 @@ impl ModeSettingsView {
                     WindowsPowerModeChoice::BestPowerEfficiency,
                     WindowsPowerModeChoice::Balanced,
                     WindowsPowerModeChoice::BestPerformance,
-                ][i]
+                ][i];
+                self.unsaved_draft = true;
             }
             Boost => {
                 let prev = self.apply_cpu_boost;
                 let next = !prev;
                 self.apply_cpu_boost = next;
+                self.unsaved_draft = true;
                 if !next {
                     self.boost_open = false;
                 }
@@ -1538,6 +1548,7 @@ impl ModeSettingsView {
                 let prev = self.apply_cpu_limits;
                 let next = !prev;
                 self.apply_cpu_limits = next;
+                self.unsaved_draft = true;
                 self.motion
                     .trigger_switch_progress(NODE_TUNING_LIMITS_SW, prev, next, now);
                 self.motion
@@ -1547,6 +1558,7 @@ impl ModeSettingsView {
                 let prev = self.apply_cpu_policy;
                 let next = !prev;
                 self.apply_cpu_policy = next;
+                self.unsaved_draft = true;
                 self.motion
                     .trigger_switch_progress(NODE_TUNING_POLICY_SW, prev, next, now);
                 self.motion
@@ -1556,6 +1568,7 @@ impl ModeSettingsView {
                 let prev = self.apply_gpu_limits;
                 let next = !prev;
                 self.apply_gpu_limits = next;
+                self.unsaved_draft = true;
                 self.motion
                     .trigger_switch_progress(NODE_TUNING_GPU_SW, prev, next, now);
                 self.motion
@@ -1654,8 +1667,14 @@ impl ModeSettingsView {
 
     fn update_draft(&mut self, id: TuningSlider, value: f64) {
         match id {
-            TuningSlider::Pl1 => self.pl1_row.watts = Some(value.round() as u32),
-            TuningSlider::Pl2 => self.pl2_row.watts = Some(value.round() as u32),
+            TuningSlider::Pl1 => {
+                self.pl1_row.watts = Some(value.round() as u32);
+                self.unsaved_draft = true;
+            }
+            TuningSlider::Pl2 => {
+                self.pl2_row.watts = Some(value.round() as u32);
+                self.unsaved_draft = true;
+            }
             TuningSlider::Thermal => self.set_prochot_draft_celsius(value.round() as i32),
             _ => {}
         }
@@ -1680,9 +1699,12 @@ impl ModeSettingsView {
                 if id == Tau {
                     self.tau_selected = true;
                 }
+                self.unsaved_draft = true;
             }
             // GPU power cap and frequency caps are staged until footer Save.
-            Gpu => {}
+            Gpu => {
+                self.unsaved_draft = true;
+            }
             Adapter => {
                 if !self.adapter_preset_watts.is_empty() {
                     let idx =
@@ -1696,6 +1718,7 @@ impl ModeSettingsView {
                 let core = usize::from(id == ECore);
                 self.frequency_caps[core] = self.frequency_cap_for(core, value);
                 self.refresh_frequency_rows();
+                self.unsaved_draft = true;
             }
             Thermal => {}
         }
