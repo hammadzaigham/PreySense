@@ -1614,8 +1614,24 @@ fn read_ime_string(
     }
 }
 
+fn resolve_clipboard_owner(owner: HWND) -> HWND {
+    if !owner.is_invalid() {
+        return owner;
+    }
+    // SAFETY: Read-only Win32 query for this thread's active window.
+    let active = unsafe {
+        preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow()
+    };
+    if !active.is_invalid() {
+        active
+    } else {
+        owner
+    }
+}
+
 /// Reads plain Unicode text from the Windows clipboard (`CF_UNICODETEXT`).
 pub fn clipboard_get_text(owner: HWND) -> Option<String> {
+    let owner = resolve_clipboard_owner(owner);
     // SAFETY: Opens clipboard, locks `CF_UNICODETEXT` handle, copies UTF-16 bounded by
     // `GlobalSize` before unlocking & closing.
     unsafe {
@@ -1650,6 +1666,7 @@ pub fn clipboard_get_text(owner: HWND) -> Option<String> {
 
 /// Writes plain Unicode text to the Windows clipboard (`CF_UNICODETEXT`).
 pub fn clipboard_set_text(owner: HWND, text: &str) -> bool {
+    let owner = resolve_clipboard_owner(owner);
     let mut wide: Vec<u16> = text.encode_utf16().collect();
     wide.push(0);
     let byte_len = wide.len() * core::mem::size_of::<u16>();

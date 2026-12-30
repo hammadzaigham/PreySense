@@ -2653,6 +2653,7 @@ impl AppRuntimeCore {
                             self.game_session.end();
                             self.game_cpu_limits = None;
                             self.sync_display_return_context();
+                            self.close_quick_gaming_tuning_window();
                         } else {
                             self.handle_game_process_exit(activation.process_id);
                         }

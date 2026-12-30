@@ -263,7 +263,7 @@ fn battery_card_target_colors(
             theme.text_primary,
         )
     } else {
-        (theme.card_bg, theme.button_main, theme.text_secondary)
+        (theme.card_bg, theme.button_main, theme.icon_foreground)
     }
 }
 const POPUP_KEY_REFRESH: usize = 0;

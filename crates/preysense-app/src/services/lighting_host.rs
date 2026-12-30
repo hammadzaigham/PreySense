@@ -430,6 +430,7 @@ fn plan_sink_config(
         return config;
     }
     if sink.kind == LightingSinkKind::LightBar
+        && sink.led_count > 1
         && let Some(independent) = plan
             .independent
             .iter()

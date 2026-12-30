@@ -519,4 +519,30 @@ mod tests {
         core.shutdown();
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn game_exit_closes_quick_gaming_tuning_window() {
+        let (mut core, dir, event) = fixture(true);
+        core.handle_foreground_activation(&event);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Active);
+
+        core.open_window(WindowSurfaceId::QuickGaming);
+        let in_tuning = core
+            .windows
+            .quick_gaming
+            .as_ref()
+            .is_some_and(|w| w.with_view(|v| v.mode == crate::views_hw::QuickGamingMode::Tuning));
+        assert!(in_tuning, "QuickGaming should open in Tuning mode for an active game");
+
+        core.handle_game_process_exit(event.process_id);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Idle);
+        assert!(
+            core.windows.quick_gaming.is_none(),
+            "QuickGaming tuning window should close when the game exits"
+        );
+        assert!(!core.windows.is_visible(WindowSurfaceId::QuickGaming));
+
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

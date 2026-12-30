@@ -888,14 +888,17 @@ pub fn discovered_secondary_modes(
     options
 }
 
-/// Discovered modes for a secondary device, plus software effects so any
-/// secondary device (Light Bar, Logo, Hotkey) can run independent effects.
+/// Discovered modes for a secondary device, plus software effects only for
+/// multi-LED light bars (the only secondary devices that run independent
+/// software effects).
 pub fn discovered_secondary_modes_for(
     modes: &[LightingModeInfo],
-    _is_light_bar: bool,
+    allow_software_effects: bool,
 ) -> Vec<SecondaryLightingModeOption> {
     let mut options = discovered_secondary_modes(modes);
-    options.extend(dynamic_bar_software_effects());
+    if allow_software_effects {
+        options.extend(dynamic_bar_software_effects());
+    }
     options
 }
 
@@ -1769,7 +1772,7 @@ mod tests {
     }
 
     #[test]
-    fn secondary_software_effects_are_offered_for_all_secondary_devices() {
+    fn secondary_software_effects_are_only_offered_for_multi_led_light_bars() {
         let modes = [mode(SECONDARY_MODE_DIRECT_VALUE, "Static", false, 0)];
         let has_gradient = |options: &[SecondaryLightingModeOption]| {
             options
@@ -1779,7 +1782,9 @@ mod tests {
         let bar = discovered_secondary_modes_for(&modes, true);
         assert!(has_gradient(&bar));
         assert!(bar.iter().any(|o| o.value == SECONDARY_MODE_DIRECT_VALUE));
-        assert!(has_gradient(&discovered_secondary_modes_for(&modes, false)));
+        let single_led = discovered_secondary_modes_for(&modes, false);
+        assert!(!has_gradient(&single_led));
+        assert!(single_led.iter().any(|o| o.value == SECONDARY_MODE_DIRECT_VALUE));
     }
 
     #[test]

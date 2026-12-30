@@ -3914,8 +3914,9 @@ impl KeyboardLightingView {
         let Some(idx) = Self::secondary_device_index(tab) else {
             return;
         };
+        let allow_software = tab == LightingDeviceTab::LightBar && info.leds.len() > 1;
         self.secondary_mode_options[idx] =
-            discovered_secondary_modes_for(&info.modes, tab == LightingDeviceTab::LightBar);
+            discovered_secondary_modes_for(&info.modes, allow_software);
         let device = &mut self.secondary_devices[idx];
         let name = info.name.to_ascii_lowercase();
         device.is_neo = name.contains("neo");

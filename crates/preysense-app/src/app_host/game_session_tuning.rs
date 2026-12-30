@@ -604,6 +604,18 @@ impl AppRuntimeCore {
         self.transition_game_settings(mode, Overrides::default(), base, Transition::Restore)
     }
 
+    pub(super) fn close_quick_gaming_tuning_window(&mut self) {
+        if self
+            .windows
+            .quick_gaming
+            .as_ref()
+            .is_some_and(|w| w.with_view(|v| v.mode == crate::views_hw::QuickGamingMode::Tuning))
+        {
+            self.windows
+                .close_surface(WindowSurfaceId::QuickGaming, &mut self.state.window_coordinator);
+        }
+    }
+
     pub(super) fn restore_active_game_session(&mut self) -> bool {
         let transition = self.begin_game_exit_display_return();
         let session = Arc::clone(&self.game_session);
@@ -620,6 +632,7 @@ impl AppRuntimeCore {
             self.session_applied = Overrides::default();
             self.game_cpu_limits = None;
             self.apply_saved_mode_tuning(self.state.active_mode);
+            self.close_quick_gaming_tuning_window();
         }
         restored
     }

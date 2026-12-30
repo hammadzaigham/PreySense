@@ -228,22 +228,22 @@ fn caret_index_from_cache(
     ((rel / avg).round() as usize).min(char_count)
 }
 
-/// Returns `true` when either Shift key is currently held down.
+/// Returns `true` when either Shift key is down in the calling thread's message state.
 pub fn is_shift_held() -> bool {
     use preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_SHIFT,
+        GetKeyState, VK_SHIFT,
     };
-    // SAFETY: Read-only Win32 key state query.
-    unsafe { (GetAsyncKeyState(i32::from(VK_SHIFT.0)) as u16 & 0x8000) != 0 }
+    // SAFETY: Read-only Win32 thread-synchronized key state query matching `WM_KEYDOWN`.
+    unsafe { (GetKeyState(i32::from(VK_SHIFT.0)) as u16 & 0x8000) != 0 }
 }
 
-/// Returns `true` when either Control key is currently held down.
+/// Returns `true` when either Control key is down in the calling thread's message state.
 pub fn is_ctrl_held() -> bool {
     use preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_CONTROL,
+        GetKeyState, VK_CONTROL,
     };
-    // SAFETY: Read-only Win32 key state query.
-    unsafe { (GetAsyncKeyState(i32::from(VK_CONTROL.0)) as u16 & 0x8000) != 0 }
+    // SAFETY: Read-only Win32 thread-synchronized key state query matching `WM_KEYDOWN`.
+    unsafe { (GetKeyState(i32::from(VK_CONTROL.0)) as u16 & 0x8000) != 0 }
 }
 
 /// Shared editable text input with 6 DIP corner radius, caret, IME composition
@@ -427,10 +427,14 @@ impl TextBox {
     }
 
     /// Handles standard editing, selection (`Shift+Arrows/Home/End`, `Ctrl+A`), and
-    /// clipboard (`Ctrl+C/X/V`) virtual keys. Returns `true` if handled.
+    /// clipboard (`Ctrl+C/X/V`, `Shift+Insert`) virtual keys. Returns `true` if handled.
     pub fn handle_key_down(&mut self, vk: u16, ctrl: bool, shift: bool) -> bool {
         if self.state.disabled {
             return false;
+        }
+        if shift && !ctrl && vk == 0x2D {
+            self.paste_from_clipboard();
+            return true;
         }
         if ctrl {
             match vk {
@@ -460,14 +464,7 @@ impl TextBox {
                     return true;
                 }
                 0x56 => {
-                    if let Some(clip) = clipboard_get_text(
-                        preysense_platform::windows::Win32::Foundation::HWND::default(),
-                    ) {
-                        let clean: String = clip.chars().filter(|c| !c.is_control()).collect();
-                        if !clean.is_empty() {
-                            self.insert_str(&clean);
-                        }
-                    }
+                    self.paste_from_clipboard();
                     return true;
                 }
                 0x08 => {
@@ -538,15 +535,57 @@ impl TextBox {
         self.handle_pointer_down(rect, pt, shift)
     }
 
+    fn paste_from_clipboard(&mut self) {
+        if let Some(clip) = clipboard_get_text(
+            preysense_platform::windows::Win32::Foundation::HWND::default(),
+        ) {
+            let clean: String = clip.chars().filter(|c| !c.is_control()).collect();
+            if !clean.is_empty() {
+                self.insert_str(&clean);
+            }
+        }
+    }
+
+    fn paste_hex_text(&mut self, clip: &str) {
+        let trimmed = clip.trim();
+        let digits: String = trimmed
+            .chars()
+            .filter(char::is_ascii_hexdigit)
+            .take(6)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        if digits.len() == 6 {
+            self.text = format!("#{digits}");
+            self.caret_char_index = self.char_count();
+            self.collapse_selection();
+            self.reset_caret_blink();
+            return;
+        }
+        let clean: String = clip.chars().filter(|c| !c.is_control()).collect();
+        if !clean.is_empty() {
+            self.insert_str(&clean);
+        }
+        self.sanitize_hex_text();
+    }
+
     /// Key-down helper for `#RRGGBB` hex color inputs: delegates to standard
     /// `handle_key_down` (arrows, Home/End, Shift-select, Backspace/Delete,
-    /// Ctrl+A/C/X/V) and sanitizes pasted text to uppercase `#` + up to 6 hex digits.
+    /// Ctrl+A/C/X/V, Shift+Insert) and sanitizes pasted text to uppercase `#`
+    /// plus up to 6 hex digits. Pasting a full 6-digit hex color replaces the
+    /// current value even if it was not selected.
     pub fn handle_hex_key_down(&mut self, vk: u16, ctrl: bool, shift: bool) -> bool {
-        let handled = self.handle_key_down(vk, ctrl, shift);
-        if handled && ctrl && vk == 0x56 {
-            self.sanitize_hex_text();
+        if self.state.disabled {
+            return false;
         }
-        handled
+        if (ctrl && vk == 0x56) || (shift && !ctrl && vk == 0x2D) {
+            if let Some(clip) = clipboard_get_text(
+                preysense_platform::windows::Win32::Foundation::HWND::default(),
+            ) {
+                self.paste_hex_text(&clip);
+            }
+            return true;
+        }
+        self.handle_key_down(vk, ctrl, shift)
     }
 
     /// Character input helper for `#RRGGBB` hex color inputs (7-char cap, `#`
@@ -1285,6 +1324,17 @@ impl PasswordBox {
         if self.state.disabled {
             return false;
         }
+        if shift && !ctrl && vk == 0x2D {
+            if let Some(clip) = clipboard_get_text(
+                preysense_platform::windows::Win32::Foundation::HWND::default(),
+            ) {
+                let clean: String = clip.chars().filter(|c| !c.is_control()).collect();
+                if !clean.is_empty() {
+                    self.insert_str(&clean);
+                }
+            }
+            return true;
+        }
         if ctrl {
             match vk {
                 0x41 => {
@@ -1969,5 +2019,22 @@ mod tests {
             next_caret_blink_deadline(origin + Duration::from_millis(100)),
             Some(origin + CARET_BLINK_HALF_PERIOD)
         );
+    }
+
+    #[test]
+    fn hex_paste_replaces_existing_value_without_selection() {
+        let mut field = TextBox::new("#000000");
+        field.set_text("#00AEC7");
+        field.set_caret(field.char_count(), false);
+
+        field.paste_hex_text("  #ff00aa\r\n");
+        assert_eq!(field.text(), "#FF00AA");
+        assert_eq!(field.caret_char_index, 7);
+
+        field.paste_hex_text("12bc34");
+        assert_eq!(field.text(), "#12BC34");
+
+        field.paste_hex_text("not-a-color");
+        assert_eq!(field.text(), "#12BC34");
     }
 }
