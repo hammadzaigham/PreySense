@@ -1,5 +1,5 @@
 //! `GameDiscovery.Window` — multi-store & directory scan discovery dialog
-//! (width 620, min 480, max 620, max_height 560, `ShowInTaskbar = false`).
+//! (width 620, min 480, max 620, max_height 560, `ShowInTaskbar = true`).
 
 use preysense_core::games::{GameImportIdentity, GameProfile, GameStorePlatform};
 use preysense_i18n::{Locale, StringKey};
@@ -24,47 +24,131 @@ use super::common::{
     push_close_button_uia, push_uia_node, standard_content_rect,
 };
 
-pub const CANDIDATE_ROW_HEIGHT_DIP: f32 = 30.0;
-pub const CANDIDATE_ROW_STRIDE_DIP: f32 = 34.0;
+pub const CANDIDATE_ROW_HEIGHT_DIP: f32 = 44.0;
+pub const CANDIDATE_ROW_STRIDE_DIP: f32 = 48.0;
 const CANDIDATE_LIST_PAD_V_DIP: f32 = 8.0;
+const FOLDER_ROW_HEIGHT_DIP: f32 = 24.0;
+const FOLDER_CARD_HEIGHT_DIP: f32 = 84.0;
+const ACTION_BTN_HEIGHT_DIP: f32 = 30.0;
+const SELECTION_BAR_HEIGHT_DIP: f32 = 30.0;
+const STATUS_ROW_HEIGHT_DIP: f32 = 26.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum DiscoveryStatus {
     Ready,
+    AddFoldersHint,
+    DiscoveringStores,
     ScanningFolders(usize),
-    Found { total: usize, new_count: usize },
-    NoGamesFound,
-    Cancelled,
+    Found {
+        total: usize,
+        new_count: usize,
+        failed_stores: Vec<GameStorePlatform>,
+    },
+    NoGamesFound {
+        failed_stores: Vec<GameStorePlatform>,
+    },
+    Cancelled {
+        store_import: bool,
+    },
+}
+
+fn store_label_key(store: GameStorePlatform) -> StringKey {
+    match store {
+        GameStorePlatform::Steam => StringKey::Store_Steam,
+        GameStorePlatform::Epic => StringKey::Store_Epic,
+        GameStorePlatform::Gog => StringKey::Store_Gog,
+        GameStorePlatform::Xbox => StringKey::Store_Xbox,
+        GameStorePlatform::Standalone => StringKey::Scan_Folder,
+    }
 }
 
 impl DiscoveryStatus {
-    fn format(self, locale: Locale) -> String {
+    fn format(&self, locale: Locale) -> String {
         match self {
             Self::Ready => preysense_i18n::get(locale, StringKey::Ready).to_string(),
+            Self::AddFoldersHint => preysense_i18n::get(
+                locale,
+                StringKey::Add_one_or_more_folders_to_scan_for_games,
+            )
+            .to_string(),
+            Self::DiscoveringStores => {
+                preysense_i18n::get(locale, StringKey::Discovering_store_libraries).to_string()
+            }
             Self::ScanningFolders(count) => preysense_i18n::format_key(
                 locale,
                 StringKey::Scanning_0_folders,
                 &[&count.to_string()],
             ),
             Self::Found {
-                total: 1,
+                total,
                 new_count,
-            } => preysense_i18n::format_key(
-                locale,
-                StringKey::Discovery_Found_One,
-                &["1", &new_count.to_string()],
-            ),
-            Self::Found { total, new_count } => preysense_i18n::format_key(
-                locale,
-                StringKey::Discovery_Found_Many,
-                &[&total.to_string(), &new_count.to_string()],
-            ),
-            Self::NoGamesFound => {
-                preysense_i18n::get(locale, StringKey::Discovery_No_Installed_Games).to_string()
+                failed_stores,
+            } => {
+                let mut text = if *total == 1 {
+                    preysense_i18n::format_key(
+                        locale,
+                        StringKey::Discovery_Found_One,
+                        &["1", &new_count.to_string()],
+                    )
+                } else {
+                    preysense_i18n::format_key(
+                        locale,
+                        StringKey::Discovery_Found_Many,
+                        &[&total.to_string(), &new_count.to_string()],
+                    )
+                };
+                if !failed_stores.is_empty() {
+                    let names: Vec<&str> = failed_stores
+                        .iter()
+                        .map(|s| preysense_i18n::get(locale, store_label_key(*s)))
+                        .collect();
+                    let joined = names.join(", ");
+                    let warning = preysense_i18n::format_key(
+                        locale,
+                        StringKey::Store_Import_Partial_Failure,
+                        &[&joined],
+                    );
+                    text.push(' ');
+                    text.push_str(&warning);
+                }
+                text
             }
-            Self::Cancelled => preysense_i18n::get(locale, StringKey::Scan_cancelled).to_string(),
+            Self::NoGamesFound { failed_stores } => {
+                if failed_stores.is_empty() {
+                    preysense_i18n::get(locale, StringKey::Discovery_No_Installed_Games).to_string()
+                } else {
+                    let names: Vec<&str> = failed_stores
+                        .iter()
+                        .map(|s| preysense_i18n::get(locale, store_label_key(*s)))
+                        .collect();
+                    let joined = names.join(", ");
+                    preysense_i18n::format_key(
+                        locale,
+                        StringKey::Store_Import_Partial_Failure,
+                        &[&joined],
+                    )
+                }
+            }
+            Self::Cancelled { store_import: true } => {
+                preysense_i18n::get(locale, StringKey::Store_import_cancelled).to_string()
+            }
+            Self::Cancelled {
+                store_import: false,
+            } => preysense_i18n::get(locale, StringKey::Scan_cancelled).to_string(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BtnId {
+    AddFolder,
+    RemoveFolder,
+    ScanNow,
+    CancelScan,
+    SelectNew,
+    DeselectAll,
+    EmptyScanFolder,
+    Confirm,
 }
 
 /// Discovered game row inside `GameDiscoveryView`.
@@ -86,14 +170,14 @@ pub struct GameDiscoveryView {
     pub selected_directory_index: Option<usize>,
     pub scanning: bool,
     pub status_text: String,
+    pub failed_stores: Vec<GameStorePlatform>,
     pub candidates: Vec<DiscoveryCandidate>,
     pub scroll: ScrollViewState,
-    hovered_confirm: bool,
-    pressed_confirm: bool,
-    pressed_browse: bool,
-    hovered_browse: bool,
+    hovered_btn: Option<BtnId>,
+    pressed_btn: Option<BtnId>,
     hovered_candidate: Option<usize>,
     pressed_candidate: Option<usize>,
+    hovered_folder: Option<usize>,
     motion: MotionEngine,
     status_kind: DiscoveryStatus,
     last_auto_status: String,
@@ -118,14 +202,14 @@ impl GameDiscoveryView {
             selected_directory_index: None,
             scanning: false,
             status_text: ready.clone(),
+            failed_stores: Vec::new(),
             candidates: Vec::new(),
             scroll: ScrollViewState::default(),
-            hovered_confirm: false,
-            pressed_confirm: false,
-            pressed_browse: false,
-            hovered_browse: false,
+            hovered_btn: None,
+            pressed_btn: None,
             hovered_candidate: None,
             pressed_candidate: None,
+            hovered_folder: None,
             motion: MotionEngine::default(),
             status_kind: DiscoveryStatus::Ready,
             last_auto_status: ready,
@@ -135,34 +219,175 @@ impl GameDiscoveryView {
 
     /// Re-hydrates discovery mode for a requested store filter (or folder scan when `Standalone`).
     pub fn open_for_store(&mut self, store: Option<GameStorePlatform>) {
-        self.target_store = store;
-        self.folder_scan_mode = store == Some(GameStorePlatform::Standalone);
-        self.scanning = false;
-        self.candidates.clear();
-        self.scroll.scroll_y = 0.0;
-        self.hovered_confirm = false;
-        self.pressed_confirm = false;
-        self.set_status_kind(DiscoveryStatus::Ready);
+        self.open_for_store_with_directories(store, &self.scan_directories.clone());
     }
 
-    fn folder_toolbar_rects(&self, bounds: DipRect) -> Option<DipRect> {
+    /// Re-hydrates discovery mode with saved scan directories from configuration.
+    pub fn open_for_store_with_directories(
+        &mut self,
+        store: Option<GameStorePlatform>,
+        saved_directories: &[String],
+    ) {
+        self.target_store = store;
+        self.folder_scan_mode = store == Some(GameStorePlatform::Standalone);
+        self.scan_directories = saved_directories
+            .iter()
+            .filter(|d| !d.trim().is_empty())
+            .cloned()
+            .collect();
+        self.selected_directory_index = None;
+        self.failed_stores.clear();
+        self.candidates.clear();
+        self.scroll.scroll_y = 0.0;
+        self.hovered_btn = None;
+        self.pressed_btn = None;
+        self.hovered_candidate = None;
+        self.pressed_candidate = None;
+        self.hovered_folder = None;
+        if self.folder_scan_mode {
+            if self.scan_directories.is_empty() {
+                self.scanning = false;
+                self.set_status_kind(DiscoveryStatus::AddFoldersHint);
+            } else {
+                self.scanning = true;
+                self.set_status_kind(DiscoveryStatus::ScanningFolders(
+                    self.scan_directories.len(),
+                ));
+            }
+        } else {
+            self.scanning = true;
+            self.set_status_kind(DiscoveryStatus::DiscoveringStores);
+        }
+    }
+
+    /// Updates saved scan directories (for example after the Win32 folder picker returns).
+    pub fn set_scan_directories(&mut self, dirs: Vec<String>) {
+        self.scan_directories = dirs
+            .into_iter()
+            .filter(|d| !d.trim().is_empty())
+            .collect();
+        if self
+            .selected_directory_index
+            .is_some_and(|i| i >= self.scan_directories.len())
+        {
+            self.selected_directory_index = None;
+        }
+    }
+
+    /// Marks the dialog as actively scanning folders.
+    pub fn begin_folder_scan(&mut self, count: usize) {
+        self.scanning = true;
+        self.failed_stores.clear();
+        self.candidates.clear();
+        self.scroll.scroll_y = 0.0;
+        self.set_status_kind(DiscoveryStatus::ScanningFolders(count));
+    }
+
+    /// Marks the dialog as actively discovering store libraries.
+    pub fn begin_store_discovery(&mut self) {
+        self.scanning = true;
+        self.failed_stores.clear();
+        self.candidates.clear();
+        self.scroll.scroll_y = 0.0;
+        self.set_status_kind(DiscoveryStatus::DiscoveringStores);
+    }
+
+    /// Reports a fatal discovery error while preserving any empty/non-scanning state.
+    pub fn set_error(&mut self, message: String) {
+        self.scanning = false;
+        self.status_text = message;
+    }
+
+    fn folder_card_height(&self) -> f32 {
+        let rows = self.scan_directories.len().clamp(1, 3) as f32;
+        (rows * FOLDER_ROW_HEIGHT_DIP + 12.0).min(FOLDER_CARD_HEIGHT_DIP)
+    }
+
+    fn folder_card_rect(&self, bounds: DipRect) -> Option<DipRect> {
         if !self.folder_scan_mode {
             return None;
         }
-        let bar_y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0;
-        let row = standard_content_rect(bounds, bar_y, 32.0);
-        let btn_w = 148.0_f32;
-        Some(DipRect::new(row.right() - btn_w, row.y, btn_w, row.height))
+        let y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0;
+        Some(standard_content_rect(bounds, y, self.folder_card_height()))
     }
 
-    fn folder_summary_rect(bounds: DipRect, browse: DipRect) -> DipRect {
-        let left = bounds.x + SpacingTokens::WINDOW_CONTENT_MARGIN.left;
-        DipRect::new(
-            left,
-            browse.y,
-            (browse.x - left - 8.0).max(0.0),
-            browse.height,
-        )
+    /// Returns `(add_btn, remove_btn, scan_now_btn)` for folder scan mode.
+    fn folder_action_rects(&self, bounds: DipRect) -> Option<(DipRect, DipRect, DipRect)> {
+        let card = self.folder_card_rect(bounds)?;
+        let y = card.bottom() + 8.0;
+        let left = card.x;
+        let gap = SpacingTokens::CONTROL_GAP;
+        let add_w = 128.0_f32;
+        let rem_w = 96.0_f32;
+        let scan_w = 122.0_f32;
+        let add = DipRect::new(left, y, add_w, ACTION_BTN_HEIGHT_DIP);
+        let remove = DipRect::new(add.right() + gap, y, rem_w, ACTION_BTN_HEIGHT_DIP);
+        let scan = DipRect::new(card.right() - scan_w, y, scan_w, ACTION_BTN_HEIGHT_DIP);
+        Some((add, remove, scan))
+    }
+
+    fn status_row_rect(&self, bounds: DipRect) -> DipRect {
+        let y = if let Some((add, _, _)) = self.folder_action_rects(bounds) {
+            add.bottom() + 8.0
+        } else {
+            bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0
+        };
+        standard_content_rect(bounds, y, STATUS_ROW_HEIGHT_DIP)
+    }
+
+    fn cancel_button_rect(&self, bounds: DipRect) -> Option<DipRect> {
+        if !self.scanning {
+            return None;
+        }
+        let row = self.status_row_rect(bounds);
+        let w = 88.0_f32;
+        Some(DipRect::new(
+            row.right() - w,
+            row.y,
+            w,
+            STATUS_ROW_HEIGHT_DIP,
+        ))
+    }
+
+    fn selection_bar_rects(&self, bounds: DipRect) -> Option<(DipRect, DipRect)> {
+        if self.candidates.is_empty() {
+            return None;
+        }
+        // Cohesive single-row toolbar: status count left, selection actions flush right.
+        let row = self.status_row_rect(bounds);
+        let select_new_w = 136.0_f32;
+        let deselect_w = 104.0_f32;
+        let gap = SpacingTokens::CONTROL_GAP;
+        let deselect = DipRect::new(
+            row.right() - deselect_w,
+            row.y,
+            deselect_w,
+            SELECTION_BAR_HEIGHT_DIP,
+        );
+        let select_new = DipRect::new(
+            deselect.x - gap - select_new_w,
+            row.y,
+            select_new_w,
+            SELECTION_BAR_HEIGHT_DIP,
+        );
+        Some((select_new, deselect))
+    }
+
+    fn empty_scan_folder_rect(&self, bounds: DipRect) -> Option<DipRect> {
+        if self.folder_scan_mode || self.scanning || !self.candidates.is_empty() {
+            return None;
+        }
+        let list_rect = self.candidate_list_rect(bounds);
+        let badge_size = 52.0_f32;
+        let group_h = badge_size + 10.0 + 22.0 + 14.0 + ACTION_BTN_HEIGHT_DIP;
+        let top_y = list_rect.y + (list_rect.height - group_h) * 0.5;
+        let btn_w = 138.0_f32;
+        Some(DipRect::new(
+            list_rect.center_x() - btn_w * 0.5,
+            top_y + badge_size + 10.0 + 22.0 + 14.0,
+            btn_w,
+            ACTION_BTN_HEIGHT_DIP,
+        ))
     }
 
     pub fn localized_status(&self, ctx: &HwViewContext) -> String {
@@ -191,26 +416,36 @@ impl GameDiscoveryView {
     }
 
     fn empty_result(&self) -> bool {
-        self.status_kind == DiscoveryStatus::NoGamesFound
+        matches!(self.status_kind, DiscoveryStatus::NoGamesFound { .. })
+            && self.status_text == self.last_auto_status
+            && self.failed_stores.is_empty()
+    }
+
+    pub fn hide_status_row(&self) -> bool {
+        !self.scanning
+            && matches!(
+                self.status_kind,
+                DiscoveryStatus::Ready | DiscoveryStatus::NoGamesFound { .. }
+            )
+            && self.failed_stores.is_empty()
             && self.status_text == self.last_auto_status
     }
 
-    fn hide_status_row(&self) -> bool {
-        matches!(
-            self.status_kind,
-            DiscoveryStatus::Ready | DiscoveryStatus::NoGamesFound
-        ) && self.status_text == self.last_auto_status
-    }
-
     pub fn candidate_list_rect(&self, bounds: DipRect) -> DipRect {
-        let status_h = if self.hide_status_row() { 0.0 } else { 28.0 };
-        let folder_h = if self.folder_scan_mode { 40.0 } else { 0.0 };
-        let y = bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0 + folder_h + status_h;
+        let top = if self.hide_status_row() && self.candidates.is_empty() {
+            if let Some((add, _, _)) = self.folder_action_rects(bounds) {
+                add.bottom() + 10.0
+            } else {
+                bounds.y + SpacingTokens::TITLE_BAR_HEIGHT + 10.0
+            }
+        } else {
+            self.status_row_rect(bounds).bottom() + 8.0
+        };
         let footer_h = WindowFooterSurface::desired_height();
         let list_h =
-            (bounds.bottom() - y - footer_h - SpacingTokens::WINDOW_FOOTER_MARGIN.vertical())
+            (bounds.bottom() - top - footer_h - SpacingTokens::WINDOW_FOOTER_MARGIN.vertical())
                 .max(0.0);
-        standard_content_rect(bounds, y, list_h)
+        standard_content_rect(bounds, top, list_h)
     }
 
     pub fn sync_scroll_metrics(&mut self, viewport_height: f32) {
@@ -268,35 +503,119 @@ impl GameDiscoveryView {
         )
     }
 
+    fn confirm_label(&self, ctx: &HwViewContext) -> String {
+        let count = self.selected_count();
+        if self.folder_scan_mode {
+            if count > 0 {
+                preysense_i18n::format_key(
+                    ctx.locale,
+                    StringKey::Add_Selected_0,
+                    &[&count.to_string()],
+                )
+            } else {
+                ctx.tr(StringKey::Add_Selected).to_string()
+            }
+        } else if count > 0 {
+            preysense_i18n::format_key(
+                ctx.locale,
+                StringKey::Import_Selected_0,
+                &[&count.to_string()],
+            )
+        } else {
+            ctx.tr(StringKey::Import_Selected).to_string()
+        }
+    }
+
     /// Populates candidates marking duplicates against `existing` profiles using
-    /// `GameImportIdentity`. New games default selected; duplicates default unchecked.
+    /// `GameImportIdentity` and deduplicating within the incoming batch.
     pub fn set_results(&mut self, discovered: Vec<GameProfile>, existing: &[GameProfile]) {
-        let identity = GameImportIdentity::new(existing);
+        self.set_results_with_failures(discovered, existing, Vec::new());
+    }
+
+    /// Populates candidates along with any stores that failed during parallel discovery.
+    pub fn set_results_with_failures(
+        &mut self,
+        discovered: Vec<GameProfile>,
+        existing: &[GameProfile],
+        failed_stores: Vec<GameStorePlatform>,
+    ) {
+        let existing_identity = GameImportIdentity::new(existing);
+        let mut batch_identity = GameImportIdentity::default();
         self.scanning = false;
-        self.candidates = discovered
-            .into_iter()
-            .map(|profile| {
-                let already_exists = identity.contains(&profile);
-                let subtitle = format!(
-                    "{} · {}",
-                    profile.effective_store().as_str(),
-                    profile.executable_path
+        self.failed_stores = failed_stores.clone();
+
+        let mut items: Vec<DiscoveryCandidate> = Vec::new();
+        for profile in discovered {
+            if profile.executable_path.trim().is_empty()
+                && profile
+                    .launch_target
+                    .as_deref()
+                    .is_none_or(|t| t.trim().is_empty())
+            {
+                continue;
+            }
+            if batch_identity.contains(&profile) {
+                continue;
+            }
+            batch_identity.add(&profile);
+            let already_exists = existing_identity.contains(&profile);
+            let subtitle = if self.folder_scan_mode {
+                profile.executable_path.clone()
+            } else {
+                let store = preysense_i18n::get(
+                    Locale::EnUs,
+                    store_label_key(profile.effective_store()),
                 );
-                DiscoveryCandidate {
-                    profile,
-                    subtitle,
-                    already_exists,
-                    selected: !already_exists,
+                let detail = profile
+                    .install_directory
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| {
+                        profile
+                            .launch_target
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                    })
+                    .unwrap_or(&profile.executable_path);
+                if detail.trim().is_empty() {
+                    store.to_string()
+                } else {
+                    format!("{store} \u{2022} {detail}")
                 }
-            })
-            .collect();
+            };
+            items.push(DiscoveryCandidate {
+                profile,
+                subtitle,
+                already_exists,
+                selected: !already_exists,
+            });
+        }
+
+        items.sort_by(|a, b| {
+            a.profile
+                .effective_store()
+                .as_str()
+                .cmp(b.profile.effective_store().as_str())
+                .then_with(|| {
+                    a.profile
+                        .display_name
+                        .to_ascii_lowercase()
+                        .cmp(&b.profile.display_name.to_ascii_lowercase())
+                })
+        });
+
+        self.candidates = items;
         self.scroll.scroll_y = 0.0;
         let total = self.candidates.len();
         let new_count = self.candidates.iter().filter(|c| !c.already_exists).count();
         self.set_status_kind(if total == 0 {
-            DiscoveryStatus::NoGamesFound
+            DiscoveryStatus::NoGamesFound { failed_stores }
         } else {
-            DiscoveryStatus::Found { total, new_count }
+            DiscoveryStatus::Found {
+                total,
+                new_count,
+                failed_stores,
+            }
         });
     }
 
@@ -342,24 +661,29 @@ impl GameDiscoveryView {
         {
             self.scan_directories.remove(idx);
             self.selected_directory_index = None;
+            self.pending_actions
+                .push(HwViewAction::UpdateScanDirectories(
+                    self.scan_directories.clone(),
+                ));
         }
     }
 
     pub fn click_scan_now(&mut self) {
         if !self.scan_directories.is_empty() {
-            self.scanning = true;
-            self.set_status_kind(DiscoveryStatus::ScanningFolders(
-                self.scan_directories.len(),
-            ));
+            self.begin_folder_scan(self.scan_directories.len());
             self.pending_actions.push(HwViewAction::StartDirectoryScan(
                 self.scan_directories.clone(),
             ));
+        } else {
+            self.set_status_kind(DiscoveryStatus::AddFoldersHint);
         }
     }
 
     pub fn click_cancel_scan(&mut self) {
         self.scanning = false;
-        self.set_status_kind(DiscoveryStatus::Cancelled);
+        self.set_status_kind(DiscoveryStatus::Cancelled {
+            store_import: !self.folder_scan_mode,
+        });
         self.pending_actions.push(HwViewAction::CancelDiscoveryScan);
     }
 
@@ -375,6 +699,81 @@ impl GameDiscoveryView {
                 .push(HwViewAction::ImportDiscoveredGames(chosen));
         }
     }
+
+    fn hit_test_button(&self, pt: DipPoint, bounds: DipRect) -> Option<BtnId> {
+        if let Some((add, remove, scan)) = self.folder_action_rects(bounds) {
+            if add.contains(pt) {
+                return Some(BtnId::AddFolder);
+            }
+            if remove.contains(pt) && self.selected_directory_index.is_some() {
+                return Some(BtnId::RemoveFolder);
+            }
+            if scan.contains(pt) && !self.scanning && !self.scan_directories.is_empty() {
+                return Some(BtnId::ScanNow);
+            }
+        }
+        if let Some(cancel) = self.cancel_button_rect(bounds)
+            && cancel.contains(pt)
+        {
+            return Some(BtnId::CancelScan);
+        }
+        if let Some((sel_new, deselect)) = self.selection_bar_rects(bounds) {
+            if sel_new.contains(pt) {
+                return Some(BtnId::SelectNew);
+            }
+            if deselect.contains(pt) {
+                return Some(BtnId::DeselectAll);
+            }
+        }
+        if let Some(empty_scan) = self.empty_scan_folder_rect(bounds)
+            && empty_scan.contains(pt)
+        {
+            return Some(BtnId::EmptyScanFolder);
+        }
+        if self.selected_count() > 0 && self.confirm_button_rect(bounds).contains(pt) {
+            return Some(BtnId::Confirm);
+        }
+        None
+    }
+
+    fn hit_test_folder_row(&self, pt: DipPoint, bounds: DipRect) -> Option<usize> {
+        let card = self.folder_card_rect(bounds)?;
+        if !card.contains(pt) || self.scan_directories.is_empty() {
+            return None;
+        }
+        let rel_y = pt.y - card.y - 6.0;
+        if rel_y < 0.0 {
+            return None;
+        }
+        let idx = (rel_y / FOLDER_ROW_HEIGHT_DIP).floor() as usize;
+        (idx < self.scan_directories.len()).then_some(idx)
+    }
+
+    fn hit_test_candidate(&self, pt: DipPoint, bounds: DipRect) -> Option<usize> {
+        let list_rect = self.candidate_list_rect(bounds);
+        if !list_rect.contains(pt) {
+            return None;
+        }
+        let content_h = self.candidate_content_height();
+        let max_scroll = (content_h - list_rect.height).max(0.0);
+        let sy = self.scroll.scroll_y.clamp(0.0, max_scroll);
+        let rel_y = pt.y - list_rect.y - CANDIDATE_LIST_PAD_V_DIP + sy;
+        if rel_y < 0.0 {
+            return None;
+        }
+        let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
+        let off = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
+        (idx < self.candidates.len() && off <= CANDIDATE_ROW_HEIGHT_DIP).then_some(idx)
+    }
+
+    fn btn_state(&self, id: BtnId, disabled: bool) -> InteractionState {
+        InteractionState {
+            disabled,
+            hovered: !disabled && self.hovered_btn == Some(id),
+            pressed: !disabled && self.pressed_btn == Some(id),
+            keyboard_focused: false,
+        }
+    }
 }
 
 impl HwViewSurface for GameDiscoveryView {
@@ -383,11 +782,35 @@ impl HwViewSurface for GameDiscoveryView {
     }
 
     fn title(&self, ctx: &HwViewContext) -> String {
-        ctx.tr(StringKey::AppTitle_Discover_Games).to_string()
+        let key = if self.folder_scan_mode {
+            StringKey::Scan_Folder
+        } else if let Some(store) = self.target_store {
+            store_label_key(store)
+        } else {
+            StringKey::Import_All_Stores
+        };
+        ctx.tr(key).to_string()
     }
 
     fn measure_height_dip(&self, _ctx: &HwViewContext) -> f32 {
-        560.0
+        let header = SpacingTokens::TITLE_BAR_HEIGHT + 10.0;
+        let folder_h = if self.folder_scan_mode {
+            self.folder_card_height() + 8.0 + ACTION_BTN_HEIGHT_DIP + 8.0
+        } else {
+            0.0
+        };
+        let status_h = if self.hide_status_row() && self.candidates.is_empty() {
+            0.0
+        } else {
+            SELECTION_BAR_HEIGHT_DIP + 8.0
+        };
+        let list_h = if self.candidates.is_empty() {
+            168.0
+        } else {
+            self.candidate_content_height().clamp(112.0, 380.0)
+        };
+        let footer = WindowFooterSurface::desired_height() + SpacingTokens::WINDOW_FOOTER_MARGIN.vertical();
+        (header + folder_h + status_h + list_h + footer).clamp(280.0, 560.0)
     }
 
     fn drain_actions(&mut self) -> Vec<HwViewAction> {
@@ -399,7 +822,7 @@ impl HwViewSurface for GameDiscoveryView {
         let mut children = Vec::new();
         let bounds = ctx.client_bounds(origin_px);
         let screen = |rect| super::common::dip_rect_to_screen_px(rect, origin_px, ctx.dpi);
-        if let Some(browse) = self.folder_toolbar_rects(bounds) {
+        if let Some(card) = self.folder_card_rect(bounds) {
             push_uia_node(
                 store,
                 root_id,
@@ -408,7 +831,24 @@ impl HwViewSurface for GameDiscoveryView {
                 "GameDiscovery.FoldersListBox",
                 ctx.tr(StringKey::Scan_Directories),
                 UiaControlKind::Group,
-                screen(Self::folder_summary_rect(bounds, browse)),
+                screen(card),
+                true,
+                Some(self.scan_directories.join("; ")),
+                None,
+                None,
+                None,
+            );
+        }
+        if let Some((add, remove, scan)) = self.folder_action_rects(bounds) {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1903,
+                "GameDiscovery.AddFolderButton",
+                ctx.tr(StringKey::Add_Folder),
+                UiaControlKind::Button,
+                screen(add),
                 true,
                 None,
                 None,
@@ -419,11 +859,92 @@ impl HwViewSurface for GameDiscoveryView {
                 store,
                 root_id,
                 &mut children,
-                1903,
-                "GameDiscovery.BrowseScanButton",
+                1906,
+                "GameDiscovery.RemoveFolderButton",
+                ctx.tr(StringKey::Remove),
+                UiaControlKind::Button,
+                screen(remove),
+                self.selected_directory_index.is_some(),
+                None,
+                None,
+                None,
+                None,
+            );
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1907,
+                "GameDiscovery.ScanNowButton",
+                ctx.tr(StringKey::Scan_Now),
+                UiaControlKind::Button,
+                screen(scan),
+                !self.scanning && !self.scan_directories.is_empty(),
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+        if let Some(cancel) = self.cancel_button_rect(bounds) {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1908,
+                "GameDiscovery.CancelScanButton",
+                ctx.tr(StringKey::Cancel),
+                UiaControlKind::Button,
+                screen(cancel),
+                true,
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+        if let Some((sel_new, deselect)) = self.selection_bar_rects(bounds) {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1909,
+                "GameDiscovery.SelectNewButton",
+                ctx.tr(StringKey::Select_New),
+                UiaControlKind::Button,
+                screen(sel_new),
+                true,
+                None,
+                None,
+                None,
+                None,
+            );
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1910,
+                "GameDiscovery.DeselectAllButton",
+                ctx.tr(StringKey::Deselect_All),
+                UiaControlKind::Button,
+                screen(deselect),
+                true,
+                None,
+                None,
+                None,
+                None,
+            );
+        }
+        if let Some(empty_scan) = self.empty_scan_folder_rect(bounds) {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1911,
+                "GameDiscovery.EmptyScanFolderButton",
                 ctx.tr(StringKey::Scan_Folder),
                 UiaControlKind::Button,
-                screen(browse),
+                screen(empty_scan),
                 true,
                 None,
                 None,
@@ -462,7 +983,7 @@ impl HwViewSurface for GameDiscoveryView {
             );
             let label = if c.already_exists {
                 format!(
-                    "{}  ({})",
+                    "{} ({})",
                     c.profile.display_name,
                     ctx.tr(StringKey::Already_Added)
                 )
@@ -479,7 +1000,7 @@ impl HwViewSurface for GameDiscoveryView {
                 UiaControlKind::CheckBox,
                 screen(row.intersect(list_rect).unwrap_or(DipRect::ZERO)),
                 true,
-                None,
+                Some(c.subtitle.clone()),
                 Some(c.selected),
                 None,
                 None,
@@ -491,7 +1012,7 @@ impl HwViewSurface for GameDiscoveryView {
             &mut children,
             1905,
             "GameDiscovery.ConfirmButton",
-            ctx.tr(StringKey::Add_Selected),
+            &self.confirm_label(ctx),
             UiaControlKind::Button,
             screen(self.confirm_button_rect(bounds)),
             self.selected_count() > 0,
@@ -534,27 +1055,9 @@ impl HwViewSurface for GameDiscoveryView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, bounds: DipRect, ctx: &HwViewContext) -> bool {
-        let confirm_enabled = self.selected_count() > 0;
-        let next_confirm = confirm_enabled && self.confirm_button_rect(bounds).contains(pt);
-        let next_browse = self
-            .folder_toolbar_rects(bounds)
-            .is_some_and(|browse| browse.contains(pt));
-        let list_rect = self.candidate_list_rect(bounds);
-        let next_candidate = if list_rect.contains(pt) {
-            let content_h = self.candidate_content_height();
-            let max_scroll = (content_h - list_rect.height).max(0.0);
-            let sy = self.scroll.scroll_y.clamp(0.0, max_scroll);
-            let rel_y = pt.y - list_rect.y - CANDIDATE_LIST_PAD_V_DIP + sy;
-            if rel_y >= 0.0 {
-                let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
-                let off = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
-                (idx < self.candidates.len() && off <= CANDIDATE_ROW_HEIGHT_DIP).then_some(idx)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        let next_btn = self.hit_test_button(pt, bounds);
+        let next_folder = self.hit_test_folder_row(pt, bounds);
+        let next_candidate = self.hit_test_candidate(pt, bounds);
         let cand_changed = self.hovered_candidate != next_candidate;
         if cand_changed {
             let now = std::time::Instant::now();
@@ -584,10 +1087,11 @@ impl HwViewSurface for GameDiscoveryView {
                 }
             }
         }
-        let changed =
-            self.hovered_confirm != next_confirm || self.hovered_browse != next_browse || cand_changed;
-        self.hovered_confirm = next_confirm;
-        self.hovered_browse = next_browse;
+        let changed = self.hovered_btn != next_btn
+            || self.hovered_folder != next_folder
+            || cand_changed;
+        self.hovered_btn = next_btn;
+        self.hovered_folder = next_folder;
         changed
     }
 
@@ -601,34 +1105,15 @@ impl HwViewSurface for GameDiscoveryView {
         if button != MouseButton::Left {
             return false;
         }
-        if let Some(browse) = self.folder_toolbar_rects(bounds)
-            && browse.contains(pt)
-        {
-            self.pressed_browse = true;
+        if let Some(btn) = self.hit_test_button(pt, bounds) {
+            self.pressed_btn = Some(btn);
             return true;
         }
-        let confirm_rect = self.confirm_button_rect(bounds);
-        if confirm_rect.contains(pt) {
-            if self.selected_count() > 0 {
-                self.pressed_confirm = true;
-                return true;
-            }
-            return false;
+        if let Some(idx) = self.hit_test_folder_row(pt, bounds) {
+            self.selected_directory_index = Some(idx);
+            return true;
         }
-        let list_rect = self.candidate_list_rect(bounds);
-        if !list_rect.contains(pt) {
-            return false;
-        }
-        let content_h = self.candidate_content_height();
-        let max_scroll = (content_h - list_rect.height).max(0.0);
-        let sy = self.scroll.scroll_y.clamp(0.0, max_scroll);
-        let rel_y = pt.y - list_rect.y - CANDIDATE_LIST_PAD_V_DIP + sy;
-        if rel_y < 0.0 {
-            return false;
-        }
-        let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
-        let offset_in_stride = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
-        if idx < self.candidates.len() && offset_in_stride <= CANDIDATE_ROW_HEIGHT_DIP {
+        if let Some(idx) = self.hit_test_candidate(pt, bounds) {
             self.pressed_candidate = Some(idx);
             return true;
         }
@@ -640,84 +1125,81 @@ impl HwViewSurface for GameDiscoveryView {
         pt: DipPoint,
         button: MouseButton,
         bounds: DipRect,
-        _ctx: &HwViewContext,
+        ctx: &HwViewContext,
     ) -> bool {
         if button != MouseButton::Left {
             return false;
         }
         if let Some(pressed_idx) = self.pressed_candidate.take() {
-            let list_rect = self.candidate_list_rect(bounds);
-            if list_rect.contains(pt) {
-                let content_h = self.candidate_content_height();
-                let max_scroll = (content_h - list_rect.height).max(0.0);
-                let sy = self.scroll.scroll_y.clamp(0.0, max_scroll);
-                let rel_y = pt.y - list_rect.y - CANDIDATE_LIST_PAD_V_DIP + sy;
-                if rel_y >= 0.0 {
-                    let idx = (rel_y / CANDIDATE_ROW_STRIDE_DIP).floor() as usize;
-                    let offset_in_stride = rel_y - idx as f32 * CANDIDATE_ROW_STRIDE_DIP;
-                    if idx == pressed_idx
-                        && idx < self.candidates.len()
-                        && offset_in_stride <= CANDIDATE_ROW_HEIGHT_DIP
-                    {
-                        let prev_checked = Some(self.candidates[idx].selected);
-                        self.toggle_candidate(idx);
-                        let next_checked = Some(self.candidates[idx].selected);
-                        let cb = Checkbox {
-                            label: String::new(),
-                            checked: next_checked,
-                            state: InteractionState {
-                                hovered: self.hovered_candidate == Some(idx),
-                                ..Default::default()
-                            },
-                            automation_id: String::new(),
-                        };
-                        cb.animate_toggle(
-                            &mut self.motion,
-                            0x5100 + idx as u64,
-                            prev_checked,
-                            &_ctx.theme,
-                            std::time::Instant::now(),
-                        );
-                    }
+            if self.hit_test_candidate(pt, bounds) == Some(pressed_idx) {
+                let prev_checked = Some(self.candidates[pressed_idx].selected);
+                self.toggle_candidate(pressed_idx);
+                let next_checked = Some(self.candidates[pressed_idx].selected);
+                let cb = Checkbox {
+                    label: String::new(),
+                    checked: next_checked,
+                    state: InteractionState {
+                        hovered: self.hovered_candidate == Some(pressed_idx),
+                        ..Default::default()
+                    },
+                    automation_id: String::new(),
+                };
+                cb.animate_toggle(
+                    &mut self.motion,
+                    0x5100 + pressed_idx as u64,
+                    prev_checked,
+                    &ctx.theme,
+                    std::time::Instant::now(),
+                );
+            }
+            return true;
+        }
+        if let Some(pressed_btn) = self.pressed_btn.take() {
+            if self.hit_test_button(pt, bounds) == Some(pressed_btn) {
+                match pressed_btn {
+                    BtnId::AddFolder => self
+                        .pending_actions
+                        .push(HwViewAction::BrowseDiscoveryFolder),
+                    BtnId::RemoveFolder => self.remove_selected_directory(),
+                    BtnId::ScanNow => self.click_scan_now(),
+                    BtnId::CancelScan => self.click_cancel_scan(),
+                    BtnId::SelectNew => self.select_new_only(),
+                    BtnId::DeselectAll => self.deselect_all(),
+                    BtnId::EmptyScanFolder => self
+                        .pending_actions
+                        .push(HwViewAction::OpenGameDiscovery(Some(
+                            GameStorePlatform::Standalone,
+                        ))),
+                    BtnId::Confirm => self.click_import_selected(),
                 }
             }
             return true;
         }
-        if self.pressed_browse {
-            self.pressed_browse = false;
-            if self
-                .folder_toolbar_rects(bounds)
-                .is_some_and(|r| r.contains(pt))
-            {
-                self.pending_actions
-                    .push(HwViewAction::BrowseDiscoveryFolder);
-            }
-            return true;
-        }
-        if self.pressed_confirm {
-            self.pressed_confirm = false;
-            if self.confirm_button_rect(bounds).contains(pt) && self.selected_count() > 0 {
-                self.click_import_selected();
-            }
-            return true;
-        }
         false
     }
 
-    fn handle_key_down(&mut self, _vk: u16, _ctx: &HwViewContext) -> bool {
+    fn handle_key_down(&mut self, vk: u16, _ctx: &HwViewContext) -> bool {
+        // Escape cancels an active scan before letting the host close the window.
+        if vk == 0x1B && self.scanning {
+            self.click_cancel_scan();
+            return true;
+        }
         false
     }
 
     fn cancel_pointer(&mut self) {
-        self.hovered_confirm = false;
-        self.pressed_confirm = false;
-        self.hovered_browse = false;
-        self.pressed_browse = false;
+        self.hovered_btn = None;
+        self.pressed_btn = None;
         self.hovered_candidate = None;
         self.pressed_candidate = None;
+        self.hovered_folder = None;
     }
 
     fn on_hidden(&mut self) {
+        if self.scanning {
+            self.scanning = false;
+            self.pending_actions.push(HwViewAction::CancelDiscoveryScan);
+        }
         self.cancel_pointer();
         self.motion.clear_all();
     }
@@ -748,22 +1230,11 @@ impl HwViewSurface for GameDiscoveryView {
             bounds.width,
             SpacingTokens::TITLE_BAR_HEIGHT,
         );
-        draw_localized_title_bar(
-            &self.title_bar,
-            canvas,
-            bar,
-            theme,
-            loc,
-            ctx.tr(StringKey::Discover_Games),
-        )?;
+        draw_localized_title_bar(&self.title_bar, canvas, bar, theme, loc, &self.title(ctx))?;
 
-        if let Some(browse_rect) = self.folder_toolbar_rects(bounds) {
-            let folder_summary = if self.scan_directories.is_empty() {
-                ctx.tr(StringKey::Scan_Directories).to_string()
-            } else {
-                self.scan_directories.join("; ")
-            };
-            let label_fmt = TextFormatKey::new(
+        if let Some(card) = self.folder_card_rect(bounds) {
+            canvas.fill_rounded_rect(card, RadiiTokens::CARD, theme.card_bg)?;
+            let dir_fmt = TextFormatKey::new(
                 TypographyTokens::FONT_FAMILY,
                 TypographyTokens::FONT_SIZE_CONTROL,
                 TextWeight::Normal,
@@ -771,40 +1242,118 @@ impl HwViewSurface for GameDiscoveryView {
             )
             .with_align(TextAlign::Leading, VerticalAlign::Center)
             .with_ellipsis(true);
-            canvas.draw_text(
-                &folder_summary,
-                Self::folder_summary_rect(bounds, browse_rect),
-                &label_fmt,
-                theme.text_secondary,
-                None,
-            )?;
-            let mut browse_btn =
-                Button::new(ctx.tr(StringKey::Scan_Folder), ButtonVariant::Primary);
-            browse_btn.icon_key = Some("Lucide.FolderOpen");
-            browse_btn.automation_id = "GameDiscovery.ScanFolderButton".to_string();
-            browse_btn.state.hovered = self.hovered_browse;
-            browse_btn.state.pressed = self.pressed_browse;
-            browse_btn.draw(canvas, browse_rect, theme, loc)?;
+            canvas.push_clip(card);
+            if self.scan_directories.is_empty() {
+                canvas.draw_text(
+                    ctx.tr(StringKey::Add_one_or_more_folders_to_scan_for_games),
+                    DipRect::new(card.x + 12.0, card.y, (card.width - 24.0).max(0.0), card.height),
+                    &dir_fmt,
+                    theme.text_muted,
+                    None,
+                )?;
+            } else {
+                for (i, dir) in self.scan_directories.iter().enumerate() {
+                    let row = DipRect::new(
+                        card.x + 6.0,
+                        card.y + 6.0 + i as f32 * FOLDER_ROW_HEIGHT_DIP,
+                        (card.width - 12.0).max(0.0),
+                        FOLDER_ROW_HEIGHT_DIP,
+                    );
+                    if self.selected_directory_index == Some(i) {
+                        canvas.fill_rounded_rect(row, RadiiTokens::CONTROL, theme.button_hover)?;
+                    } else if self.hovered_folder == Some(i) {
+                        canvas.fill_rounded_rect(row, RadiiTokens::CONTROL, theme.elevated_card_bg)?;
+                    }
+                    let fg = if self.selected_directory_index == Some(i) {
+                        theme.text_primary
+                    } else {
+                        theme.text_secondary
+                    };
+                    canvas.draw_text(
+                        dir,
+                        DipRect::new(row.x + 8.0, row.y, (row.width - 16.0).max(0.0), row.height),
+                        &dir_fmt,
+                        fg,
+                        None,
+                    )?;
+                }
+            }
+            canvas.pop_clip();
         }
 
-        let status_y = bar.bottom() + 12.0 + if self.folder_scan_mode { 40.0 } else { 0.0 };
-        let status_fmt = TextFormatKey::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_BODY,
-            TextWeight::Normal,
-            loc,
-        )
-        .with_align(TextAlign::Leading, VerticalAlign::Center)
-        .with_ellipsis(true);
-        let status_label = self.localized_status(ctx);
+        if let Some((add_rect, remove_rect, scan_rect)) = self.folder_action_rects(bounds) {
+            let mut add_btn = Button::new(ctx.tr(StringKey::Add_Folder), ButtonVariant::Standard);
+            add_btn.icon_key = Some("Lucide.FolderOpen");
+            add_btn.automation_id = "GameDiscovery.AddFolderButton".to_string();
+            add_btn.state = self.btn_state(BtnId::AddFolder, false);
+            add_btn.draw(canvas, add_rect, theme, loc)?;
+
+            let mut remove_btn = Button::new(ctx.tr(StringKey::Remove), ButtonVariant::Standard);
+            remove_btn.automation_id = "GameDiscovery.RemoveFolderButton".to_string();
+            remove_btn.state =
+                self.btn_state(BtnId::RemoveFolder, self.selected_directory_index.is_none());
+            remove_btn.draw(canvas, remove_rect, theme, loc)?;
+
+            let mut scan_btn = Button::new(ctx.tr(StringKey::Scan_Now), ButtonVariant::Primary);
+            scan_btn.icon_key = Some("Lucide.Search");
+            scan_btn.automation_id = "GameDiscovery.ScanNowButton".to_string();
+            scan_btn.state = self.btn_state(
+                BtnId::ScanNow,
+                self.scanning || self.scan_directories.is_empty(),
+            );
+            scan_btn.draw(canvas, scan_rect, theme, loc)?;
+        }
+
         if !self.hide_status_row() {
+            let row = self.status_row_rect(bounds);
+            let cancel_rect = self.cancel_button_rect(bounds);
+            let sel_rects = self.selection_bar_rects(bounds);
+            let right_bound = match (cancel_rect, sel_rects) {
+                (Some(cr), _) => cr.x - 8.0,
+                (None, Some((sel_new, _))) => sel_new.x - 8.0,
+                (None, None) => row.right(),
+            };
+            let text_w = (right_bound - row.x).max(0.0);
+            let status_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_BODY,
+                TextWeight::Normal,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
+            let color = if !self.failed_stores.is_empty() {
+                theme.warning_text
+            } else {
+                theme.text_secondary
+            };
             canvas.draw_text(
-                &status_label,
-                standard_content_rect(bounds, status_y, 20.0),
+                &self.localized_status(ctx),
+                DipRect::new(row.x, row.y, text_w, row.height.max(SELECTION_BAR_HEIGHT_DIP)),
                 &status_fmt,
-                theme.text_secondary,
+                color,
                 None,
             )?;
+            if let Some(cr) = cancel_rect {
+                let mut cancel_btn =
+                    Button::new(ctx.tr(StringKey::Cancel), ButtonVariant::Standard);
+                cancel_btn.automation_id = "GameDiscovery.CancelScanButton".to_string();
+                cancel_btn.state = self.btn_state(BtnId::CancelScan, false);
+                cancel_btn.draw(canvas, cr, theme, loc)?;
+            }
+        }
+
+        if let Some((sel_new_rect, deselect_rect)) = self.selection_bar_rects(bounds) {
+            let mut sel_new = Button::new(ctx.tr(StringKey::Select_New), ButtonVariant::Standard);
+            sel_new.automation_id = "GameDiscovery.SelectNewButton".to_string();
+            sel_new.state = self.btn_state(BtnId::SelectNew, false);
+            sel_new.draw(canvas, sel_new_rect, theme, loc)?;
+
+            let mut deselect =
+                Button::new(ctx.tr(StringKey::Deselect_All), ButtonVariant::Standard);
+            deselect.automation_id = "GameDiscovery.DeselectAllButton".to_string();
+            deselect.state = self.btn_state(BtnId::DeselectAll, false);
+            deselect.draw(canvas, deselect_rect, theme, loc)?;
         }
 
         let list_rect = self.candidate_list_rect(bounds);
@@ -819,8 +1368,14 @@ impl HwViewSurface for GameDiscoveryView {
 
         canvas.push_clip(list_rect);
         if self.candidates.is_empty() && !self.scanning {
+            let empty_btn = self.empty_scan_folder_rect(bounds);
             let badge_size = 52.0_f32;
-            let group_h = badge_size + 10.0 + 22.0;
+            let extra = if empty_btn.is_some() {
+                14.0 + ACTION_BTN_HEIGHT_DIP
+            } else {
+                0.0
+            };
+            let group_h = badge_size + 10.0 + 22.0 + extra;
             let top_y = list_rect.y + (list_rect.height - group_h) * 0.5;
             let badge = DipRect::new(
                 list_rect.center_x() - badge_size * 0.5,
@@ -846,6 +1401,7 @@ impl HwViewSurface for GameDiscoveryView {
                 loc,
             )
             .with_align(TextAlign::Center, VerticalAlign::Center);
+            let status_label = self.localized_status(ctx);
             canvas.draw_text(
                 if self.empty_result() {
                     &status_label
@@ -862,7 +1418,23 @@ impl HwViewSurface for GameDiscoveryView {
                 theme.text_primary,
                 None,
             )?;
+            if let Some(eb) = empty_btn {
+                let mut scan_btn =
+                    Button::new(ctx.tr(StringKey::Scan_Folder), ButtonVariant::Standard);
+                scan_btn.icon_key = Some("Lucide.FolderOpen");
+                scan_btn.automation_id = "GameDiscovery.EmptyScanFolderButton".to_string();
+                scan_btn.state = self.btn_state(BtnId::EmptyScanFolder, false);
+                scan_btn.draw(canvas, eb, theme, loc)?;
+            }
         } else {
+            let sub_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CAPTION,
+                TextWeight::Normal,
+                loc,
+            )
+            .with_align(TextAlign::Leading, VerticalAlign::Center)
+            .with_ellipsis(true);
             let range = self.visible_candidate_range(list_rect.height);
             for i in range {
                 let c = &self.candidates[i];
@@ -873,6 +1445,7 @@ impl HwViewSurface for GameDiscoveryView {
                     (list_rect.width - 24.0 - right_gutter).max(0.0),
                     CANDIDATE_ROW_HEIGHT_DIP,
                 );
+                let top_row = DipRect::new(row.x, row.y + 1.0, row.width, 24.0);
                 let label = if c.already_exists {
                     format!(
                         "{}  ({})",
@@ -891,7 +1464,21 @@ impl HwViewSurface for GameDiscoveryView {
                     },
                     automation_id: format!("GameDiscovery.Candidate.{i}"),
                 };
-                cb.draw_with_motion(canvas, row, theme, loc, &self.motion, 0x5100 + i as u64)?;
+                cb.draw_with_motion(canvas, top_row, theme, loc, &self.motion, 0x5100 + i as u64)?;
+                if !c.subtitle.trim().is_empty() {
+                    canvas.draw_text(
+                        &c.subtitle,
+                        DipRect::new(
+                            row.x + 26.0,
+                            row.y + 24.0,
+                            (row.width - 28.0).max(0.0),
+                            17.0,
+                        ),
+                        &sub_fmt,
+                        theme.text_muted,
+                        None,
+                    )?;
+                }
             }
         }
         canvas.pop_clip();
@@ -913,11 +1500,9 @@ impl HwViewSurface for GameDiscoveryView {
             )?;
         }
 
-        let mut confirm = Button::new(ctx.tr(StringKey::Add_Selected), ButtonVariant::Primary);
+        let mut confirm = Button::new(self.confirm_label(ctx), ButtonVariant::Primary);
         confirm.automation_id = "GameDiscovery.ConfirmButton".to_string();
-        confirm.state.disabled = self.selected_count() == 0;
-        confirm.state.hovered = !confirm.state.disabled && self.hovered_confirm;
-        confirm.state.pressed = !confirm.state.disabled && self.pressed_confirm;
+        confirm.state = self.btn_state(BtnId::Confirm, self.selected_count() == 0);
         let footer = WindowFooterSurface {
             buttons: vec![confirm],
         };
@@ -934,7 +1519,7 @@ mod tests {
     #[test]
     fn empty_results_use_one_message_and_leave_custom_status_visible() {
         let mut view = GameDiscoveryView::new(false);
-        let bounds = DipRect::new(0.0, 0.0, 480.0, 190.0);
+        let bounds = DipRect::new(0.0, 0.0, 480.0, 560.0);
         view.set_results(Vec::new(), &[]);
         let empty = view.candidate_list_rect(bounds);
         assert!(view.empty_result());
@@ -942,40 +1527,52 @@ mod tests {
         view.status_text = "Scan failed".to_string();
         let custom = view.candidate_list_rect(bounds);
         assert!(!view.empty_result());
-        assert_eq!(custom.y, empty.y + 28.0);
+        assert_eq!(custom.y, view.status_row_rect(bounds).bottom() + 8.0);
         assert_eq!(custom.bottom(), empty.bottom());
         assert!(custom.bottom() < view.confirm_button_rect(bounds).y);
     }
 
     #[test]
-    fn marks_duplicates_and_imports_only_selected_candidates() {
+    fn marks_duplicates_dedupes_within_batch_and_imports_only_selected() {
         let existing = vec![GameProfile {
             id: "existing-steam".into(),
             display_name: "Portal 2".into(),
             steam_app_id: Some(620),
             store: Some(GameStorePlatform::Steam),
             store_id: Some("620".into()),
+            launch_target: Some("steam://rungameid/620".into()),
             ..GameProfile::default()
         }];
-        let discovered = vec![
-            existing[0].clone(),
-            GameProfile {
-                id: "new-epic".into(),
-                display_name: "Alan Wake 2".into(),
-                store: Some(GameStorePlatform::Epic),
-                store_id: Some("aw2".into()),
-                executable_path: r"D:\Epic\AW2\aw2.exe".into(),
-                ..GameProfile::default()
-            },
-        ];
+        let ep = GameProfile {
+            id: "new-epic".into(),
+            display_name: "Alan Wake 2".into(),
+            store: Some(GameStorePlatform::Epic),
+            store_id: Some("aw2".into()),
+            executable_path: r"D:\Epic\AW2\aw2.exe".into(),
+            install_directory: Some(r"D:\Epic\AW2".into()),
+            ..GameProfile::default()
+        };
+        let discovered = vec![existing[0].clone(), ep.clone(), ep];
         let mut view = GameDiscoveryView::new(false);
         assert_eq!(view.spec().width_dip, 620);
         assert!(view.spec().show_in_taskbar);
         view.set_results(discovered, &existing);
-        assert!(view.candidates[0].already_exists);
-        assert!(!view.candidates[0].selected);
-        assert!(!view.candidates[1].already_exists);
-        assert!(view.candidates[1].selected);
+        assert_eq!(view.candidates.len(), 2);
+        let aw2 = view
+            .candidates
+            .iter()
+            .find(|c| c.profile.display_name == "Alan Wake 2")
+            .unwrap();
+        let p2 = view
+            .candidates
+            .iter()
+            .find(|c| c.profile.display_name == "Portal 2")
+            .unwrap();
+        assert!(p2.already_exists);
+        assert!(!p2.selected);
+        assert!(!aw2.already_exists);
+        assert!(aw2.selected);
+        assert!(aw2.subtitle.contains(r"D:\Epic\AW2"));
 
         view.click_import_selected();
         let imported = view
@@ -991,6 +1588,39 @@ mod tests {
     }
 
     #[test]
+    fn partial_failure_shows_warning_and_selection_buttons_work() {
+        let mut view = GameDiscoveryView::new(false);
+        let bounds = DipRect::new(0.0, 0.0, 620.0, 560.0);
+        let ctx = HwViewContext::default();
+        view.open_for_store_with_directories(None, &[]);
+        assert_eq!(view.title(&ctx), ctx.tr(StringKey::Import_All_Stores));
+        assert!(view.scanning);
+        assert!(view.cancel_button_rect(bounds).is_some());
+
+        view.set_results_with_failures(
+            vec![GameProfile {
+                id: "s1".into(),
+                display_name: "Hades".into(),
+                store: Some(GameStorePlatform::Steam),
+                store_id: Some("1145360".into()),
+                executable_path: r"D:\Steam\Hades\Hades.exe".into(),
+                ..GameProfile::default()
+            }],
+            &[],
+            vec![GameStorePlatform::Gog],
+        );
+        assert!(!view.scanning);
+        assert!(view.localized_status(&ctx).contains("GOG"));
+        assert_eq!(view.selected_count(), 1);
+        assert!(view.confirm_label(&ctx).contains("1"));
+
+        view.deselect_all();
+        assert_eq!(view.selected_count(), 0);
+        view.select_new_only();
+        assert_eq!(view.selected_count(), 1);
+    }
+
+    #[test]
     fn scrolls_past_10_candidates_toggles_scrolled_row_and_localizes_status() {
         let mut view = GameDiscoveryView::new(false);
         let bounds = DipRect::new(0.0, 0.0, 620.0, 560.0);
@@ -998,7 +1628,7 @@ mod tests {
         let discovered: Vec<GameProfile> = (0..25)
             .map(|i| GameProfile {
                 id: format!("g-{i}"),
-                display_name: format!("Game {i}"),
+                display_name: format!("Game {i:02}"),
                 store: Some(GameStorePlatform::Steam),
                 store_id: Some(format!("{}", 1000 + i)),
                 executable_path: format!(r"D:\Games\G{i}\g{i}.exe"),
@@ -1008,12 +1638,10 @@ mod tests {
         view.set_results(discovered, &[]);
         let list_rect = view.candidate_list_rect(bounds);
 
-        // Content height exceeds viewport height, enabling scrolling well past row 10.
         view.sync_scroll_metrics(list_rect.height);
         assert!(view.scroll.max_scroll() > 0.0);
 
-        // Scroll to the very bottom and confirm rows >= 10 (through 24) are visible.
-        view.scroll_wheel(-20.0, list_rect.height);
+        view.scroll_wheel(-25.0, list_rect.height);
         let visible = view.visible_candidate_range(list_rect.height);
         assert!(
             visible.start >= 10,
@@ -1021,10 +1649,9 @@ mod tests {
         );
         assert_eq!(visible.end, 25);
 
-        // Pressing on row #24 and dragging away cancels without toggling; releasing on row #24 toggles it.
         let row24_y = list_rect.y + CANDIDATE_LIST_PAD_V_DIP + 24.0 * CANDIDATE_ROW_STRIDE_DIP
             - view.scroll.scroll_y
-            + 10.0;
+            + 12.0;
         let ctx = HwViewContext::default();
         let row24_pt = DipPoint::new(list_rect.x + 24.0, row24_y);
         assert!(view.handle_pointer_down(row24_pt, MouseButton::Left, bounds, &ctx));
@@ -1041,7 +1668,6 @@ mod tests {
         assert!(!view.candidates[24].selected);
         assert!(view.candidates[0].selected);
 
-        // Automatic statuses localize across all 7 locales; custom overrides stay intact.
         for locale in Locale::ALL {
             let lctx = HwViewContext {
                 locale,
@@ -1062,34 +1688,151 @@ mod tests {
     }
 
     #[test]
-    fn disabled_confirm_ignores_hover_and_merged_browse_scan_triggers_folder_picker() {
+    fn folder_scan_controls_add_select_remove_scan_and_cancel() {
         let ctx = HwViewContext::default();
         let bounds = DipRect::new(0.0, 0.0, 620.0, 560.0);
         let mut view = GameDiscoveryView::new(false);
-        view.open_for_store(Some(GameStorePlatform::Standalone));
+        view.open_for_store_with_directories(
+            Some(GameStorePlatform::Standalone),
+            &[r"D:\Games".to_owned()],
+        );
         assert!(view.folder_scan_mode);
-        assert!(view.hide_status_row());
+        assert!(view.scanning);
 
-        let confirm = view.confirm_button_rect(bounds);
-        let cpt = DipPoint::new(confirm.center_x(), confirm.center_y());
-        assert!(!view.handle_pointer_move(cpt, bounds, &ctx));
-        assert!(!view.hovered_confirm);
-        assert!(!view.handle_pointer_down(cpt, MouseButton::Left, bounds, &ctx));
+        // Escape cancels active scan before closing dialog.
+        assert!(view.handle_key_down(0x1B, &ctx));
+        assert!(!view.scanning);
+        assert_eq!(view.drain_actions(), vec![HwViewAction::CancelDiscoveryScan]);
 
-        let browse = view.folder_toolbar_rects(bounds).unwrap();
-        let bpt = DipPoint::new(browse.center_x(), browse.center_y());
-        assert!(view.handle_pointer_move(bpt, bounds, &ctx));
-        assert!(view.hovered_browse);
-        assert!(view.handle_pointer_down(bpt, MouseButton::Left, bounds, &ctx));
-        assert!(view.drain_actions().is_empty());
-        assert!(view.handle_pointer_up(bpt, MouseButton::Left, bounds, &ctx));
+        // Add Folder opens picker.
+        let (add_rect, remove_rect, scan_rect) = view.folder_action_rects(bounds).unwrap();
+        let apt = DipPoint::new(add_rect.center_x(), add_rect.center_y());
+        assert!(view.handle_pointer_down(apt, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_up(apt, MouseButton::Left, bounds, &ctx));
         assert_eq!(
             view.drain_actions(),
             vec![HwViewAction::BrowseDiscoveryFolder]
         );
-        // Dragging off cancels the action.
-        assert!(view.handle_pointer_down(bpt, MouseButton::Left, bounds, &ctx));
-        assert!(view.handle_pointer_up(DipPoint::new(0.0, 0.0), MouseButton::Left, bounds, &ctx));
-        assert!(view.drain_actions().is_empty());
+
+        // Scan Now dispatches StartDirectoryScan.
+        let spt = DipPoint::new(scan_rect.center_x(), scan_rect.center_y());
+        assert!(view.handle_pointer_down(spt, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_up(spt, MouseButton::Left, bounds, &ctx));
+        assert_eq!(
+            view.drain_actions(),
+            vec![HwViewAction::StartDirectoryScan(vec![r"D:\Games".to_owned()])]
+        );
+        assert!(view.handle_key_down(0x1B, &ctx));
+        let _ = view.drain_actions();
+
+        // Select row 0 and remove it -> persists updated scan directories.
+        let card = view.folder_card_rect(bounds).unwrap();
+        let row0 = DipPoint::new(card.x + 20.0, card.y + 12.0);
+        assert!(view.handle_pointer_down(row0, MouseButton::Left, bounds, &ctx));
+        let rpt = DipPoint::new(remove_rect.center_x(), remove_rect.center_y());
+        assert!(view.handle_pointer_down(rpt, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_up(rpt, MouseButton::Left, bounds, &ctx));
+        assert!(view.scan_directories.is_empty());
+        assert_eq!(
+            view.drain_actions(),
+            vec![HwViewAction::UpdateScanDirectories(Vec::new())]
+        );
+    }
+
+    #[test]
+    fn folder_scan_and_store_modes_draw_without_error_on_software_d2d() {
+        use preysense_ui::dpi::{DpiScale, PxSize};
+        use preysense_ui::renderer::{DashboardRenderer, RendererBackendMode};
+        use preysense_ui::window::{WindowConfig, WindowEvent, WindowEventHandler, WindowHost, create_window};
+
+        struct NoopHandler;
+        impl WindowEventHandler for NoopHandler {
+            fn on_event(&mut self, _host: &mut WindowHost, _event: WindowEvent) {}
+        }
+
+        let hwnd = create_window(
+            WindowConfig {
+                width_dip: 620.0,
+                height_dip: 560.0,
+                show_in_taskbar: false,
+                ..Default::default()
+            },
+            RendererBackendMode::Software,
+            Box::new(NoopHandler),
+        )
+        .expect("create hidden software test HWND");
+        let mut renderer = DashboardRenderer::new(RendererBackendMode::Software);
+        let ctx = HwViewContext::default();
+        let bounds = DipRect::new(0.0, 0.0, 620.0, 560.0);
+
+        // Folder scan mode with saved dirs + candidate row + scanning off.
+        let mut folder_view = GameDiscoveryView::new(true);
+        folder_view.open_for_store_with_directories(
+            Some(GameStorePlatform::Standalone),
+            &[r"D:\Games".to_owned(), r"E:\MoreGames".to_owned()],
+        );
+        folder_view.selected_directory_index = Some(0);
+        folder_view.set_results(
+            vec![GameProfile {
+                id: "f1".into(),
+                display_name: "Space Quest".into(),
+                executable_path: r"D:\Games\SpaceQuest\SpaceQuest.exe".into(),
+                store: Some(GameStorePlatform::Standalone),
+                ..GameProfile::default()
+            }],
+            &[],
+        );
+        let folder_res = renderer.render_frame(
+            hwnd,
+            PxSize {
+                width: 620,
+                height: 560,
+            },
+            DpiScale::STANDARD,
+            false,
+            ctx.theme.window_shell_bg.with_alpha(255),
+            |canvas| folder_view.draw(canvas, bounds, &ctx),
+        );
+        assert!(
+            folder_res.is_ok(),
+            "folder scan mode must draw cleanly without missing icons: {folder_res:?}"
+        );
+
+        // Store import mode with candidates + partial failure warning.
+        let mut store_view = GameDiscoveryView::new(false);
+        store_view.open_for_store_with_directories(None, &[]);
+        store_view.set_results_with_failures(
+            vec![GameProfile {
+                id: "s1".into(),
+                display_name: "Hades".into(),
+                store: Some(GameStorePlatform::Steam),
+                store_id: Some("1145360".into()),
+                install_directory: Some(r"D:\Steam\steamapps\common\Hades".into()),
+                executable_path: r"D:\Steam\steamapps\common\Hades\Hades.exe".into(),
+                ..GameProfile::default()
+            }],
+            &[],
+            vec![GameStorePlatform::Gog],
+        );
+        let store_res = renderer.render_frame(
+            hwnd,
+            PxSize {
+                width: 620,
+                height: 560,
+            },
+            DpiScale::STANDARD,
+            false,
+            ctx.theme.window_shell_bg.with_alpha(255),
+            |canvas| store_view.draw(canvas, bounds, &ctx),
+        );
+        assert!(
+            store_res.is_ok(),
+            "store import mode must draw cleanly with partial failure warning: {store_res:?}"
+        );
+        renderer.release_all();
+        // SAFETY: Destroys the test-owned hidden window handle created above.
+        unsafe {
+            let _ = preysense_platform::windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+        }
     }
 }

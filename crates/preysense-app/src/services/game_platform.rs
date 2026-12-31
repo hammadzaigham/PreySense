@@ -1,25 +1,40 @@
 //! Concrete Windows platform adapters for `preysense_core::games`:
+//! - `discover_steam_path` (registry + standard Program Files fallbacks).
+//! - `discover_epic_manifests_dir` (`%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests`).
+//! - `discover_xbox_game_roots` (fixed drives via `GetLogicalDrives`/`GetDriveTypeW`, `.GamingRoot`, `XboxGames`).
 //! - `Win32GogRegistryReader` reading `HKLM\SOFTWARE\{WOW6432Node\,}GOG.com\Games\*`.
+//! - `Win32XboxPackageLookup` reading `HKCU\...\AppModel\Repository\Packages\*`.
+//! - `build_production_store_discovery` assembling Steam, Epic, GOG, and Xbox sources.
 //! - `Win32GameProcessLauncher` using `ShellExecuteW` and checking token elevation.
 
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use preysense_config::logger::BoundedFileLogger;
-use preysense_core::games::importers::{GogRegistryReader, GogRegistryRecord};
+use preysense_core::games::importers::{
+    GogRegistryReader, GogRegistryRecord, XboxPackageLookup,
+    extract_package_family_name_from_full_name, import_epic_games, import_gog_from_directories,
+    import_gog_from_registry, import_steam_games, import_xbox_games, parse_gaming_root,
+};
 use preysense_core::games::launcher::{
     GameLaunchRequest, GameLaunchResult, GameProcessLauncher, LaunchPrivilegeStrategy,
 };
+use preysense_core::games::profile::{GameProfile, GameStorePlatform, normalize_executable_path};
+use preysense_core::games::store_discovery::{GameStoreDiscovery, StoreSourceEntry};
 use preysense_platform::win32::{
     LaunchRequest as PlatformLaunchRequest, is_current_process_elevated, launch_de_elevated,
 };
+use preysense_platform::windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use preysense_platform::windows::Win32::System::Com::{
     CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoUninitialize, IDispatch, IServiceProvider,
 };
 use preysense_platform::windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS,
-    REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    REG_SAM_FLAGS, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
 };
 use preysense_platform::windows::Win32::System::Variant::VARIANT;
 use preysense_platform::windows::Win32::UI::Shell::{
@@ -91,11 +106,181 @@ fn reg_query_string(hkey: HKEY, name: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn read_gog_hive(view_flag: REG_SAM_FLAGS, out: &mut Vec<GogRegistryRecord>) {
+fn reg_read_string_at(
+    root: HKEY,
+    subkey: &str,
+    value_name: &str,
+    view_flag: REG_SAM_FLAGS,
+) -> Option<String> {
+    let sub_w = HSTRING::from(subkey);
+    let mut hkey = HKEY::default();
+    // SAFETY: Read-only registry key query.
+    if unsafe { RegOpenKeyExW(root, &sub_w, Some(0), KEY_READ | view_flag, &mut hkey) }.is_err() {
+        return None;
+    }
+    let _guard = HkeyGuard(hkey);
+    reg_query_string(hkey, value_name)
+}
+
+/// Discovers the Steam installation directory via HKCU, HKLM (WOW6432Node & native),
+/// and standard `Program Files` locations. Shared by store discovery and artwork fetching.
+pub fn discover_steam_path() -> Option<String> {
+    let reg_candidates = [
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Valve\Steam",
+            "SteamPath",
+            REG_SAM_FLAGS(0),
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Valve\Steam",
+            "InstallPath",
+            KEY_WOW64_32KEY,
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Valve\Steam",
+            "InstallPath",
+            KEY_WOW64_64KEY,
+        ),
+    ];
+    for (hive, subkey, value, flag) in reg_candidates {
+        if let Some(raw) = reg_read_string_at(hive, subkey, value, flag) {
+            let norm = normalize_executable_path(&raw);
+            if !norm.is_empty() && Path::new(&norm).is_dir() {
+                return Some(norm);
+            }
+        }
+    }
+    for env_var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(base) = std::env::var_os(env_var) {
+            let candidate = PathBuf::from(base).join("Steam");
+            if candidate.is_dir() {
+                let norm = normalize_executable_path(&candidate.to_string_lossy());
+                if !norm.is_empty() {
+                    return Some(norm);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Discovers the Epic Games Launcher manifests directory via `%ProgramData%`.
+pub fn discover_epic_manifests_dir() -> Option<PathBuf> {
+    let program_data = std::env::var_os("ProgramData")?;
+    let dir = PathBuf::from(program_data)
+        .join("Epic")
+        .join("EpicGamesLauncher")
+        .join("Data")
+        .join("Manifests");
+    dir.is_dir().then_some(dir)
+}
+
+/// Discovers Xbox / Microsoft Store game roots across all fixed ready drives
+/// (reads `.GamingRoot` and `<Drive>\XboxGames` without touching removable or network drives).
+pub fn discover_xbox_game_roots() -> Vec<PathBuf> {
+    const DRIVE_FIXED: u32 = 3;
+    const MAX_GAMING_ROOT_BYTES: u64 = 4096;
+
+    // SAFETY: `GetLogicalDrives` takes no pointers and returns a 26-bit drive mask.
+    let mask = unsafe { GetLogicalDrives() };
+    let mut seen = HashSet::new();
+    let mut roots = Vec::new();
+    for bit in 0..26u8 {
+        if (mask & (1u32 << bit)) == 0 {
+            continue;
+        }
+        let letter = (b'A' + bit) as char;
+        let drive_str = format!("{letter}:\\");
+        let drive_w = HSTRING::from(drive_str.as_str());
+        // SAFETY: `drive_w` is null-terminated UTF-16 (`X:\`).
+        if unsafe { GetDriveTypeW(PCWSTR(drive_w.as_ptr())) } != DRIVE_FIXED {
+            continue;
+        }
+        let drive_path = Path::new(&drive_str);
+        let gaming_root_file = drive_path.join(".GamingRoot");
+        if let Ok(meta) = fs::metadata(&gaming_root_file)
+            && meta.is_file()
+            && meta.len() > 0
+            && meta.len() <= MAX_GAMING_ROOT_BYTES
+            && let Ok(file) = fs::File::open(&gaming_root_file)
+        {
+            let mut bytes = Vec::with_capacity(meta.len() as usize);
+            if file
+                .take(MAX_GAMING_ROOT_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .is_ok()
+                && let Some(rel) = parse_gaming_root(&bytes)
+            {
+                let full = drive_path.join(rel);
+                if full.is_dir() {
+                    let norm = normalize_executable_path(&full.to_string_lossy());
+                    if !norm.is_empty() && seen.insert(norm.to_ascii_lowercase()) {
+                        roots.push(PathBuf::from(norm));
+                    }
+                }
+            }
+        }
+        let default_xbox = drive_path.join("XboxGames");
+        if default_xbox.is_dir() {
+            let norm = normalize_executable_path(&default_xbox.to_string_lossy());
+            if !norm.is_empty() && seen.insert(norm.to_ascii_lowercase()) {
+                roots.push(PathBuf::from(norm));
+            }
+        }
+    }
+    roots
+}
+
+/// Real Windows registry reader for installed GOG games (64-bit & WOW6432Node).
+#[derive(Debug, Default)]
+pub struct Win32GogRegistryReader;
+
+impl Win32GogRegistryReader {
+    fn try_read_games(&self) -> Result<Vec<GogRegistryRecord>, String> {
+        let mut records = Vec::new();
+        let mut opened_any = false;
+        let mut last_err = None;
+        for flag in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+            match try_read_gog_hive(flag, &mut records) {
+                Ok(true) => opened_any = true,
+                Ok(false) => {}
+                Err(e) => last_err = Some(e),
+            }
+        }
+        if !opened_any
+            && let Some(err) = last_err
+        {
+            return Err(err);
+        }
+        Ok(records)
+    }
+}
+
+impl GogRegistryReader for Win32GogRegistryReader {
+    fn read_games(&self) -> Vec<GogRegistryRecord> {
+        self.try_read_games().unwrap_or_default()
+    }
+}
+
+struct PreloadedGogReader(Vec<GogRegistryRecord>);
+
+impl GogRegistryReader for PreloadedGogReader {
+    fn read_games(&self) -> Vec<GogRegistryRecord> {
+        self.0.clone()
+    }
+}
+
+fn try_read_gog_hive(
+    view_flag: REG_SAM_FLAGS,
+    out: &mut Vec<GogRegistryRecord>,
+) -> Result<bool, String> {
     let subkey = HSTRING::from(r"SOFTWARE\GOG.com\Games");
     let mut root_key = HKEY::default();
     // SAFETY: Read-only registry key query against `HKEY_LOCAL_MACHINE`.
-    if unsafe {
+    let status = unsafe {
         RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
             &subkey,
@@ -103,10 +288,13 @@ fn read_gog_hive(view_flag: REG_SAM_FLAGS, out: &mut Vec<GogRegistryRecord>) {
             KEY_READ | view_flag,
             &mut root_key,
         )
-    }
-    .is_err()
-    {
-        return;
+    };
+    if status.is_err() {
+        // ERROR_FILE_NOT_FOUND (2) means GOG is not installed in this view.
+        if status.0 == 2 {
+            return Ok(false);
+        }
+        return Err(format!("GOG registry open failed: {}", status.0));
     }
     let _root_guard = HkeyGuard(root_key);
 
@@ -159,19 +347,223 @@ fn read_gog_hive(view_flag: REG_SAM_FLAGS, out: &mut Vec<GogRegistryRecord>) {
             working_dir: reg_query_string(child_key, "workingDir"),
         });
     }
+    Ok(true)
 }
 
-/// Real Windows registry reader for installed GOG games (64-bit & WOW6432Node).
+/// Real Windows AppModel registry lookup mapping installed package root folders to family names.
 #[derive(Debug, Default)]
-pub struct Win32GogRegistryReader;
+pub struct Win32XboxPackageLookup;
 
-impl GogRegistryReader for Win32GogRegistryReader {
-    fn read_games(&self) -> Vec<GogRegistryRecord> {
-        let mut records = Vec::new();
-        read_gog_hive(KEY_WOW64_64KEY, &mut records);
-        read_gog_hive(KEY_WOW64_32KEY, &mut records);
-        records
+impl XboxPackageLookup for Win32XboxPackageLookup {
+    fn package_family_names_by_dir(&self) -> HashMap<String, String> {
+        let mut map = HashMap::new();
+        let subkey = HSTRING::from(
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
+        );
+        let mut root_key = HKEY::default();
+        // SAFETY: Read-only registry key query against `HKEY_CURRENT_USER`.
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, Some(0), KEY_READ, &mut root_key) }
+            .is_err()
+        {
+            return map;
+        }
+        let _root_guard = HkeyGuard(root_key);
+
+        for idx in 0..8192u32 {
+            let mut name_buf = [0u16; 512];
+            let mut name_len = name_buf.len() as u32;
+            // SAFETY: `name_buf` is valid writable UTF-16 storage matching `name_len`.
+            if unsafe {
+                RegEnumKeyExW(
+                    root_key,
+                    idx,
+                    Some(PWSTR(name_buf.as_mut_ptr())),
+                    &mut name_len,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .is_err()
+            {
+                break;
+            }
+            let len = (name_len as usize).min(name_buf.len());
+            let full_name = String::from_utf16_lossy(&name_buf[..len]);
+            let Some(family_name) = extract_package_family_name_from_full_name(&full_name) else {
+                continue;
+            };
+            let child_w = HSTRING::from(full_name.as_str());
+            let mut child_key = HKEY::default();
+            // SAFETY: Read-only subkey query under `root_key`.
+            if unsafe { RegOpenKeyExW(root_key, &child_w, Some(0), KEY_READ, &mut child_key) }
+                .is_err()
+            {
+                continue;
+            }
+            let _child_guard = HkeyGuard(child_key);
+            if let Some(root_folder) = reg_query_string(child_key, "PackageRootFolder") {
+                let norm = normalize_executable_path(&root_folder);
+                if !norm.is_empty() {
+                    map.entry(norm.to_ascii_lowercase()).or_insert(family_name);
+                }
+            }
+        }
+        map
     }
+}
+
+/// Discovers default `<Drive>\GOG Games` directories (and their immediate subdirectories)
+/// across all fixed ready drives so legacy/portable GOG installs without registry keys are found.
+pub fn discover_gog_directories(extra_roots: &[String]) -> Vec<PathBuf> {
+    const DRIVE_FIXED: u32 = 3;
+    let mut seen = HashSet::new();
+    let mut dirs = Vec::new();
+    let mut push_dir_and_children = |root: &Path| {
+        if !root.is_dir() {
+            return;
+        }
+        let norm = normalize_executable_path(&root.to_string_lossy());
+        if !norm.is_empty() && seen.insert(norm.to_ascii_lowercase()) {
+            dirs.push(PathBuf::from(&norm));
+        }
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(meta) = fs::symlink_metadata(&p)
+                    && meta.is_dir()
+                    && !meta.file_type().is_symlink()
+                {
+                    let n = normalize_executable_path(&p.to_string_lossy());
+                    if !n.is_empty() && seen.insert(n.to_ascii_lowercase()) {
+                        dirs.push(PathBuf::from(n));
+                    }
+                }
+            }
+        }
+    };
+
+    for root in extra_roots {
+        let trimmed = root.trim();
+        if !trimmed.is_empty() {
+            push_dir_and_children(Path::new(trimmed));
+        }
+    }
+    // SAFETY: `GetLogicalDrives` takes no pointers and returns a 26-bit drive mask.
+    let mask = unsafe { GetLogicalDrives() };
+    for bit in 0..26u8 {
+        if (mask & (1u32 << bit)) == 0 {
+            continue;
+        }
+        let drive_str = format!("{}:\\", (b'A' + bit) as char);
+        let drive_w = HSTRING::from(drive_str.as_str());
+        // SAFETY: `drive_w` is null-terminated UTF-16 (`X:\`).
+        if unsafe { GetDriveTypeW(PCWSTR(drive_w.as_ptr())) } != DRIVE_FIXED {
+            continue;
+        }
+        let gog_root = Path::new(&drive_str).join("GOG Games");
+        push_dir_and_children(&gog_root);
+    }
+    dirs
+}
+
+/// Builds the production multi-store discovery coordinator (Steam, Epic, GOG, Xbox).
+/// Uninstalled stores return `Ok(vec![])`; genuine registry/I/O errors return `Err(...)`.
+/// GOG combines registry-based discovery and directory-based scanning (for legacy/custom installs).
+pub fn build_production_store_discovery(
+    existing_profiles: Vec<GameProfile>,
+    extra_gog_roots: Vec<String>,
+) -> GameStoreDiscovery {
+    let existing = Arc::new(existing_profiles);
+
+    let steam_existing = Arc::clone(&existing);
+    let epic_existing = Arc::clone(&existing);
+    let gog_existing = Arc::clone(&existing);
+    let xbox_existing = Arc::clone(&existing);
+
+    let sources: Vec<StoreSourceEntry> = vec![
+        (
+            GameStorePlatform::Steam,
+            Box::new(move |cancel| {
+                let Some(steam_path) = discover_steam_path() else {
+                    return Ok(Vec::new());
+                };
+                Ok(
+                    import_steam_games(Path::new(&steam_path), &steam_existing, cancel)
+                        .into_iter()
+                        .map(|e| e.to_game_profile())
+                        .collect(),
+                )
+            }),
+        ),
+        (
+            GameStorePlatform::Epic,
+            Box::new(move |cancel| {
+                let Some(manifests_dir) = discover_epic_manifests_dir() else {
+                    return Ok(Vec::new());
+                };
+                if let Err(err) = fs::read_dir(&manifests_dir) {
+                    return Err(format!("Epic manifests unreadable: {err}"));
+                }
+                Ok(import_epic_games(&manifests_dir, &epic_existing, cancel)
+                    .into_iter()
+                    .map(|e| e.to_game_profile())
+                    .collect())
+            }),
+        ),
+        (
+            GameStorePlatform::Gog,
+            Box::new(move |cancel| {
+                let mut seen_ids = HashSet::new();
+                let mut results = Vec::new();
+                let mut reg_err = None;
+                match Win32GogRegistryReader.try_read_games() {
+                    Ok(records) if !records.is_empty() => {
+                        let reader = PreloadedGogReader(records);
+                        for entry in import_gog_from_registry(&reader, &gog_existing, cancel) {
+                            seen_ids.insert(entry.store_id.to_ascii_lowercase());
+                            results.push(entry.to_game_profile());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => reg_err = Some(err),
+                }
+                let gog_dirs = discover_gog_directories(&extra_gog_roots);
+                if !gog_dirs.is_empty() {
+                    for entry in import_gog_from_directories(&gog_dirs, &gog_existing, cancel) {
+                        if seen_ids.insert(entry.store_id.to_ascii_lowercase()) {
+                            results.push(entry.to_game_profile());
+                        }
+                    }
+                }
+                if results.is_empty()
+                    && let Some(err) = reg_err
+                {
+                    return Err(err);
+                }
+                Ok(results)
+            }),
+        ),
+        (
+            GameStorePlatform::Xbox,
+            Box::new(move |cancel| {
+                let roots = discover_xbox_game_roots();
+                if roots.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let lookup = Win32XboxPackageLookup;
+                Ok(
+                    import_xbox_games(&roots, Some(&lookup), &xbox_existing, cancel)
+                        .into_iter()
+                        .map(|e| e.to_game_profile())
+                        .collect(),
+                )
+            }),
+        ),
+    ];
+
+    GameStoreDiscovery::new(sources)
 }
 
 /// Real Win32 launcher delegating elevation decisions to `preysense_platform::win32`.
@@ -486,5 +878,17 @@ mod tests {
     fn launcher_elevation_query_runs_safely() {
         let launcher = Win32GameProcessLauncher::default();
         let _ = launcher.is_current_process_elevated();
+    }
+
+    #[test]
+    fn windows_store_discovery_helpers_run_safely_read_only() {
+        let _ = discover_steam_path();
+        let _ = discover_epic_manifests_dir();
+        let _ = discover_xbox_game_roots();
+        let _ = Win32XboxPackageLookup.package_family_names_by_dir();
+        let discovery = build_production_store_discovery(Vec::new(), Vec::new());
+        let res = discovery.discover(None, None);
+        // Uninstalled or empty stores must not panic; log count only when inspecting manually.
+        let _ = (res.profiles.len(), res.failed_stores.len());
     }
 }

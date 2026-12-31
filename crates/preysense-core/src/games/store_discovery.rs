@@ -43,22 +43,69 @@ impl GameStoreDiscovery {
         store: Option<GameStorePlatform>,
         cancel: Option<&AtomicBool>,
     ) -> GameStoreDiscoveryResult {
+        let selected: Vec<&(GameStorePlatform, StoreSourceFn)> = self
+            .sources
+            .iter()
+            .filter(|(platform, _)| store.is_none_or(|s| *platform == s))
+            .collect();
+        if selected.is_empty() || cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return GameStoreDiscoveryResult::default();
+        }
+        if selected.len() == 1 {
+            let (platform, discover_fn) = selected[0];
+            return match discover_fn(cancel) {
+                Ok(profiles) => GameStoreDiscoveryResult {
+                    profiles,
+                    failed_stores: Vec::new(),
+                },
+                Err(_) => {
+                    let failed_stores = if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                        Vec::new()
+                    } else {
+                        vec![*platform]
+                    };
+                    GameStoreDiscoveryResult {
+                        profiles: Vec::new(),
+                        failed_stores,
+                    }
+                }
+            };
+        }
+
+        // Run independent store adapters concurrently (matching C# Task.WhenAll).
+        let batches: Vec<(GameStorePlatform, Result<Vec<GameProfile>, String>)> =
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = selected
+                    .into_iter()
+                    .map(|(platform, discover_fn)| {
+                        let platform = *platform;
+                        let handle = scope.spawn(move || {
+                            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                                return Ok(Vec::new());
+                            }
+                            discover_fn(cancel)
+                        });
+                        (platform, handle)
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|(platform, h)| match h.join() {
+                        Ok(res) => (platform, res),
+                        Err(_) => (platform, Err("store discovery worker panicked".to_owned())),
+                    })
+                    .collect()
+            });
+
+        let cancelled = cancel.is_some_and(|c| c.load(Ordering::Relaxed));
         let mut profiles = Vec::new();
         let mut failed_stores = Vec::new();
-        for (platform, discover_fn) in &self.sources {
-            if let Some(selected) = store
-                && *platform != selected
-            {
-                continue;
-            }
-            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                break;
-            }
-            match discover_fn(cancel) {
+        for (platform, result) in batches {
+            match result {
                 Ok(found) => profiles.extend(found),
                 Err(_) => {
-                    if !cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-                        failed_stores.push(*platform);
+                    if !cancelled {
+                        failed_stores.push(platform);
                     }
                 }
             }
@@ -212,6 +259,40 @@ mod tests {
             ..GameProfile::default()
         };
         assert!(identity.contains(&duplicate_by_legacy_steam_id));
+    }
+
+    #[test]
+    fn discover_runs_independent_stores_concurrently_and_isolates_panics() {
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let b1 = std::sync::Arc::clone(&barrier);
+        let b2 = std::sync::Arc::clone(&barrier);
+        let discovery = GameStoreDiscovery::new(vec![
+            (
+                GameStorePlatform::Steam,
+                Box::new(move |_| {
+                    // Would deadlock if discovery executed sequentially.
+                    b1.wait();
+                    Ok(vec![GameProfile {
+                        id: "steam-1".into(),
+                        display_name: "Parallel Steam".into(),
+                        store: Some(GameStorePlatform::Steam),
+                        store_id: Some("100".into()),
+                        ..GameProfile::default()
+                    }])
+                }),
+            ),
+            (
+                GameStorePlatform::Epic,
+                Box::new(move |_| {
+                    b2.wait();
+                    panic!("simulated epic store panic");
+                }),
+            ),
+        ]);
+        let res = discovery.discover(None, None);
+        assert_eq!(res.profiles.len(), 1);
+        assert_eq!(res.profiles[0].display_name, "Parallel Steam");
+        assert_eq!(res.failed_stores, vec![GameStorePlatform::Epic]);
     }
 
     #[test]

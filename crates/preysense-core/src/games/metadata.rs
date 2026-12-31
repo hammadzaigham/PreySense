@@ -60,8 +60,60 @@ pub fn get_working_directory(executable_path: &str) -> Option<String> {
     Some(trimmed[..sep].to_string())
 }
 
+/// Returns `true` for generic OS, engine, runtime, or publisher strings that should
+/// not override a meaningful executable stem or game folder name during discovery.
+pub fn is_generic_pe_display_name(name: &str, company_name: Option<&str>) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    // Strip trademark/registered symbols and normalize whitespace for matching.
+    let norm: String = trimmed
+        .chars()
+        .filter(|&c| !matches!(c, '®' | '™' | '©'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if matches!(
+        norm.as_str(),
+        "microsoft windows operating system"
+            | "windows operating system"
+            | "unreal engine"
+            | "unreal engine 4"
+            | "unreal engine 5"
+            | "unity"
+            | "unity player"
+            | "godot engine"
+            | "game"
+            | "launcher"
+            | "bootstrapper"
+            | "application"
+            | "setup"
+            | "installer"
+            | "updater"
+    ) {
+        return true;
+    }
+    if let Some(company) = company_name {
+        let comp_norm: String = company
+            .chars()
+            .filter(|&c| !matches!(c, '®' | '™' | '©'))
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_lowercase();
+        if !comp_norm.is_empty() && norm == comp_norm {
+            return true;
+        }
+    }
+    false
+}
+
 /// Resolves display name and working directory using optional platform shortcut/version seams.
-/// Precedence: `ProductName` -> `FileDescription` -> shortcut description -> filename stem.
+/// Precedence: non-generic `ProductName` -> non-generic `FileDescription` -> shortcut description -> filename stem.
 pub fn extract_metadata(
     executable_path: &str,
     shortcut_resolver: Option<&dyn ShortcutResolver>,
@@ -106,7 +158,12 @@ pub fn extract_metadata(
         let company = clean_opt(company);
         let display_name = product
             .clone()
-            .or_else(|| description.clone())
+            .filter(|p| !is_generic_pe_display_name(p, company.as_deref()))
+            .or_else(|| {
+                description
+                    .clone()
+                    .filter(|d| !is_generic_pe_display_name(d, company.as_deref()))
+            })
             .or(shortcut_description)
             .unwrap_or(fallback_name);
         return GameExecutableMetadata {
@@ -148,4 +205,77 @@ fn clean_opt(value: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MockMeta {
+        product: Option<&'static str>,
+        desc: Option<&'static str>,
+        company: Option<&'static str>,
+    }
+
+    impl ExecutableMetadataReader for MockMeta {
+        fn read_version_strings(
+            &self,
+            _path: &str,
+        ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+            Some((
+                self.product.map(str::to_owned),
+                self.desc.map(str::to_owned),
+                self.company.map(str::to_owned),
+            ))
+        }
+
+        fn extract_icon_bytes(&self, _path: &str, _size: u32) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    #[test]
+    fn rejects_generic_pe_names_and_preserves_real_titles() {
+        let os_meta = MockMeta {
+            product: Some("Microsoft® Windows® Operating System"),
+            desc: Some("Windows Operating System"),
+            company: Some("Microsoft Corporation"),
+        };
+        assert_eq!(
+            extract_metadata(r"C:\Games\SpaceQuest\SpaceQuest.exe", None, Some(&os_meta))
+                .display_name,
+            "SpaceQuest"
+        );
+
+        let engine_meta = MockMeta {
+            product: Some("Unreal Engine 5"),
+            desc: Some("Cyber Realms"),
+            company: Some("Studio X"),
+        };
+        assert_eq!(
+            extract_metadata(r"C:\Games\CR\CR.exe", None, Some(&engine_meta)).display_name,
+            "Cyber Realms"
+        );
+
+        let company_meta = MockMeta {
+            product: Some("Example Studios"),
+            desc: None,
+            company: Some("Example Studios"),
+        };
+        assert_eq!(
+            extract_metadata(r"C:\Games\Odyssey\Odyssey.exe", None, Some(&company_meta))
+                .display_name,
+            "Odyssey"
+        );
+
+        let real_meta = MockMeta {
+            product: Some("Portal 2"),
+            desc: Some("Portal 2"),
+            company: Some("Valve"),
+        };
+        assert_eq!(
+            extract_metadata(r"C:\Games\P2\portal2.exe", None, Some(&real_meta)).display_name,
+            "Portal 2"
+        );
+    }
 }

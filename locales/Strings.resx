@@ -1236,13 +1236,13 @@
     <value>Remove from Favorites</value>
   </data>
   <data name="Discovery_No_Installed_Games" xml:space="preserve">
-    <value>No installed Games were found.</value>
+    <value>No installed games were found.</value>
   </data>
   <data name="Discovery_Found_One" xml:space="preserve">
-    <value>Found {0} Game ({1} new).</value>
+    <value>Found {0} game ({1} new).</value>
   </data>
   <data name="Discovery_Found_Many" xml:space="preserve">
-    <value>Found {0} Games ({1} new).</value>
+    <value>Found {0} games ({1} new).</value>
   </data>
   <data name="Store_Import_Partial_Failure" xml:space="preserve">
     <value>Could not check these stores: {0}.</value>

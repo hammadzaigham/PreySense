@@ -299,7 +299,7 @@ fn read_cpu_model_name() -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-fn format_utc_timestamp(unix_secs: u64) -> String {
+fn civil_utc_parts(unix_secs: u64) -> (i64, i64, i64, u64, u64, u64) {
     let days = (unix_secs / 86_400) as i64;
     let secs_of_day = unix_secs % 86_400;
     let hour = secs_of_day / 3_600;
@@ -318,7 +318,17 @@ fn format_utc_timestamp(unix_secs: u64) -> String {
     if month <= 2 {
         year += 1;
     }
+    (year, month, day, hour, minute, second)
+}
+
+fn format_utc_timestamp(unix_secs: u64) -> String {
+    let (year, month, day, hour, minute, second) = civil_utc_parts(unix_secs);
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
+fn format_iso_utc_timestamp(unix_secs: u64) -> String {
+    let (year, month, day, hour, minute, second) = civil_utc_parts(unix_secs);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 fn format_local_human_timestamp() -> String {
@@ -874,8 +884,14 @@ fn core_profile_to_config(g: &CoreGameProfile) -> ConfigGameProfile {
         power_mode: g.power_mode,
         enabled: g.enabled,
         is_favorite: g.is_favorite,
-        date_added_utc: None,
-        last_played_utc: None,
+        date_added_utc: g
+            .date_added_unix_ms
+            .and_then(|ms| u64::try_from(ms / 1_000).ok())
+            .map(format_iso_utc_timestamp),
+        last_played_utc: g
+            .last_played_unix_ms
+            .and_then(|ms| u64::try_from(ms / 1_000).ok())
+            .map(format_iso_utc_timestamp),
         apply_windows_power_mode: g.apply_windows_power_mode,
         windows_power_mode: g.windows_power_mode.map(windows_power_mode_from_u8),
         apply_fan_override: g.apply_fan_override,
@@ -1466,8 +1482,14 @@ fn config_profile_to_core(g: &ConfigGameProfile) -> CoreGameProfile {
         power_mode: g.power_mode,
         enabled: g.enabled,
         is_favorite: g.is_favorite,
-        date_added_unix_ms: None,
-        last_played_unix_ms: None,
+        date_added_unix_ms: g
+            .date_added_utc
+            .as_deref()
+            .and_then(preysense_core::games::parse_iso_utc_unix_ms),
+        last_played_unix_ms: g
+            .last_played_utc
+            .as_deref()
+            .and_then(preysense_core::games::parse_iso_utc_unix_ms),
         apply_windows_power_mode: g.apply_windows_power_mode,
         windows_power_mode: g.windows_power_mode.map(windows_power_mode_to_u8),
         apply_fan_override: g.apply_fan_override,
@@ -1892,6 +1914,11 @@ impl TrayAppearanceTracker {
     }
 }
 
+struct DiscoveryBatch {
+    profiles: Vec<CoreGameProfile>,
+    failed_stores: Vec<CoreGameStorePlatform>,
+}
+
 pub struct AppRuntimeCore {
     pub store: Arc<ConfigurationStore>,
     pub log: AppLogSession,
@@ -2010,7 +2037,8 @@ pub struct AppRuntimeCore {
     cached_lighting_doc: Option<CachedLightingDoc>,
     has_saved_session: bool,
     discovery_cancel: Option<Arc<AtomicBool>>,
-    discovery_rx: Option<Receiver<Vec<CoreGameProfile>>>,
+    discovery_gen: u64,
+    discovery_rx: Option<(u64, Receiver<DiscoveryBatch>)>,
     artwork_in_flight: std::collections::HashSet<String>,
     artwork_generations: std::collections::HashMap<String, u64>,
     artwork_tx: mpsc::Sender<(String, u64, Option<String>)>,
@@ -2321,6 +2349,7 @@ impl AppRuntimeCore {
             cached_lighting_doc: None,
             has_saved_session,
             discovery_cancel: None,
+            discovery_gen: 0,
             discovery_rx: None,
             artwork_in_flight: std::collections::HashSet::new(),
             artwork_generations: std::collections::HashMap::new(),
@@ -4310,10 +4339,17 @@ impl AppRuntimeCore {
         }
     }
 
-    fn start_background_directory_scan(&mut self, directories: Vec<String>) {
+    fn cancel_active_discovery(&mut self) {
+        self.discovery_gen = self.discovery_gen.wrapping_add(1);
         if let Some(prev) = self.discovery_cancel.take() {
             prev.store(true, Ordering::Relaxed);
         }
+        self.discovery_rx = None;
+    }
+
+    fn start_background_directory_scan(&mut self, directories: Vec<String>) {
+        self.cancel_active_discovery();
+        let scan_gen = self.discovery_gen;
         let cancel = Arc::new(AtomicBool::new(false));
         self.discovery_cancel = Some(Arc::clone(&cancel));
         let roots: Vec<PathBuf> = directories
@@ -4330,13 +4366,20 @@ impl AppRuntimeCore {
             .map(config_profile_to_core)
             .collect();
         let (tx, rx) = mpsc::channel();
-        self.discovery_rx = Some(rx);
+        self.discovery_rx = Some((scan_gen, rx));
         let wake_hwnd_raw = self.tray_hwnd_raw;
         let _ = std::thread::Builder::new()
             .name("preysense-game-scan".to_owned())
             .spawn(move || {
-                let candidates =
-                    GameDirectoryScanner.scan(&roots, &existing, 4, Some(cancel.as_ref()));
+                let meta_reader = crate::services::game_metadata_win32::Win32ExecutableMetadataReader;
+                let candidates = GameDirectoryScanner.scan_with_metadata(
+                    &roots,
+                    &existing,
+                    4,
+                    Some(cancel.as_ref()),
+                    Some(&meta_reader),
+                );
+                // Match C# v3.4.8.5: do not register every discovered helper EXE as a runtime EXE.
                 let discovered: Vec<CoreGameProfile> = candidates
                     .into_iter()
                     .map(|c| CoreGameProfile {
@@ -4344,12 +4387,63 @@ impl AppRuntimeCore {
                         executable_path: c.primary_executable_path,
                         install_directory: Some(c.install_directory),
                         working_directory: c.working_directory,
-                        runtime_executables: c.executable_paths,
+                        runtime_executables: Vec::new(),
                         store: Some(CoreGameStorePlatform::Standalone),
                         ..Default::default()
                     })
                     .collect();
-                let _ = tx.send(discovered);
+                let _ = tx.send(DiscoveryBatch {
+                    profiles: discovered,
+                    failed_stores: Vec::new(),
+                });
+                crate::tray_host::post_tray_wake(wake_hwnd_raw);
+            });
+    }
+
+    fn start_background_store_discovery(&mut self, store: Option<CoreGameStorePlatform>) {
+        self.cancel_active_discovery();
+        if self.simulate_mode {
+            let existing: Vec<CoreGameProfile> = self
+                .store
+                .shared_snapshot()
+                .games
+                .profiles
+                .iter()
+                .map(config_profile_to_core)
+                .collect();
+            if let Some(win) = self.windows.game_discovery.as_ref() {
+                win.with_view_mut(|v| v.set_results_with_failures(Vec::new(), &existing, Vec::new()));
+                win.invalidate();
+            }
+            return;
+        }
+        let scan_gen = self.discovery_gen;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.discovery_cancel = Some(Arc::clone(&cancel));
+        let existing: Vec<CoreGameProfile> = self
+            .store
+            .shared_snapshot()
+            .games
+            .profiles
+            .iter()
+            .map(config_profile_to_core)
+            .collect();
+        let extra_gog_roots = self.store.shared_snapshot().games.scan_directories.clone();
+        let (tx, rx) = mpsc::channel();
+        self.discovery_rx = Some((scan_gen, rx));
+        let wake_hwnd_raw = self.tray_hwnd_raw;
+        let _ = std::thread::Builder::new()
+            .name("preysense-game-import".to_owned())
+            .spawn(move || {
+                let discovery = crate::services::game_platform::build_production_store_discovery(
+                    existing,
+                    extra_gog_roots,
+                );
+                let result = discovery.discover(store, Some(cancel.as_ref()));
+                let _ = tx.send(DiscoveryBatch {
+                    profiles: result.profiles,
+                    failed_stores: result.failed_stores,
+                });
                 crate::tray_host::post_tray_wake(wake_hwnd_raw);
             });
     }
@@ -5206,22 +5300,33 @@ impl AppRuntimeCore {
                 }
             }
         }
-        if let Some(rx) = self.discovery_rx.as_ref() {
+        if let Some((scan_gen, rx)) = self.discovery_rx.as_ref() {
+            let scan_gen = *scan_gen;
             match rx.try_recv() {
-                Ok(discovered) => {
-                    let existing: Vec<CoreGameProfile> = self
-                        .store
-                        .shared_snapshot()
-                        .games
-                        .profiles
-                        .iter()
-                        .map(config_profile_to_core)
-                        .collect();
-                    if let Some(win) = self.windows.game_discovery.as_ref() {
-                        win.with_view_mut(|v| v.set_results(discovered, &existing));
-                    }
+                Ok(batch) => {
                     self.discovery_rx = None;
                     self.discovery_cancel = None;
+                    if scan_gen == self.discovery_gen {
+                        let existing: Vec<CoreGameProfile> = self
+                            .store
+                            .shared_snapshot()
+                            .games
+                            .profiles
+                            .iter()
+                            .map(config_profile_to_core)
+                            .collect();
+                        if let Some(win) = self.windows.game_discovery.as_ref() {
+                            win.with_view_mut(|v| {
+                                v.set_results_with_failures(
+                                    batch.profiles,
+                                    &existing,
+                                    batch.failed_stores,
+                                );
+                            });
+                            win.sync_height_to_content();
+                            win.invalidate();
+                        }
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.discovery_rx = None;
@@ -10283,11 +10388,19 @@ impl AppRuntimeCore {
                 }
             }
             HwViewAction::OpenGameDiscovery(store) => {
+                let saved_dirs = self.store.shared_snapshot().games.scan_directories.clone();
                 self.open_window(WindowSurfaceId::GameDiscovery);
                 if let Some(win) = self.windows.game_discovery.as_ref() {
-                    win.with_view_mut(|v| v.open_for_store(store));
+                    win.with_view_mut(|v| v.open_for_store_with_directories(store, &saved_dirs));
                     win.sync_height_to_content();
                     win.invalidate();
+                }
+                if store == Some(CoreGameStorePlatform::Standalone) {
+                    if !saved_dirs.is_empty() {
+                        self.start_background_directory_scan(saved_dirs);
+                    }
+                } else {
+                    self.start_background_store_discovery(store);
                 }
             }
             HwViewAction::OpenNativeEcStageEditor => {
@@ -11357,37 +11470,57 @@ impl AppRuntimeCore {
                 let Some(exe_path) = exe_path else {
                     return;
                 };
-                let exe_str = exe_path.to_string_lossy().into_owned();
-                let display_name = exe_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("Game")
-                    .to_owned();
-                let parent_dir = exe_path
-                    .parent()
-                    .and_then(|p| p.to_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .map(ToOwned::to_owned);
+                let exe_str =
+                    preysense_core::games::normalize_executable_path(&exe_path.to_string_lossy());
+                if exe_str.is_empty() {
+                    return;
+                }
+                let meta_reader =
+                    crate::services::game_metadata_win32::Win32ExecutableMetadataReader;
+                let meta =
+                    preysense_core::games::extract_metadata(&exe_str, None, Some(&meta_reader));
+                let display_name = if meta.display_name.trim().is_empty() {
+                    "Game".to_owned()
+                } else {
+                    meta.display_name
+                };
+                let parent_dir = meta.working_directory;
+                let now_unix_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let now_iso = format_iso_utc_timestamp(now_unix_secs);
                 let mut added_id = None;
+                let mut selected_id = None;
                 let save_res = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    let exists = cfg
-                        .games
-                        .profiles
-                        .iter()
-                        .any(|p| p.executable_path.eq_ignore_ascii_case(&exe_str));
-                    if !exists {
-                        let new_id = format!("game_{}", now_ns());
-                        let mut next = core_profile_to_config(&CoreGameProfile {
-                            id: new_id.clone(),
-                            display_name,
-                            executable_path: exe_str.clone(),
-                            ..Default::default()
-                        });
-                        next.install_directory = parent_dir.clone();
-                        next.working_directory = parent_dir;
+                    let existing_core: Vec<CoreGameProfile> =
+                        cfg.games.profiles.iter().map(config_profile_to_core).collect();
+                    let identity = preysense_core::games::GameImportIdentity::new(&existing_core);
+                    let candidate = CoreGameProfile {
+                        id: format!("game_{}", now_ns()),
+                        display_name: display_name.clone(),
+                        executable_path: exe_str.clone(),
+                        install_directory: parent_dir.clone(),
+                        working_directory: parent_dir.clone(),
+                        ..Default::default()
+                    };
+                    if identity.contains(&candidate) {
+                        selected_id = cfg
+                            .games
+                            .profiles
+                            .iter()
+                            .find(|p| {
+                                preysense_core::games::normalize_executable_path(&p.executable_path)
+                                    .eq_ignore_ascii_case(&exe_str)
+                            })
+                            .map(|p| p.id.clone());
+                    } else {
+                        let new_id = candidate.id.clone();
+                        let mut next = core_profile_to_config(&candidate);
+                        next.date_added_utc = Some(now_iso.clone());
                         cfg.games.profiles.push(next);
-                        added_id = Some(new_id);
+                        added_id = Some(new_id.clone());
+                        selected_id = Some(new_id);
                     }
                 });
                 if let Err(err) = save_res {
@@ -11398,6 +11531,12 @@ impl AppRuntimeCore {
                 } else {
                     self.sync_game_watcher_lifecycle();
                     self.sync_open_window_snapshots(WindowSurfaceId::Games);
+                    if let Some(sel) = selected_id
+                        && let Some(win) = self.windows.games.as_ref()
+                    {
+                        win.with_view_mut(|v| v.select_game(Some(sel)));
+                        win.invalidate();
+                    }
                     if let Some(id) = added_id {
                         self.enqueue_artwork_fetch(id, false);
                     }
@@ -11678,36 +11817,83 @@ impl AppRuntimeCore {
             HwViewAction::StartDirectoryScan(dirs) => {
                 self.start_background_directory_scan(dirs);
             }
+            HwViewAction::StartStoreDiscovery(store) => {
+                self.start_background_store_discovery(store);
+            }
+            HwViewAction::UpdateScanDirectories(dirs) => {
+                let mut seen = std::collections::HashSet::new();
+                let cleaned: Vec<String> = dirs
+                    .into_iter()
+                    .map(|d| d.trim().to_owned())
+                    .filter(|d| !d.is_empty() && seen.insert(d.to_ascii_lowercase()))
+                    .collect();
+                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    cfg.games.scan_directories = cleaned;
+                });
+            }
             HwViewAction::CancelDiscoveryScan => {
-                if let Some(cancel) = self.discovery_cancel.take() {
-                    cancel.store(true, Ordering::Relaxed);
-                }
-                self.discovery_rx = None;
+                self.cancel_active_discovery();
             }
             HwViewAction::ImportDiscoveredGames(discovered) => {
+                let now_unix_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let now_iso = format_iso_utc_timestamp(now_unix_secs);
                 let mut added_ids = Vec::new();
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                let save_res = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    let existing_core: Vec<CoreGameProfile> =
+                        cfg.games.profiles.iter().map(config_profile_to_core).collect();
+                    let mut identity =
+                        preysense_core::games::GameImportIdentity::new(&existing_core);
                     for item in discovered {
-                        let exists = cfg.games.profiles.iter().any(|existing| {
-                            (!item.id.is_empty() && existing.id == item.id)
-                                || (!item.executable_path.is_empty()
-                                    && existing
-                                        .executable_path
-                                        .eq_ignore_ascii_case(&item.executable_path))
-                        });
-                        if !exists {
-                            let cfg_profile = core_profile_to_config(&item);
-                            if !cfg_profile.id.is_empty() {
-                                added_ids.push(cfg_profile.id.clone());
-                            }
-                            cfg.games.profiles.push(cfg_profile);
+                        if item.executable_path.trim().is_empty()
+                            && item
+                                .launch_target
+                                .as_deref()
+                                .is_none_or(|t| t.trim().is_empty())
+                        {
+                            continue;
                         }
+                        if identity.contains(&item) {
+                            continue;
+                        }
+                        let mut cfg_profile = core_profile_to_config(&item);
+                        if !preysense_core::games::is_supported_power_mode(cfg_profile.power_mode) {
+                            cfg_profile.power_mode = 5;
+                        }
+                        if cfg_profile.date_added_utc.is_none() {
+                            cfg_profile.date_added_utc = Some(now_iso.clone());
+                        }
+                        let core_added = config_profile_to_core(&cfg_profile);
+                        identity.add(&core_added);
+                        if !cfg_profile.id.is_empty() {
+                            added_ids.push(cfg_profile.id.clone());
+                        }
+                        cfg.games.profiles.push(cfg_profile);
                     }
                 });
-                self.sync_game_watcher_lifecycle();
-                self.sync_open_window_snapshots(WindowSurfaceId::Games);
-                for id in added_ids {
-                    self.enqueue_artwork_fetch(id, false);
+                if let Err(err) = save_res {
+                    let detail = sanitize_local_text(&err.to_string());
+                    self.log
+                        .logger()
+                        .warn(&format!("Failed to import discovered games: {detail}"));
+                } else {
+                    self.sync_game_watcher_lifecycle();
+                    self.sync_open_window_snapshots(WindowSurfaceId::Games);
+                    self.sync_open_window_snapshots(WindowSurfaceId::QuickGaming);
+                    if let Some(last_id) = added_ids.last().cloned()
+                        && let Some(win) = self.windows.games.as_ref()
+                    {
+                        win.with_view_mut(|v| v.select_game(Some(last_id)));
+                        win.invalidate();
+                    }
+                    if let Some(win) = self.windows.game_discovery.as_mut() {
+                        win.hide();
+                    }
+                    for id in added_ids {
+                        self.enqueue_artwork_fetch(id, false);
+                    }
                 }
             }
             HwViewAction::SetLightingOff { device, off } => {
@@ -12384,9 +12570,31 @@ impl AppRuntimeCore {
                     None
                 };
                 if let Some(folder) = picked {
-                    self.start_background_directory_scan(vec![
-                        folder.to_string_lossy().into_owned(),
-                    ]);
+                    let norm = preysense_core::games::normalize_executable_path(
+                        &folder.to_string_lossy(),
+                    );
+                    if !norm.is_empty() {
+                        let mut updated_dirs = Vec::new();
+                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                            if !cfg
+                                .games
+                                .scan_directories
+                                .iter()
+                                .any(|d| d.eq_ignore_ascii_case(&norm))
+                            {
+                                cfg.games.scan_directories.push(norm.clone());
+                            }
+                            updated_dirs = cfg.games.scan_directories.clone();
+                        });
+                        if let Some(win) = self.windows.game_discovery.as_ref() {
+                            win.with_view_mut(|v| {
+                                v.set_scan_directories(updated_dirs.clone());
+                                v.begin_folder_scan(updated_dirs.len());
+                            });
+                            win.invalidate();
+                        }
+                        self.start_background_directory_scan(updated_dirs);
+                    }
                 }
             }
             HwViewAction::TriggerOverlayHotkey => {
@@ -12989,10 +13197,7 @@ impl AppRuntimeCore {
         }
         self.game_hook = None;
         self.built_in_keyboard_watcher.dispose();
-        if let Some(cancel) = self.discovery_cancel.take() {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        self.discovery_rx = None;
+        self.cancel_active_discovery();
         self.shutdown_update_flow();
         self.gpu_cancel.store(true, Ordering::Release);
         self.gpu_job = None;
@@ -14376,6 +14581,343 @@ mod tests {
         };
         core.handle_hw_view_action(HwViewAction::ImportDiscoveredGames(vec![imported]));
         assert_eq!(core.store.snapshot().games.profiles.len(), 1);
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_discovered_games_dedupes_preserves_existing_sets_timestamp_and_drops_stale_scans() {
+        let (mut core, dir) = simulated_test_core("game_import_parity");
+        core.store
+            .update(|cfg| {
+                cfg.games.profiles.push(
+                    serde_json::from_value(serde_json::json!({
+                        "Id": "existing-steam",
+                        "DisplayName": "Custom Portal 2",
+                        "ExecutablePath": r"D:\Steam\steamapps\common\Portal 2\portal2.exe",
+                        "RuntimeExecutables": [r"D:\Steam\steamapps\common\Portal 2\portal2_win64.exe"],
+                        "LaunchTarget": "steam://rungameid/620",
+                        "Store": "Steam",
+                        "StoreId": "620",
+                        "SteamAppId": 620,
+                        "IsFavorite": true,
+                        "ApplyCpuLimits": true,
+                        "CpuPl1Watts": 80,
+                        "DateAddedUtc": "2026-01-02T03:04:05Z",
+                        "LastPlayedUtc": "2026-02-03T04:05:06Z"
+                    }))
+                    .unwrap(),
+                );
+            })
+            .unwrap();
+
+        // Confirm config_profile_to_core <-> core_profile_to_config preserve UTC timestamps.
+        let rt_core = config_profile_to_core(&core.store.snapshot().games.profiles[0]);
+        assert!(rt_core.date_added_unix_ms.is_some());
+        assert!(rt_core.last_played_unix_ms.is_some());
+        let rt_cfg = core_profile_to_config(&rt_core);
+        assert_eq!(rt_cfg.date_added_utc.as_deref(), Some("2026-01-02T03:04:05Z"));
+        assert_eq!(rt_cfg.last_played_utc.as_deref(), Some("2026-02-03T04:05:06Z"));
+
+        let new_game = CoreGameProfile {
+            id: "new-epic-1".into(),
+            display_name: "Alan Wake 2".into(),
+            store: Some(CoreGameStorePlatform::Epic),
+            store_id: Some("aw2-store".into()),
+            launch_target: Some("com.epicgames.launcher://apps/aw2?action=launch&silent=true".into()),
+            executable_path: r"D:\Epic\AW2\AlanWake2.exe".into(),
+            power_mode: 99, // invalid -> must normalize to Balanced (5)
+            ..Default::default()
+        };
+        let dup_by_store_id = CoreGameProfile {
+            id: "other-id".into(),
+            display_name: "Portal 2 Duplicate".into(),
+            store: Some(CoreGameStorePlatform::Steam),
+            store_id: Some("620".into()),
+            ..Default::default()
+        };
+        let dup_by_runtime_exe = CoreGameProfile {
+            id: "other-id-2".into(),
+            display_name: "Portal 2 Runtime Dup".into(),
+            executable_path: r"d:/steam/steamapps/common/portal 2/portal2_win64.exe".into(),
+            ..Default::default()
+        };
+        let dup_in_batch = CoreGameProfile {
+            id: "new-epic-2".into(),
+            display_name: "Alan Wake 2 Batch Dup".into(),
+            store: Some(CoreGameStorePlatform::Epic),
+            store_id: Some("aw2-store".into()),
+            executable_path: r"D:\Epic\AW2\AlanWake2.exe".into(),
+            ..Default::default()
+        };
+
+        core.handle_hw_view_action(HwViewAction::ImportDiscoveredGames(vec![
+            dup_by_store_id,
+            dup_by_runtime_exe,
+            new_game.clone(),
+            dup_in_batch,
+        ]));
+
+        let profiles = core.store.snapshot().games.profiles.clone();
+        assert_eq!(profiles.len(), 2);
+        // Existing profile customizations are completely preserved.
+        assert_eq!(profiles[0].display_name, "Custom Portal 2");
+        assert!(profiles[0].is_favorite);
+        assert_eq!(profiles[0].cpu_pl1_watts, Some(80));
+        // Newly added profile got valid default mode and DateAddedUtc.
+        assert_eq!(profiles[1].id, "new-epic-1");
+        assert_eq!(profiles[1].power_mode, 5);
+        assert!(profiles[1].date_added_utc.is_some());
+
+        // Re-importing the exact same batch is idempotent.
+        core.handle_hw_view_action(HwViewAction::ImportDiscoveredGames(vec![new_game]));
+        assert_eq!(core.store.snapshot().games.profiles.len(), 2);
+
+        // ScanDirectories persistence deduplicates case-insensitively.
+        core.handle_hw_view_action(HwViewAction::UpdateScanDirectories(vec![
+            r"D:\Games".into(),
+            r"d:\games".into(),
+            "  ".into(),
+            r"E:\MoreGames".into(),
+        ]));
+        assert_eq!(
+            core.store.snapshot().games.scan_directories,
+            vec![r"D:\Games", r"E:\MoreGames"]
+        );
+
+        // Stale discovery result with an outdated generation is dropped cleanly.
+        let (tx, rx) = mpsc::channel();
+        let stale_gen = core.discovery_gen;
+        core.discovery_gen = core.discovery_gen.wrapping_add(1);
+        core.discovery_rx = Some((stale_gen, rx));
+        tx.send(DiscoveryBatch {
+            profiles: vec![CoreGameProfile {
+                id: "stale-game".into(),
+                display_name: "Stale".into(),
+                executable_path: r"D:\Stale\stale.exe".into(),
+                ..Default::default()
+            }],
+            failed_stores: Vec::new(),
+        })
+        .unwrap();
+        core.poll_background_tasks();
+        assert!(core.discovery_rx.is_none());
+
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn populated_multi_store_e2e_discovers_imports_restarts_dedupes_and_resolves_launches() {
+        use preysense_core::games::importers::{
+            XboxPackageLookup, import_epic_games, import_gog_from_directories, import_steam_games,
+            import_xbox_games,
+        };
+        use preysense_core::games::launcher::build_launch_request;
+        use preysense_core::games::matcher::GameProfileMatcher;
+        use preysense_core::games::store_discovery::{GameStoreDiscovery, StoreSourceEntry};
+
+        struct FakeXboxLookup(std::collections::HashMap<String, String>);
+        impl XboxPackageLookup for FakeXboxLookup {
+            fn package_family_names_by_dir(&self) -> std::collections::HashMap<String, String> {
+                self.0.clone()
+            }
+        }
+
+        let (mut core, dir) = simulated_test_core("populated_store_e2e");
+        let root = dir.join("stores");
+
+        // 1. Steam multi-library fixture (with ignored 228980 redistributable).
+        let steam_root = root.join("Steam");
+        let steam_lib2 = root.join("SteamLib2");
+        let steam_game_dir = steam_lib2.join("steamapps").join("common").join("Portal2");
+        fs::create_dir_all(steam_root.join("steamapps")).unwrap();
+        fs::create_dir_all(&steam_game_dir).unwrap();
+        fs::write(steam_game_dir.join("portal2.exe"), b"MZ").unwrap();
+        fs::write(
+            steam_root.join("steamapps").join("libraryfolders.vdf"),
+            format!(
+                "\"libraryfolders\" {{ \"0\" {{ \"path\" \"{}\" }} \"1\" {{ \"path\" \"{}\" }} }}",
+                steam_root.to_string_lossy().replace('\\', "\\\\"),
+                steam_lib2.to_string_lossy().replace('\\', "\\\\")
+            ),
+        )
+        .unwrap();
+        fs::write(
+            steam_root.join("steamapps").join("appmanifest_228980.acf"),
+            "\"AppState\" { \"appid\" \"228980\" \"name\" \"Steamworks Common Redistributables\" \"installdir\" \"Steamworks Shared\" }",
+        )
+        .unwrap();
+        fs::write(
+            steam_lib2.join("steamapps").join("appmanifest_620.acf"),
+            "\"AppState\" { \"appid\" \"620\" \"name\" \"Portal 2\" \"installdir\" \"Portal2\" }",
+        )
+        .unwrap();
+
+        // 2. Epic fixture (with incomplete install skipped).
+        let epic_dir = root.join("EpicManifests");
+        let epic_game_dir = root.join("EpicGame");
+        fs::create_dir_all(&epic_dir).unwrap();
+        fs::create_dir_all(&epic_game_dir).unwrap();
+        fs::write(epic_game_dir.join("aw2.exe"), b"MZ").unwrap();
+        fs::write(
+            epic_dir.join("incomplete.item"),
+            r#"{"bIsIncompleteInstall":true,"AppName":"SkipMe","DisplayName":"Skip","InstallLocation":"C:\\Skip"}"#,
+        )
+        .unwrap();
+        fs::write(
+            epic_dir.join("aw2.item"),
+            format!(
+                r#"{{"bIsIncompleteInstall":false,"AppName":"Aw2App","DisplayName":"Alan Wake 2","InstallLocation":"{}","LaunchExecutable":"aw2.exe","CatalogNamespace":"ns","CatalogItemId":"item"}}"#,
+                epic_game_dir.to_string_lossy().replace('\\', "\\\\")
+            ),
+        )
+        .unwrap();
+
+        // 3. GOG directory fixture (legacy install without registry key).
+        let gog_dir = root.join("GogGames").join("Witcher3");
+        fs::create_dir_all(&gog_dir).unwrap();
+        fs::write(gog_dir.join("witcher3.exe"), b"MZ").unwrap();
+        fs::write(
+            gog_dir.join("goggame-1207658924.info"),
+            r#"{"gameId":"1207658924","name":"The Witcher 3","playTasks":[{"type":"FileTask","isPrimary":true,"path":"witcher3.exe"}]}"#,
+        )
+        .unwrap();
+
+        // 4. Xbox fixture (.GamingRoot-style root + MicrosoftGame.Config + AUMID lookup).
+        let xbox_root = root.join("XboxGames");
+        let xbox_game = xbox_root.join("HaloInfinite").join("Content");
+        fs::create_dir_all(&xbox_game).unwrap();
+        fs::write(xbox_game.join("HaloInfinite.exe"), b"MZ").unwrap();
+        fs::write(
+            xbox_game.join("MicrosoftGame.Config"),
+            r#"<Game><Identity Name="Microsoft.HaloInfinite" /><ShellVisuals DefaultDisplayName="Halo Infinite" /><ExecutableList><Executable Name="HaloInfinite.exe" Id="Game" /></ExecutableList></Game>"#,
+        )
+        .unwrap();
+        let mut xbox_map = std::collections::HashMap::new();
+        xbox_map.insert(
+            xbox_game.to_string_lossy().into_owned(),
+            "Microsoft.HaloInfinite_8wekyb3d8bbwe".to_owned(),
+        );
+
+        let steam_r = steam_root.clone();
+        let epic_r = epic_dir.clone();
+        let gog_r = gog_dir.clone();
+        let xbox_r = xbox_root.clone();
+        let sources: Vec<StoreSourceEntry> = vec![
+            (
+                CoreGameStorePlatform::Steam,
+                Box::new(move |c| {
+                    Ok(import_steam_games(&steam_r, &[], c)
+                        .into_iter()
+                        .map(|e| e.to_game_profile())
+                        .collect())
+                }),
+            ),
+            (
+                CoreGameStorePlatform::Epic,
+                Box::new(move |c| {
+                    Ok(import_epic_games(&epic_r, &[], c)
+                        .into_iter()
+                        .map(|e| e.to_game_profile())
+                        .collect())
+                }),
+            ),
+            (
+                CoreGameStorePlatform::Gog,
+                Box::new(move |c| {
+                    Ok(import_gog_from_directories(std::slice::from_ref(&gog_r), &[], c)
+                        .into_iter()
+                        .map(|e| e.to_game_profile())
+                        .collect())
+                }),
+            ),
+            (
+                CoreGameStorePlatform::Xbox,
+                Box::new(move |c| {
+                    let lookup = FakeXboxLookup(xbox_map.clone());
+                    Ok(
+                        import_xbox_games(std::slice::from_ref(&xbox_r), Some(&lookup), &[], c)
+                            .into_iter()
+                            .map(|e| e.to_game_profile())
+                            .collect(),
+                    )
+                }),
+            ),
+        ];
+
+        let discovery = GameStoreDiscovery::new(sources);
+        let result = discovery.discover(None, None);
+        assert!(result.failed_stores.is_empty());
+        assert_eq!(result.profiles.len(), 4);
+
+        // Drive through GameDiscoveryView -> ImportDiscoveredGames -> preysense.json.
+        let mut view = crate::views_hw::GameDiscoveryView::new(false);
+        view.open_for_store_with_directories(None, &[]);
+        view.set_results_with_failures(result.profiles.clone(), &[], vec![CoreGameStorePlatform::Epic]);
+        assert_eq!(view.candidates.len(), 4);
+        assert_eq!(view.selected_count(), 4);
+        view.click_import_selected();
+        let actions = crate::views_hw::common::HwViewSurface::drain_actions(&mut view);
+        for action in actions {
+            core.handle_hw_view_action(action);
+        }
+        let _ = core.store.flush();
+        assert_eq!(core.store.snapshot().games.profiles.len(), 4);
+
+        // Simulated restart: reload persisted preysense.json.
+        let config_path = core.store.path().to_path_buf();
+        let reloaded = preysense_config::schema::ConfigurationStore::open(&config_path)
+            .expect("reload persisted config");
+        let saved = reloaded.snapshot().games.profiles.clone();
+        assert_eq!(saved.len(), 4);
+
+        // Re-running discovery marks all 4 as already added; re-importing is idempotent.
+        let saved_core: Vec<CoreGameProfile> = saved.iter().map(config_profile_to_core).collect();
+        view.set_results(result.profiles.clone(), &saved_core);
+        assert!(view.candidates.iter().all(|c| c.already_exists && !c.selected));
+        core.handle_hw_view_action(HwViewAction::ImportDiscoveredGames(result.profiles));
+        assert_eq!(core.store.snapshot().games.profiles.len(), 4);
+
+        // Verify launch target resolution & runtime matcher for every store.
+        let matcher = GameProfileMatcher::new(&saved_core, false);
+        for p in &saved_core {
+            assert!(p.date_added_unix_ms.is_some());
+            assert_eq!(p.power_mode, 5);
+            let req = build_launch_request(p, None);
+            assert!(!req.target.is_empty());
+            match p.effective_store() {
+                CoreGameStorePlatform::Steam => {
+                    assert_eq!(req.target, "steam://rungameid/620");
+                    assert_eq!(
+                        matcher
+                            .match_executable(Some(&steam_game_dir.join("portal2.exe").to_string_lossy()))
+                            .map(|m| m.display_name.as_str()),
+                        Some("Portal 2")
+                    );
+                }
+                CoreGameStorePlatform::Epic => {
+                    assert!(req.target.starts_with("com.epicgames.launcher://apps/"));
+                }
+                CoreGameStorePlatform::Gog => {
+                    assert!(req.target.to_ascii_lowercase().ends_with("witcher3.exe"));
+                }
+                CoreGameStorePlatform::Xbox => {
+                    assert_eq!(
+                        req.target,
+                        "shell:AppsFolder\\Microsoft.HaloInfinite_8wekyb3d8bbwe!Game"
+                    );
+                }
+                _ => panic!("unexpected store"),
+            }
+        }
+
+        // Verify cooperative cancellation halts discovery immediately without results.
+        let cancel = AtomicBool::new(true);
+        let cancelled = discovery.discover(None, Some(&cancel));
+        assert!(cancelled.profiles.is_empty());
+        assert!(cancelled.failed_stores.is_empty());
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);

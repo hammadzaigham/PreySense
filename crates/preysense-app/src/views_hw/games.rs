@@ -918,6 +918,7 @@ pub struct GamesLibraryView {
     pub artwork_cache: PortraitArtworkCache,
     rounded_artwork_cache: RefCell<RoundedArtworkCache>,
     pub all_games: Vec<LibraryGameEntry>,
+    pub selected_game_id: Option<String>,
     pub status_text: Option<String>,
     pointer: GridPointer,
     menu: Option<Menu>,
@@ -951,6 +952,7 @@ impl GamesLibraryView {
             artwork_cache: PortraitArtworkCache::default(),
             rounded_artwork_cache: RefCell::new(RoundedArtworkCache::default()),
             all_games: Vec::new(),
+            selected_game_id: None,
             status_text: None,
             pointer: GridPointer::default(),
             menu: None,
@@ -1086,6 +1088,10 @@ impl GamesLibraryView {
         self.grid.scroll_row = scroll;
         self.pending_actions
             .push(HwViewAction::ToggleFavorite(game_id));
+    }
+
+    pub fn select_game(&mut self, game_id: Option<String>) {
+        self.selected_game_id = game_id;
     }
 
     pub fn open_discovery(&mut self, store: Option<GameStorePlatform>) {

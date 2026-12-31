@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::metadata::get_working_directory;
+use super::metadata::{ExecutableMetadataReader, extract_metadata, get_working_directory};
 use super::profile::{GameProfile, normalize_executable_path};
 
 const EXCLUDED_DIRECTORY_NAMES: &[&str] = &[
@@ -102,6 +102,19 @@ impl GameDirectoryScanner {
         max_depth: usize,
         cancel: Option<&AtomicBool>,
     ) -> Vec<ScannedGameCandidate> {
+        self.scan_with_metadata(root_directories, existing_profiles, max_depth, cancel, None)
+    }
+
+    /// Scans game root directories and resolves display names via `metadata_reader`
+    /// (`ProductName` -> `FileDescription` -> stem -> folder name), matching C#.
+    pub fn scan_with_metadata(
+        &self,
+        root_directories: &[PathBuf],
+        existing_profiles: &[GameProfile],
+        max_depth: usize,
+        cancel: Option<&AtomicBool>,
+        metadata_reader: Option<&dyn ExecutableMetadataReader>,
+    ) -> Vec<ScannedGameCandidate> {
         let clamped_depth = max_depth.clamp(1, 10);
         let mut seen_roots = HashSet::new();
         let mut roots = Vec::new();
@@ -184,7 +197,15 @@ impl GameDirectoryScanner {
                 &existing_by_exe,
                 &existing_by_dir,
             );
-            let display_name = if !primary.stem.trim().is_empty() {
+            let display_name = if let Some(reader) = metadata_reader {
+                let meta = extract_metadata(&primary.full_path, None, Some(reader));
+                let name = meta.display_name.trim();
+                if !name.is_empty() {
+                    name.to_owned()
+                } else {
+                    folder_name
+                }
+            } else if !primary.stem.trim().is_empty() {
                 primary.stem.clone()
             } else {
                 folder_name
@@ -415,4 +436,59 @@ fn find_existing_profile_id(
     existing_by_dir
         .get(&install_dir.to_ascii_lowercase())
         .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FakeMetaReader;
+
+    impl ExecutableMetadataReader for FakeMetaReader {
+        fn read_version_strings(
+            &self,
+            executable_path: &str,
+        ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+            if executable_path.to_ascii_lowercase().contains("mygame.exe") {
+                Some((Some("My Real Game Title".into()), None, None))
+            } else {
+                None
+            }
+        }
+
+        fn extract_icon_bytes(&self, _executable_path: &str, _desired_size: u32) -> Option<Vec<u8>> {
+            None
+        }
+    }
+
+    #[test]
+    fn scan_with_metadata_uses_pe_title_scores_primary_and_skips_utilities() {
+        let dir = std::env::temp_dir().join(format!(
+            "preysense_scanner_meta_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let game_dir = dir.join("MyGame");
+        let redist_dir = game_dir.join("_CommonRedist");
+        fs::create_dir_all(&redist_dir).unwrap();
+        fs::write(game_dir.join("unins000.exe"), vec![0u8; 500]).unwrap();
+        fs::write(game_dir.join("CrashReportClient.exe"), vec![0u8; 500]).unwrap();
+        fs::write(game_dir.join("MyGameLauncher.exe"), vec![0u8; 600]).unwrap();
+        fs::write(game_dir.join("MyGame.exe"), vec![0u8; 100]).unwrap();
+        fs::write(redist_dir.join("vc_redist.x64.exe"), vec![0u8; 800]).unwrap();
+
+        let results = GameDirectoryScanner.scan_with_metadata(
+            std::slice::from_ref(&dir),
+            &[],
+            4,
+            None,
+            Some(&FakeMetaReader),
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].display_name, "My Real Game Title");
+        assert!(results[0].primary_executable_path.ends_with("MyGame.exe"));
+        assert_eq!(results[0].executable_paths.len(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

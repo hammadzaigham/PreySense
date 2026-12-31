@@ -334,6 +334,8 @@ pub enum HwViewAction {
     ClearArtworkCache,
     UpdateSteamGridDbApiKey(String),
     StartDirectoryScan(Vec<String>),
+    StartStoreDiscovery(Option<GameStorePlatform>),
+    UpdateScanDirectories(Vec<String>),
     CancelDiscoveryScan,
     ImportDiscoveredGames(Vec<GameProfile>),
     SaveQuickTuningProfile(crate::game_tuning::GameEdit),

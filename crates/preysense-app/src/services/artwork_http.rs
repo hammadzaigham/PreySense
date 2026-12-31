@@ -56,51 +56,9 @@ pub fn is_trusted_artwork_image_url(url: &str) -> bool {
     host_matches(url, ARTWORK_IMAGE_HOSTS)
 }
 
-/// Discovers the Steam installation directory from the Windows registry,
-/// matching `SteamLibraryImporter.DiscoverSteamPath()` in the C# core.
+/// Reuses the shared Steam installation discovery helper in `game_platform`.
 fn discover_steam_path() -> Option<String> {
-    use preysense_platform::windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
-    };
-    use preysense_platform::windows_core::PCWSTR;
-
-    let read_reg_sz = |root: HKEY, subkey: &str, value_name: &str| -> Option<String> {
-        let sub_w = preysense_platform::windows_core::HSTRING::from(subkey);
-        let val_w = preysense_platform::windows_core::HSTRING::from(value_name);
-        let mut buf = [0u16; 520];
-        let mut bytes = (buf.len() * std::mem::size_of::<u16>()) as u32;
-        // SAFETY: Reads a bounded UTF-16 registry string value.
-        let status = unsafe {
-            RegGetValueW(
-                root,
-                PCWSTR(sub_w.as_ptr()),
-                PCWSTR(val_w.as_ptr()),
-                RRF_RT_REG_SZ,
-                None,
-                Some(buf.as_mut_ptr().cast()),
-                Some(&mut bytes),
-            )
-        };
-        if status.is_err() || bytes < 2 {
-            return None;
-        }
-        let len = (bytes as usize / 2).min(buf.len());
-        let s = String::from_utf16_lossy(&buf[..len])
-            .trim_end_matches('\0')
-            .trim()
-            .to_owned();
-        (!s.is_empty() && std::path::Path::new(&s).is_dir()).then_some(s)
-    };
-
-    read_reg_sz(HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath")
-        .or_else(|| {
-            read_reg_sz(
-                HKEY_LOCAL_MACHINE,
-                r"SOFTWARE\WOW6432Node\Valve\Steam",
-                "InstallPath",
-            )
-        })
-        .or_else(|| read_reg_sz(HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"))
+    crate::services::game_platform::discover_steam_path()
 }
 
 /// Native WinHTTP artwork provider for `GameArtworkService`.
