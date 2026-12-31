@@ -595,14 +595,35 @@ impl AppRuntimeCore {
             .then_some(self.state.active_mode);
         let cfg = self.store.shared_snapshot();
         let saved = self.has_saved_session || (resume && self.store.persisted_revision() > 0);
+        // Only sample the static MSR pair on first startup, before any session tuning.
+        let calibrate = !resume && !self.session_restore_pending_source && game_mode.is_none();
         let probe_cool_boost = self.cool_boost_supported.is_none();
         let id = self.next_request_id;
         // Reserve a generous request-ID stride for the commands issued inside `restore()`.
         self.next_request_id = id.wrapping_add(16);
         self.dashboard_mode_rx = None;
         if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+            let store = Arc::clone(&self.store);
             self.session_restore_rx = Some(runtime.transaction(move |rt| {
-                restore(rt, &cfg, saved, resume, game_mode, probe_cool_boost, id)
+                let calibration = if calibrate {
+                    let clock = &rt.coordinator().backend().config().clock;
+                    let measured_at = format_iso_utc_timestamp(clock.unix_millis() / 1000);
+                    crate::services::factory_limits::capture_missing_defaults(
+                        rt,
+                        &store,
+                        measured_at,
+                    )
+                } else {
+                    Ok(())
+                };
+                let mut report = restore(rt, &cfg, saved, resume, game_mode, probe_cool_boost, id);
+                if let Err(err) = calibration {
+                    report.failures.push(format!(
+                        "factory calibration ({})",
+                        compact_log_reason(&err)
+                    ));
+                }
+                report
             }));
         }
     }
@@ -763,6 +784,56 @@ impl AppRuntimeCore {
 mod tests {
     use super::*;
     use preysense_platform::wmi::WmiObject;
+
+    #[test]
+    fn first_startup_populates_factory_defaults_even_without_a_saved_session() {
+        use crate::services::hardware_owner::RuntimeSlot;
+        use preysense_driver::driver_abi::{DriverBackend, FakeDriverDeviceOps};
+        use preysense_driver::eram::ERM4_PHN16S_71_BASE as BASE;
+
+        let (mut core, dir) = super::super::tests::simulated_test_core("factory_boot");
+        let config = HardwareRuntimeConfig::new("PHN16S-71", Arc::new(SystemClock::new()));
+        let mut sub = RuntimeSubsystems::with_providers(
+            Arc::clone(&config.clock),
+            Arc::new(preysense_gpu::power_gate::FakePowerStateProvider::with_power_state(None)),
+            Arc::new(|| PowerSourceKind::Battery),
+        );
+        let mut fake = FakeDriverDeviceOps::new_running();
+        fake.msr_registers.insert(0x606, 3);
+        fake.msr_registers.insert(0x610, 0x0042846000df82a8);
+        fake.seed_physical_bytes(BASE, b"Predator");
+        fake.seed_physical_bytes(BASE + 0xa0, &[35, 65, 56, 140, 15, 0, 35, 255].repeat(5));
+        let ops = Arc::new(std::sync::Mutex::new(fake));
+        sub.driver = Some(Arc::new(
+            DriverBackend::new("PreySenseDriver", ops, None).unwrap(),
+        ));
+        let (rt, events) = HardwareRuntimeFactory::open_with_subsystems(config, sub);
+        let mut runtime = RuntimeSlot::new(Box::new(rt));
+        runtime.start(Duration::from_secs(1), 0).unwrap();
+        core.backend = HardwareBackendSlot::Production {
+            runtime,
+            events,
+            identity_loaded: true,
+        };
+        core.simulate_mode = false;
+        core.has_saved_session = false;
+        core.begin_session_restore(false);
+        let HardwareBackendSlot::Production { runtime, .. } = &mut core.backend else {
+            unreachable!()
+        };
+        runtime.park(false);
+        let rx = core.session_restore_rx.take().unwrap();
+        let report = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        runtime.stop();
+        assert!(!report.saved);
+        let cfg = core.store.shared_snapshot();
+        assert_eq!(cfg.calibration.factory_defaults.len(), 5);
+        let balanced = &cfg.calibration.factory_defaults["Balanced"];
+        assert_eq!(balanced.cpu_pl1_watts, Some(65));
+        assert_eq!(balanced.gpu_nominal_power_watts, None);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn battery_boot_recovers_initial_mode_read_and_confirms_eco_on_owner() {

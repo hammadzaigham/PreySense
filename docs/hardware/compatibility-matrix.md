@@ -79,6 +79,8 @@ PreySense's Intel DTT `APAT` overlay (`crates/preysense-app/src/services/dtt_apa
 3. **`MMIO` / persisted provenance-gated baseline** — retained on non-`ERM4` platforms when model, board, BIOS, and EC provenance match.
 4. **Unavailable (`—`)** — reported honestly whenever no authoritative policy exists.
 
+Across the inventory, startup can save missing factory defaults before restoring tuning when the driver confirms the Predator `ERM4` signature, stable records for all five modes, and valid static MSR limits. It never cycles modes. The saved table retains raw CPU limits and Tau. Tuning overlays verified DTT policy and uses nominal GPU watts once a verified baseline is available. Systems without a qualified table retain their existing fallback, including four-mode MMIO calibrations without Eco.
+
 ### Compatibility Matrix
 
 | Scope | Status | Notes |

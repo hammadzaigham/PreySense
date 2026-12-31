@@ -485,6 +485,7 @@ fn snap_usb_cutoff(percent: u8) -> u32 {
 
 #[derive(Default, Clone, Copy)]
 struct TuningProbe {
+    policy_key: Option<crate::services::dtt_apat::DttApatCacheKey>,
     thermal: Option<preysense_core::hardware_runtime::CpuProchotStatusSnapshot>,
     gpu_range: Option<(i32, i32)>,
     gpu_baseline: Option<i32>,
@@ -3310,7 +3311,24 @@ impl AppRuntimeCore {
     }
 
     fn can_probe_factory_limits(&self, now: Instant) -> bool {
-        !self.factory_limits_probed && !self.factory_limits_retry_after.is_some_and(|at| now < at)
+        !self.factory_limits_probed
+            && !self.factory_limits_retry_after.is_some_and(|at| now < at)
+            && self.cached_factory_limits.as_ref().is_none_or(|limits| {
+                crate::services::factory_limits::is_erm4_source(
+                    limits.factory_mode_limit_source.as_deref(),
+                )
+            })
+    }
+
+    fn factory_needs_gpu_baseline(&self) -> bool {
+        self.cached_factory_limits.as_ref().is_some_and(|limits| {
+            crate::services::factory_limits::is_erm4_source(
+                limits.factory_mode_limit_source.as_deref(),
+            ) && limits
+                .factory_mode_limits
+                .iter()
+                .any(|row| row.gpu_watts.is_none())
+        })
     }
 
     fn record_factory_limits_probe_result(
@@ -3373,6 +3391,9 @@ impl AppRuntimeCore {
         if let Some(plan) = plan {
             let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                 crate::services::factory_limits::apply_gpu_baseline_persistence(cfg, &plan);
+                if let Some(limits) = &self.cached_factory_limits {
+                    limits.fill_gpu_defaults(cfg);
+                }
             });
         }
         if observed_baseline.is_some()
@@ -3403,121 +3424,70 @@ impl AppRuntimeCore {
         })
     }
 
+    fn tuning_gpu_target(&self, mode: PowerMode, saved: Option<u32>) -> Option<u32> {
+        saved.or_else(|| {
+            let limits = self.cached_factory_limits.as_ref()?;
+            if self.gpu_baseline_revalidation_pending
+                || !crate::services::factory_limits::is_erm4_source(
+                    limits.factory_mode_limit_source.as_deref(),
+                )
+            {
+                return None;
+            }
+            limits
+                .factory_mode_limits
+                .iter()
+                .find(|row| row.mode.eq_ignore_ascii_case(mode_config_key(mode)))?
+                .gpu_watts
+                .and_then(|w| u32::try_from(w).ok())
+                .filter(|&w| w > 0)
+        })
+    }
+
     fn resolve_factory_limits(
         &mut self,
         cfg: &preysense_config::schema::PreySenseConfigV5,
         allow_driver_start: bool,
     ) -> Option<crate::services::factory_limits::FactoryLimits> {
-        let current_apat_key = crate::services::dtt_apat::current_cache_key();
-        if self.cached_dtt_apat_key != Some(current_apat_key) {
-            self.cached_dtt_apat_key = Some(current_apat_key);
-            self.cached_factory_limits = None;
+        use crate::services::factory_limits::{from_config, read_erm4_effective};
+        if allow_driver_start {
+            self.update_factory_cache_key(crate::services::dtt_apat::current_cache_key());
         }
-        let effective_gpu_baseline = self.effective_gpu_baseline_for_erm4(cfg);
-        if let Some(cached) = self.cached_factory_limits.clone()
-            && cached.factory_mode_limit_source.as_deref() == Some("ERM4 + DTT APAT")
+        // Tuning renders cached or saved defaults while the owner resolves live policy.
+        if self.cached_factory_limits.is_none()
+            && let HardwareBackendSlot::Production { runtime, .. } = &self.backend
         {
-            let needs_gpu_baseline =
-                cached.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none());
-            if !needs_gpu_baseline || effective_gpu_baseline.is_none() {
-                return Some(cached);
-            }
+            self.cached_factory_limits = from_config(cfg, runtime.coordinator().backend().config());
         }
-        if let Some(limits) = match &self.backend {
-            HardwareBackendSlot::Production { runtime, .. } => {
-                crate::services::factory_limits::from_config(
-                    cfg,
-                    runtime.coordinator().backend().config(),
-                )
-            }
-            HardwareBackendSlot::Simulator(_) => None,
-        } {
-            let needs_gpu_reconstruction =
-                crate::services::factory_limits::is_erm4_source(
-                    limits.factory_mode_limit_source.as_deref(),
-                )
-                    && limits.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none())
-                    && effective_gpu_baseline.is_some();
-            if !needs_gpu_reconstruction {
-                self.cached_factory_limits = Some(limits.clone());
-                return Some(limits);
-            }
-            if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
-                let board = runtime.coordinator().backend().config().board_product.clone();
-                if let Some((driver, acpi)) = if allow_driver_start {
-                    runtime.ensure_driver_and_acpi()
-                } else {
-                    runtime.open_driver_and_acpi()
-                }
-                && let Some(enriched) =
-                    crate::services::factory_limits::read_erm4_effective(
-                        driver.as_ref(),
-                        acpi.as_ref(),
-                        effective_gpu_baseline,
-                        board.as_deref(),
-                    )
-                {
-                    self.cached_factory_limits = Some(enriched.clone());
-                    return Some(enriched);
-                }
-            }
-            self.cached_factory_limits = Some(limits.clone());
-            return Some(limits);
-        }
-        if let Some(cached) = self.cached_factory_limits.clone() {
-            let needs_gpu_baseline = crate::services::factory_limits::is_erm4_source(
-                cached.factory_mode_limit_source.as_deref(),
-            )
-                && cached.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none());
-            if !needs_gpu_baseline || effective_gpu_baseline.is_none() {
-                return Some(cached);
-            }
-            if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
-                let board = runtime.coordinator().backend().config().board_product.clone();
-                if let Some((driver, acpi)) = if allow_driver_start {
-                    runtime.ensure_driver_and_acpi()
-                } else {
-                    runtime.open_driver_and_acpi()
-                }
-                && let Some(enriched) =
-                    crate::services::factory_limits::read_erm4_effective(
-                        driver.as_ref(),
-                        acpi.as_ref(),
-                        effective_gpu_baseline,
-                        board.as_deref(),
-                    )
-                {
-                    self.cached_factory_limits = Some(enriched.clone());
-                    return Some(enriched);
-                }
-            }
-            return Some(cached);
+        if !allow_driver_start {
+            return self.cached_factory_limits.clone();
         }
         let now = Instant::now();
-        if !self.can_probe_factory_limits(now) {
-            return None;
+        let baseline = self.effective_gpu_baseline_for_erm4(cfg);
+        if (self.can_probe_factory_limits(now)
+            || (baseline.is_some() && self.factory_needs_gpu_baseline()))
+            && let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend
+            && let Some((driver, acpi)) = runtime.ensure_driver_and_acpi()
+        {
+            let board = runtime
+                .coordinator()
+                .backend()
+                .config()
+                .board_product
+                .as_deref();
+            let limits = read_erm4_effective(driver.as_ref(), acpi.as_ref(), baseline, board);
+            self.record_factory_limits_probe_result(&limits, now);
         }
-        let (pair, board) = match &mut self.backend {
-            HardwareBackendSlot::Production { runtime, .. } => {
-                let board = runtime.coordinator().backend().config().board_product.clone();
-                let pair = if allow_driver_start {
-                    runtime.ensure_driver_and_acpi()
-                } else {
-                    runtime.open_driver_and_acpi()
-                };
-                (pair, board)
-            }
-            HardwareBackendSlot::Simulator(_) => return None,
-        };
-        let (driver, acpi) = pair?;
-        let limits = crate::services::factory_limits::read_erm4_effective(
-            driver.as_ref(),
-            acpi.as_ref(),
-            effective_gpu_baseline,
-            board.as_deref(),
-        );
-        self.record_factory_limits_probe_result(&limits, now);
-        limits
+        self.cached_factory_limits.clone()
+    }
+
+    fn update_factory_cache_key(&mut self, key: crate::services::dtt_apat::DttApatCacheKey) {
+        if self.cached_dtt_apat_key != Some(key) {
+            self.cached_dtt_apat_key = Some(key);
+            self.cached_factory_limits = None;
+            self.factory_limits_probed = false;
+            self.factory_limits_retry_after = None;
+        }
     }
 
     fn resolve_factory_pl_by_mode(
@@ -5484,22 +5454,10 @@ impl AppRuntimeCore {
         let gpu_allowed = !self.should_defer_background_nvidia_access()
             && !self.gpu_switch_in_progress()
             && self.state.active_gpu_tile != Some(GpuModeTile::IgpuOnly);
-        let current_apat_key = crate::services::dtt_apat::current_cache_key();
-        if self.cached_dtt_apat_key != Some(current_apat_key) {
-            self.cached_dtt_apat_key = Some(current_apat_key);
-            self.cached_factory_limits = None;
-        }
-        let needs_factory_gpu_baseline = self.cached_factory_limits.as_ref().is_some_and(|fl| {
-            crate::services::factory_limits::is_erm4_source(
-                fl.factory_mode_limit_source.as_deref(),
-            )
-                && fl.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none())
-        });
+        let previous_key = self.cached_dtt_apat_key;
+        let needs_factory_gpu_baseline = self.factory_needs_gpu_baseline();
         let revalidation_pending = self.gpu_baseline_revalidation_pending;
-        let should_probe_factory = (self.cached_factory_limits.is_none()
-            && self.can_probe_factory_limits(Instant::now()))
-            || needs_factory_gpu_baseline
-            || revalidation_pending;
+        let should_probe_factory = self.can_probe_factory_limits(Instant::now());
         let saved_gpu_baseline = if revalidation_pending {
             None
         } else {
@@ -5544,12 +5502,14 @@ impl AppRuntimeCore {
             } else {
                 gpu_baseline.or(saved_gpu_baseline)
             };
+            let policy_key = Some(crate::services::dtt_apat::current_cache_key());
             let factory_limits = (should_probe_factory
-                && ((!needs_factory_gpu_baseline && !revalidation_pending)
-                    || effective_baseline.is_some()))
+                || policy_key != previous_key
+                || ((needs_factory_gpu_baseline || revalidation_pending)
+                    && effective_baseline.is_some()))
             .then(|| {
                 let board = rt.coordinator().backend().config().board_product.clone();
-                let (driver, acpi) = rt.open_driver_and_acpi()?;
+                let (driver, acpi) = rt.ensure_driver_and_acpi()?;
                 crate::services::factory_limits::read_erm4_effective(
                     driver.as_ref(),
                     acpi.as_ref(),
@@ -5560,6 +5520,7 @@ impl AppRuntimeCore {
             (
                 gpu_allowed,
                 TuningProbe {
+                    policy_key,
                     thermal,
                     gpu_range,
                     gpu_baseline,
@@ -5624,11 +5585,12 @@ impl AppRuntimeCore {
         }
         if let Some((gpu_probed, probe, factory_limits_opt)) = take_ready(&mut self.tuning_probe_rx)
         {
+            if let Some(key) = probe.policy_key {
+                self.update_factory_cache_key(key);
+            }
             let observed_gpu_baseline = probe.gpu_baseline;
             self.apply_tuning_probe(gpu_probed, probe);
-            if let Some(factory_limits) = factory_limits_opt
-                && (factory_limits.is_some() || self.cached_factory_limits.is_none())
-            {
+            if let Some(factory_limits) = factory_limits_opt {
                 self.record_factory_limits_probe_result(&factory_limits, Instant::now());
             }
             let erm4_supported = self
@@ -5650,14 +5612,10 @@ impl AppRuntimeCore {
                 let gpu_range = self.effective_gpu_cap_range();
                 let on_battery = self.live_mode_power_source() == PowerSourceKind::Battery;
                 let active_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
-                let gpu_cap = cfg
-                    .profiles
-                    .mode(mode_config_key(active_mode))
-                    .tuning
-                    .gpu_power_cap_watts
-                    .as_option()
-                    .copied();
+                let tuning = &cfg.profiles.mode(mode_config_key(active_mode)).tuning;
+                let gpu_cap = tuning.gpu_power_cap_watts.as_option().copied();
                 let factory_tau = self.resolve_factory_tau_by_mode(cfg, false);
+                let gpu_cap = self.tuning_gpu_target(active_mode, gpu_cap);
                 let (factory_pl1, factory_pl2) = self
                     .cached_factory_limits
                     .as_ref()
@@ -5674,6 +5632,11 @@ impl AppRuntimeCore {
                         v.tuning.factory_pl1_readout_watts = factory_pl1;
                         v.tuning.factory_pl2_readout_watts = factory_pl2;
                         v.tuning.set_factory_tau(factory_tau);
+                        if !v.tuning.unsaved_draft && !v.tuning.tau_slider.debounce.is_drag_active()
+                        {
+                            v.tuning
+                                .set_tau_seconds(tuning.tau_seconds.as_option().copied());
+                        }
                         let effective_gpu_cap = if v.tuning.unsaved_draft {
                             Some(v.tuning.gpu_power_cap.draft_value.round().max(1.0) as u32)
                         } else {
@@ -6373,7 +6336,6 @@ impl AppRuntimeCore {
             && self.session_restore_pending_source
             && matches!(self.backend, HardwareBackendSlot::Production { .. })
         {
-            self.session_restore_pending_source = false;
             if self.session_restore_rx.is_none() {
                 self.last_power_source_for_mode = live_source;
                 if live_source == PowerSourceKind::Battery {
@@ -6391,6 +6353,7 @@ impl AppRuntimeCore {
                 }
                 self.begin_session_restore(false);
             }
+            self.session_restore_pending_source = false;
             return;
         }
         if prev_source == PowerSourceKind::Ac
@@ -8378,6 +8341,7 @@ impl AppRuntimeCore {
                 let prochot_status_for_view =
                     self.current_prochot_status_for_mode(&cfg, active_mode);
                 let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
+                let gpu_cap = self.tuning_gpu_target(active_mode, gpu_cap);
                 let active_mode_key = mode_config_key(active_mode);
                 let (factory_pl1_readout, factory_pl2_readout) = self
                     .cached_factory_limits
@@ -16629,6 +16593,79 @@ mod tests {
     }
 
     #[test]
+    fn tuning_populates_each_mode_after_probe_without_overwriting_saved_values() {
+        use crate::services::factory_limits::FactoryLimits;
+        let (mut core, dir) = simulated_test_core("tuning_defaults");
+        core.store
+            .update(|cfg| {
+                let tuning = &mut cfg.profiles.mode_mut("Turbo").tuning;
+                tuning.gpu_power_cap_watts = SparseOverride::Value(150);
+                tuning.cpu_pl1_watts = SparseOverride::Value(96);
+                tuning.tau_seconds = SparseOverride::Value(28);
+            })
+            .unwrap();
+        let before = core.store.shared_snapshot();
+        core.open_window(WindowSurfaceId::ModeSettings);
+        core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(PowerMode::Balanced));
+        let mut raw = FactoryLimits {
+            factory_mode_limit_source: Some("ERM4".into()),
+            ..Default::default()
+        };
+        raw.push("Balanced", 65, 140, 28, None);
+        core.cached_factory_limits = Some(raw);
+        core.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
+        assert!(core.can_probe_factory_limits(Instant::now()));
+        assert!(core.factory_needs_gpu_baseline());
+        let mut limits = FactoryLimits {
+            factory_mode_limit_source: Some("ERM4 + DTT APAT".into()),
+            ..Default::default()
+        };
+        for (i, mode) in PowerMode::ALL.into_iter().enumerate() {
+            limits.push(
+                mode.config_key(),
+                45 + i as i32 * 10,
+                140,
+                56,
+                Some(70 + i as i32 * 10),
+            );
+        }
+        let (tx, rx) = mpsc::channel();
+        tx.send((false, TuningProbe::default(), Some(Some(limits))))
+            .unwrap();
+        core.tuning_probe_rx = Some(rx);
+        core.poll_os_queries();
+        assert!(!core.factory_needs_gpu_baseline());
+        core.windows.mode_settings.as_ref().unwrap().with_view(|v| {
+            assert_eq!(v.tuning.tau_seconds(), 56);
+        });
+        for (i, mode) in PowerMode::ALL.into_iter().enumerate() {
+            core.handle_hw_view_action(HwViewAction::SelectPerformanceMode(mode));
+            core.windows.mode_settings.as_ref().unwrap().with_view(|v| {
+                let t = &v.tuning;
+                assert_eq!(t.selected_mode, mode);
+                assert_eq!(t.factory_pl1_readout_watts, Some(45 + i as i32 * 10));
+                assert_eq!(t.factory_pl2_readout_watts, Some(140));
+                assert_eq!(t.pl1_row.watts, (mode == PowerMode::Turbo).then_some(96));
+                assert_eq!(
+                    t.tau_seconds(),
+                    if mode == PowerMode::Turbo { 28 } else { 56 }
+                );
+                assert_eq!(
+                    t.gpu_power_cap.draft_value,
+                    if mode == PowerMode::Turbo {
+                        150.0
+                    } else {
+                        70.0 + i as f64 * 10.0
+                    }
+                );
+            });
+        }
+        assert_eq!(core.store.shared_snapshot().profiles, before.profiles);
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn tuning_dropdown_is_ui_only_and_save_applies_only_for_active_mode() {
         use preysense_contracts::{FanControlMethod, FanControlMode};
         let (mut core, dir) = simulated_test_core("tuning_dropdown_ui_only");
@@ -17094,6 +17131,13 @@ mod tests {
         let (mut core, dir) = simulated_test_core("factory_limits_retry");
         let t0 = Instant::now();
         assert!(core.can_probe_factory_limits(t0));
+        let key = crate::services::dtt_apat::DttApatCacheKey {
+            ipfsvc_running: true,
+            dptftcs_running: true,
+            file_bytes: Some(100),
+            mtime_unix_secs: Some(123),
+        };
+        core.update_factory_cache_key(key);
 
         core.record_factory_limits_probe_result(&None, t0);
         assert!(!core.factory_limits_probed);
@@ -17114,6 +17158,14 @@ mod tests {
         assert!(core.cached_factory_limits.is_some());
         assert!(core.factory_limits_retry_after.is_none());
         assert!(!core.can_probe_factory_limits(t0 + FACTORY_LIMITS_RETRY_COOLDOWN * 10));
+        core.update_factory_cache_key(key);
+        assert!(core.cached_factory_limits.is_some());
+        core.update_factory_cache_key(crate::services::dtt_apat::DttApatCacheKey {
+            ipfsvc_running: false,
+            ..key
+        });
+        assert!(core.cached_factory_limits.is_none());
+        assert!(core.can_probe_factory_limits(t0));
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
@@ -17185,6 +17237,7 @@ mod tests {
         tx.send((
             false,
             TuningProbe {
+                policy_key: None,
                 thermal: Some(thermal),
                 gpu_range: None,
                 gpu_baseline: None,
@@ -17204,6 +17257,7 @@ mod tests {
         tx.send((
             true,
             TuningProbe {
+                policy_key: None,
                 thermal: None,
                 gpu_range: Some((60, 115)),
                 gpu_baseline: Some(70),
@@ -17220,6 +17274,7 @@ mod tests {
         core.apply_tuning_probe(
             false,
             TuningProbe {
+                policy_key: None,
                 thermal: Some(thermal),
                 gpu_range: Some((50, 140)),
                 gpu_baseline: None,

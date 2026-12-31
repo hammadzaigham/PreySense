@@ -1,15 +1,99 @@
-//! Factory CPU limits for Diagnostics. Never infer factory data from active tuning.
+//! Factory defaults for Tuning and Diagnostics. Never infer defaults from user profiles.
 
 use preysense_config::schema::{
-    FACTORY_POWER_LIMIT_MAX_WATTS, FACTORY_POWER_LIMIT_MIN_WATTS, MAX_TAU_SECONDS,
-    PreySenseConfigV5,
+    ConfigurationStore, FACTORY_POWER_LIMIT_MAX_WATTS, FACTORY_POWER_LIMIT_MIN_WATTS,
+    FactoryModeRecord, MAX_TAU_SECONDS, PreySenseConfigV5,
 };
 use preysense_contracts::CalibrationProvenance;
 use preysense_core::diagnostics::FactoryModePowerLimit;
+use preysense_core::hardware_runtime::HardwareRuntime;
 use preysense_driver::driver_abi::{CpuDriverBackend, DriverBackend};
 use preysense_driver::eram::{AcerErm4Table, AcpiTableProvider};
 use preysense_driver::msr::DriverFactoryCalibration;
 use preysense_gpu::power_gate::GpuPowerBaseline;
+
+/// Run on the hardware owner before applying session tuning. Never cycle modes at startup.
+pub(crate) fn capture_missing_defaults(
+    rt: &mut HardwareRuntime,
+    store: &ConfigurationStore,
+    measured_at: String,
+) -> Result<(), String> {
+    let cfg = store.shared_snapshot();
+    let identity = rt.coordinator().backend().config();
+    let cal = &cfg.calibration;
+    let has_static_limits = provenance_matches(cal, identity)
+        && cal.factory_static_cpu_pl1_watts.is_some()
+        && cal.factory_static_cpu_pl2_watts.is_some();
+    if identity.product_name.trim().is_empty()
+        || (has_static_limits
+            && DriverFactoryCalibration::MODE_LIST
+                .iter()
+                .all(|&(mode, _)| {
+                    cal.factory_defaults.contains_key(mode)
+                        || (mode == "Eco" && cal.erm4_gpu_profiles_supported == Some(false))
+                }))
+    {
+        return Ok(());
+    }
+    let baseline =
+        GpuPowerBaseline::verified_saved_watts(rt.cached_gpu_default_power_limit_watts())
+            .or_else(|| saved_gpu_baseline_watts(&cfg, identity));
+    let (driver, acpi) = rt.ensure_driver_and_acpi().ok_or("driver unavailable")?;
+    let mut erm4 = AcerErm4Table::new();
+    if erm4.try_resolve(driver.as_ref(), acpi.as_ref()).is_none() {
+        return Ok(());
+    }
+    let capture = DriverFactoryCalibration::capture(
+        driver.as_ref(),
+        driver.as_ref(),
+        acpi.as_ref(),
+        &mut erm4,
+        baseline,
+        None,
+        &|| {},
+    )?;
+    let mut provenance = current_provenance(rt.coordinator().backend().config(), None);
+    provenance.measured_at_utc = Some(measured_at);
+    store
+        .mark_dirty_update(std::time::Instant::now(), |draft| {
+            let target = &mut draft.calibration;
+            if target.provenance != cal.provenance
+                || target.factory_defaults != cal.factory_defaults
+                || target.erm4_gpu_profiles_supported != cal.erm4_gpu_profiles_supported
+                || target.gpu_base_power_watts != cal.gpu_base_power_watts
+                || target.factory_static_cpu_pl1_watts != cal.factory_static_cpu_pl1_watts
+                || target.factory_static_cpu_pl2_watts != cal.factory_static_cpu_pl2_watts
+            {
+                return;
+            }
+            target.provenance = provenance;
+            if !has_static_limits {
+                target.factory_static_cpu_pl1_watts = Some(capture.static_cpu_pl1_watts as u32);
+                target.factory_static_cpu_pl2_watts = Some(capture.static_cpu_pl2_watts as u32);
+            }
+            target.erm4_gpu_profiles_supported = Some(capture.captured_gpu_profiles);
+            target.gpu_base_power_watts = baseline.map(|w| w as u32);
+            target.factory_defaults = capture
+                .modes
+                .into_iter()
+                .map(|m| {
+                    (
+                        m.mode_name.to_owned(),
+                        FactoryModeRecord {
+                            cpu_pl1_watts: Some(m.cpu_pl1_watts as u32),
+                            cpu_pl2_watts: Some(m.cpu_pl2_watts as u32),
+                            tau_seconds: Some(m.tau_seconds as u32),
+                            legacy_cpu_boost: m.cpu_boost,
+                            gpu_nominal_power_watts: m.gpu_watts.map(|w| w as u32),
+                            apply_windows_power_mode: true,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+        })
+        .map_err(|e| e.to_string())
+}
 
 pub(crate) fn provenance_matches(
     calibration: &preysense_config::schema::CalibrationSection,
@@ -64,7 +148,31 @@ pub fn is_erm4_source(source: Option<&str>) -> bool {
 }
 
 impl FactoryLimits {
-    fn push(&mut self, mode: &str, pl1: i32, pl2: i32, tau: i32, gpu_watts: Option<i32>) {
+    /// The first passive GPU baseline can arrive after the startup CPU capture.
+    /// Save only the nominal totals, never user caps or transient DTT policy values.
+    pub fn fill_gpu_defaults(&self, cfg: &mut PreySenseConfigV5) {
+        if !is_erm4_source(self.factory_mode_limit_source.as_deref())
+            || cfg.calibration.erm4_gpu_profiles_supported != Some(true)
+        {
+            return;
+        }
+        for row in &self.factory_mode_limits {
+            if let Some(record) = cfg.calibration.factory_defaults.get_mut(&row.mode)
+                && let Some(watts) = row.gpu_watts.and_then(|w| u32::try_from(w).ok())
+            {
+                record.gpu_nominal_power_watts = Some(watts);
+            }
+        }
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        mode: &str,
+        pl1: i32,
+        pl2: i32,
+        tau: i32,
+        gpu_watts: Option<i32>,
+    ) {
         self.factory_mode_limits.push(FactoryModePowerLimit {
             mode: mode.to_owned(),
             pl1_watts: Some(pl1),
@@ -383,10 +491,117 @@ pub fn read_erm4_effective(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use preysense_config::schema::FactoryModeRecord;
     use preysense_driver::driver_abi::{FakeDriverDeviceOps, IOCTL_PHYS_READ};
     use preysense_driver::eram::{ERM4_PHN16S_71_BASE as BASE, NoopAcpiTableProvider};
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn startup_calibration_repairs_missing_modes_and_survives_restart_without_writes() {
+        use preysense_core::hardware_runtime::{HardwareRuntimeFactory, RuntimeSubsystems};
+        use preysense_driver::driver_abi::IOCTL_MSR_READ;
+        let id = test_runtime();
+        let mut sub = RuntimeSubsystems::with_providers(
+            Arc::clone(&id.clock),
+            Arc::new(preysense_gpu::power_gate::FakePowerStateProvider::with_power_state(None)),
+            Arc::new(|| preysense_contracts::PowerSourceKind::Ac),
+        );
+        let ops = Arc::new(Mutex::new(FakeDriverDeviceOps::new_running()));
+        sub.driver = Some(Arc::new(
+            DriverBackend::new("PreySenseDriver", ops.clone(), None).unwrap(),
+        ));
+        let (mut rt, _events) = HardwareRuntimeFactory::open_with_subsystems(id, sub);
+        let dir = std::env::temp_dir().join(format!("preysense_factory_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("preysense.json");
+        let store = ConfigurationStore::open(&path).unwrap();
+        store
+            .update(|cfg| {
+                cfg.calibration.erm4_gpu_profiles_supported = Some(true);
+                cfg.calibration.gpu_base_power_watts = Some(70);
+                cfg.profiles.mode_mut("Turbo").tuning.gpu_power_cap_watts =
+                    preysense_config::schema::SparseOverride::Value(180);
+            })
+            .unwrap();
+        let original = store.shared_snapshot();
+        {
+            let mut fake = ops.lock().unwrap();
+            fake.msr_registers.insert(0x606, 3);
+            fake.msr_registers.insert(0x610, 0x0042846000df82a8);
+            fake.seed_physical_bytes(BASE, b"Predator");
+            fake.seed_physical_bytes(
+                BASE + 0xa0,
+                [
+                    [25, 45, 56, 140, 0, 0, 25, 255],
+                    [35, 65, 56, 140, 15, 0, 35, 255],
+                    [35, 75, 56, 140, 15, 15, 35, 255],
+                    [35, 85, 56, 140, 15, 30, 35, 255],
+                    [25, 45, 56, 50, 0, 0, 25, 255],
+                ]
+                .as_flattened(),
+            );
+            fake.seed_physical_bytes(BASE + 0xb8, &[0xff; 7]);
+        }
+        let time = "2026-12-31T00:00:00Z";
+        assert!(capture_missing_defaults(&mut rt, &store, time.into()).is_err());
+        assert_eq!(store.shared_snapshot().calibration, original.calibration);
+        ops.lock()
+            .unwrap()
+            .seed_physical_bytes(BASE + 0xb8, &[35, 85, 56, 140, 15, 30, 35, 255]);
+        capture_missing_defaults(&mut rt, &store, time.into()).unwrap();
+        store.flush().unwrap();
+        let reopened = ConfigurationStore::open(&path).unwrap();
+        let saved = reopened.shared_snapshot();
+        assert_eq!(saved.profiles, original.profiles);
+        let cal = &saved.calibration;
+        assert_eq!(cal.factory_static_cpu_pl1_watts, Some(85));
+        assert_eq!(cal.factory_static_cpu_pl2_watts, Some(140));
+        assert_eq!(cal.factory_defaults.len(), 5);
+        assert_eq!(cal.factory_defaults["Balanced"].cpu_pl1_watts, Some(65));
+        assert_eq!(cal.factory_defaults["Eco"].cpu_pl2_watts, Some(50));
+        assert_eq!(
+            cal.factory_defaults["Turbo"].gpu_nominal_power_watts,
+            Some(115)
+        );
+        assert_eq!(cal.factory_defaults["Turbo"].gpu_power_cap_watts, None);
+        assert!(
+            ops.lock()
+                .unwrap()
+                .recorded_ioctls
+                .iter()
+                .all(|io| matches!(io.code, IOCTL_PHYS_READ | IOCTL_MSR_READ))
+        );
+        ops.lock().unwrap().recorded_ioctls.clear();
+        capture_missing_defaults(&mut rt, &reopened, time.into()).unwrap();
+        assert!(ops.lock().unwrap().recorded_ioctls.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delayed_gpu_baseline_fills_nominal_watts_without_saving_live_cpu_policy() {
+        let mut cfg = saved_calibration();
+        let id = test_runtime();
+        cfg.calibration.erm4_gpu_profiles_supported = Some(true);
+        let mut limits = from_config(&cfg, &id).unwrap();
+        assert!(
+            limits
+                .factory_mode_limits
+                .iter()
+                .all(|row| row.gpu_watts.is_none())
+        );
+        limits.factory_mode_limit_source = Some("ERM4 + DTT APAT".into());
+        for row in &mut limits.factory_mode_limits {
+            row.gpu_watts = Some(85);
+            row.pl1_watts = Some(55);
+        }
+        let plan = plan_gpu_baseline_persistence(&cfg, &id, Some(70), Some(true), false).unwrap();
+        apply_gpu_baseline_persistence(&mut cfg, &plan);
+        limits.fill_gpu_defaults(&mut cfg);
+        for row in cfg.calibration.factory_defaults.values() {
+            assert_eq!(row.gpu_nominal_power_watts, Some(85));
+            assert_eq!(row.gpu_power_cap_watts, None);
+            assert_eq!(row.cpu_pl1_watts, Some(310));
+        }
+    }
 
     #[test]
     fn static_pair_requires_matching_provenance_and_preserves_factory_values() {
