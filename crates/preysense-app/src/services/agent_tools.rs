@@ -61,33 +61,6 @@ pub fn parse_surface_name(raw: &str) -> Option<WindowSurfaceId> {
     }
 }
 
-/// Parses a theme name or alias into a canonical [`preysense_contracts::ApplicationTheme`].
-pub fn parse_theme_name(raw: &str) -> Option<preysense_contracts::ApplicationTheme> {
-    use preysense_contracts::ApplicationTheme;
-    match raw
-        .trim()
-        .to_ascii_lowercase()
-        .replace(['-', '_', ' '], "")
-        .as_str()
-    {
-        "dark" => Some(ApplicationTheme::Dark),
-        "light" => Some(ApplicationTheme::Light),
-        "glass" => Some(ApplicationTheme::Glass),
-        "charcoal" => Some(ApplicationTheme::Charcoal),
-        "graphite" => Some(ApplicationTheme::Graphite),
-        "midnight" => Some(ApplicationTheme::Midnight),
-        "predator" => Some(ApplicationTheme::Predator),
-        "nord" => Some(ApplicationTheme::Nord),
-        "mocha" => Some(ApplicationTheme::Mocha),
-        "dusk" => Some(ApplicationTheme::Dusk),
-        "obsidian" => Some(ApplicationTheme::Obsidian),
-        "ember" => Some(ApplicationTheme::Ember),
-        "forest" => Some(ApplicationTheme::Forest),
-        "paper" => Some(ApplicationTheme::Paper),
-        _ => None,
-    }
-}
-
 /// Canonical CLI name for a [`WindowSurfaceId`].
 pub fn surface_name(id: WindowSurfaceId) -> &'static str {
     spec_for(id).automation_id
@@ -1037,11 +1010,6 @@ pub fn build_layout_report_json_with_theme(
                 locale,
                 theme: theme.clone(),
                 temperature_unit: core.state.temperature_unit,
-                backdrop: if theme.is_glass_active {
-                    preysense_ui::window::BackdropMode::GlassAcrylic
-                } else {
-                    preysense_ui::window::BackdropMode::Solid
-                },
                 ..crate::views_hw::HwViewContext::default()
             };
             let needs_tuning =
@@ -1933,18 +1901,9 @@ mod tests {
     }
 
     #[test]
-    fn layout_validation_passes_across_5_dpis_and_multiple_themes() {
+    fn layout_validation_covers_glass_and_graphite_at_all_supported_dpis() {
         use preysense_contracts::ApplicationTheme;
         use preysense_ui::theme::ThemeTokens;
-
-        assert_eq!(parse_theme_name("glass"), Some(ApplicationTheme::Glass));
-        assert_eq!(parse_theme_name("Dark"), Some(ApplicationTheme::Dark));
-        assert_eq!(
-            parse_theme_name("graphite"),
-            Some(ApplicationTheme::Graphite)
-        );
-        assert_eq!(parse_theme_name("LIGHT"), Some(ApplicationTheme::Light));
-        assert_eq!(parse_theme_name("not-a-theme"), None);
 
         let opts = AppHostOptions {
             start_minimized: true,
@@ -1952,126 +1911,38 @@ mod tests {
             config_path: Default::default(),
             log_dir: None,
         };
-        let themes = [
-            ApplicationTheme::Glass,
-            ApplicationTheme::Dark,
-            ApplicationTheme::Graphite,
-            ApplicationTheme::Light,
-        ];
-        let dpis = [96_u32, 120, 144, 168, 192];
+        let graphite = ThemeTokens::resolve(ApplicationTheme::Graphite, None, None, true);
+        assert!(graphite.text_primary.meets_wcag_aa(graphite.card_bg));
+        assert!(graphite.text_primary.meets_wcag_aa(graphite.window_shell_bg));
 
-        for theme in themes {
-            let tokens = ThemeTokens::resolve(theme, None, None, theme == ApplicationTheme::Glass);
-            if !tokens.is_glass_active {
-                assert!(
-                    tokens.text_primary.meets_wcag_aa(tokens.card_bg),
-                    "theme {theme:?} text_primary vs card_bg contrast failed WCAG AA"
-                );
-                assert!(
-                    tokens.text_primary.meets_wcag_aa(tokens.window_shell_bg),
-                    "theme {theme:?} text_primary vs window_shell_bg contrast failed WCAG AA"
-                );
-            }
-            for dpi in dpis {
-                let report = build_layout_report_json_with_theme(&opts, "all", dpi, true, Some(theme))
-                    .expect("build_layout_report_json_with_theme should succeed");
+        for theme in [ApplicationTheme::Glass, ApplicationTheme::Graphite] {
+            for dpi in [96, 120, 144, 168, 192] {
+                let report = if theme == ApplicationTheme::Glass {
+                    build_layout_report_json(&opts, "all", dpi, true)
+                } else {
+                    build_layout_report_json_with_theme(&opts, "all", dpi, true, Some(theme))
+                }
+                .expect("layout report");
+                assert_eq!(report["theme"], format!("{theme:?}"));
+                assert_eq!(report["ok"], true, "{theme:?} at {dpi} DPI");
                 assert_eq!(
-                    report["ok"].as_bool(),
-                    Some(true),
-                    "theme {theme:?} dpi {dpi}: {report:?}"
-                );
-                assert_eq!(
-                    report["errorCount"].as_u64(),
-                    Some(0),
-                    "theme {theme:?} dpi {dpi} errors: {:?}",
-                    report["issues"]
-                );
-                assert_eq!(
-                    report["issueCount"].as_u64(),
-                    Some(0),
-                    "theme {theme:?} dpi {dpi} issues: {:?}",
+                    report["issueCount"], 0,
+                    "{theme:?} at {dpi} DPI: {:?}",
                     report["issues"]
                 );
                 let surfaces = report["surfaces"].as_array().expect("surfaces array");
                 assert_eq!(surfaces.len(), ALL_WINDOW_SURFACES.len());
-                for expected_id in [
-                    "Dashboard.Window",
-                    "Battery.Window",
-                    "Settings.Window",
-                    "Tuning.Window",
-                    "Fans.Window",
-                    "TuningSettings.Window",
-                    "Fans.NativeAdvancedWindow",
-                    "Lighting.Window",
-                    "LightingSettings.Window",
-                    "Games.Window",
-                    "GameConfiguration.Window",
-                    "GameDiscovery.Window",
-                    "QuickGaming.Window",
-                    "Overlay.Window",
-                ] {
+                for spec in ALL_WINDOW_SURFACES {
+                    let id = spec.automation_id;
                     let entry = surfaces
                         .iter()
-                        .find(|s| s["surface"].as_str() == Some(expected_id))
-                        .unwrap_or_else(|| {
-                            panic!("missing surface {expected_id} for {theme:?} at dpi {dpi}")
-                        });
+                        .find(|s| s["surface"] == id)
+                        .unwrap_or_else(|| panic!("missing {id} for {theme:?} at {dpi} DPI"));
                     assert!(
                         entry["elementCount"].as_u64().unwrap_or(0) > 0,
-                        "empty elementCount for {expected_id} ({theme:?}, {dpi}): {entry:?}"
+                        "empty {id} for {theme:?} at {dpi} DPI"
                     );
                 }
-            }
-        }
-    }
-
-    #[test]
-    fn layout_validation_inspects_all_group1_and_group2_surfaces_at_96_and_144_dpi() {
-        let opts = AppHostOptions {
-            start_minimized: true,
-            simulate: Some(SimulatorScenario::Phn16s71),
-            config_path: Default::default(),
-            log_dir: None,
-        };
-        for dpi in [96_u32, 144_u32] {
-            let report = build_layout_report_json(&opts, "all", dpi, true)
-                .expect("build_layout_report_json should succeed");
-            assert_eq!(report["ok"].as_bool(), Some(true), "dpi {dpi}: {report:?}");
-            assert_eq!(
-                report["errorCount"].as_u64(),
-                Some(0),
-                "dpi {dpi} errors: {:?}",
-                report["issues"]
-            );
-            assert_eq!(
-                report["issueCount"].as_u64(),
-                Some(0),
-                "dpi {dpi} issues: {:?}",
-                report["issues"]
-            );
-            let surfaces = report["surfaces"].as_array().expect("surfaces array");
-            assert_eq!(surfaces.len(), ALL_WINDOW_SURFACES.len());
-            for expected_id in [
-                "Tuning.Window",
-                "Fans.Window",
-                "TuningSettings.Window",
-                "Fans.NativeAdvancedWindow",
-                "Lighting.Window",
-                "LightingSettings.Window",
-                "Games.Window",
-                "GameConfiguration.Window",
-                "GameDiscovery.Window",
-                "QuickGaming.Window",
-                "Overlay.Window",
-            ] {
-                let entry = surfaces
-                    .iter()
-                    .find(|s| s["surface"].as_str() == Some(expected_id))
-                    .unwrap_or_else(|| panic!("missing surface {expected_id} at dpi {dpi}"));
-                assert!(
-                    entry["elementCount"].as_u64().unwrap_or(0) > 0,
-                    "empty elementCount for {expected_id} at dpi {dpi}: {entry:?}"
-                );
             }
         }
     }

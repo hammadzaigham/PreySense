@@ -3,7 +3,7 @@
 //! - Language selector (all 7 autonyms).
 //! - Temperature unit toggle (°C / °F).
 //! - All built-in themes plus `Custom`.
-//! - Window Backdrop selector (Acrylic) and Accent Color control shown only for `Glass`,
+//! - Accent Color control shown only for `Glass`,
 //!   with Windows 11 22H2+ availability fallback note.
 //! - Inline animated `CustomThemeView` editor revealed below the theme selector only when `Custom` is selected.
 //! - Collapsible Boot section with custom boot logo WIC first-frame preview.
@@ -39,7 +39,7 @@ use preysense_ui::renderer::{
     Canvas, RenderError, TextAlign, TextFormatKey, TextWeight, VerticalAlign,
 };
 use preysense_ui::theme::{BUILTIN_THEMES, RadiiTokens, Rgba, SpacingTokens, TypographyTokens};
-use preysense_ui::window::{BackdropMode, MouseButton};
+use preysense_ui::window::MouseButton;
 
 use crate::automation_ids::personalization as ids;
 use crate::window_specs::WindowSurfaceId;
@@ -110,7 +110,6 @@ pub struct PersonalizationSnapshot {
     pub theme: ApplicationTheme,
     pub custom_palette: Option<ApplicationPalette>,
     pub temperature_unit: TemperatureUnit,
-    pub backdrop_mode: BackdropMode,
     pub glass_accent_hex: String,
     pub glass_supported: bool,
     /// Retained for snapshot compatibility; animations always follow Windows `SPI_GETCLIENTAREAANIMATION`.
@@ -136,7 +135,6 @@ impl Default for PersonalizationSnapshot {
             theme: ApplicationTheme::Glass,
             custom_palette: None,
             temperature_unit: TemperatureUnit::Celsius,
-            backdrop_mode: BackdropMode::GlassAcrylic,
             glass_accent_hex: DEFAULT_GLASS_ACCENT_HEX.to_string(),
             glass_supported: true,
             reduced_motion: false,
@@ -844,13 +842,6 @@ impl PersonalizationView {
                 let mut actions = Vec::new();
                 let was_custom = self.snapshot.theme == ApplicationTheme::Custom;
                 let is_custom = next == ApplicationTheme::Custom;
-                if next == ApplicationTheme::Glass
-                    && self.snapshot.glass_supported
-                    && self.snapshot.backdrop_mode == BackdropMode::Solid
-                {
-                    self.snapshot.backdrop_mode = BackdropMode::GlassAcrylic;
-                    actions.push(ViewAction::SetBackdropMode(BackdropMode::GlassAcrylic));
-                }
                 if self.snapshot.theme != next {
                     self.snapshot.theme = next;
                     if next != ApplicationTheme::Glass {
@@ -908,11 +899,11 @@ impl PersonalizationView {
         let row_h = 34.0_f32;
         let row_gap = SpacingTokens::STANDARD_ROW_MARGIN_V;
 
-        let show_backdrop = self.snapshot.theme == ApplicationTheme::Glass;
-        let show_fallback_note = show_backdrop && !self.snapshot.glass_supported;
+        let show_glass_accent = self.snapshot.theme == ApplicationTheme::Glass;
+        let show_fallback_note = show_glass_accent && !self.snapshot.glass_supported;
         let note_h = if show_fallback_note { 34.0 } else { 0.0 };
 
-        let main_row_count = if show_backdrop { 4.0 } else { 3.0 };
+        let main_row_count = if show_glass_accent { 4.0 } else { 3.0 };
         let main_h = cp * 2.0 + row_h * main_row_count + row_gap * (main_row_count - 1.0) + note_h;
 
         let custom_p = self
@@ -971,7 +962,7 @@ impl PersonalizationView {
             accent_box_rect,
             accent_reset_rect,
             backdrop_note_rect,
-        ) = if show_backdrop {
+        ) = if show_glass_accent {
             y += row_gap;
             let ar = DipRect::new(main_card.x + cp, y, inner_w, row_h);
             let show_reset = !self
@@ -2002,7 +1993,7 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn exposes_all_builtin_themes_plus_custom_and_glass_only_backdrop() {
+    fn exposes_all_themes_and_shows_the_accent_only_for_glass() {
         assert_eq!(PERSONALIZATION_THEME_CHOICES.len(), 15);
         let uniq: HashSet<_> = PERSONALIZATION_THEME_CHOICES.iter().copied().collect();
         assert_eq!(uniq.len(), 15);
@@ -2018,7 +2009,7 @@ mod tests {
         assert_eq!(ctx.spec.width_dip, 460);
         assert!(ctx.spec.show_in_taskbar);
 
-        // Non-Glass themes hide Window Backdrop and fallback warning, and Reduced Motion is removed.
+        // Other themes hide the Glass accent and fallback warning.
         let non_glass = PersonalizationView::new(PersonalizationSnapshot {
             theme: ApplicationTheme::Graphite,
             glass_supported: false,
@@ -2045,7 +2036,6 @@ mod tests {
         let view = PersonalizationView::new(PersonalizationSnapshot {
             theme: ApplicationTheme::Glass,
             glass_supported: false,
-            backdrop_mode: BackdropMode::GlassAcrylic,
             ..Default::default()
         });
         let (_, l) = view.compute_layout(&ctx, 900.0);
@@ -2163,11 +2153,8 @@ mod tests {
     }
 
     #[test]
-    fn selecting_preset_theme_and_glass_emits_theme_and_backdrop_actions() {
-        let mut view = PersonalizationView::new(PersonalizationSnapshot {
-            backdrop_mode: BackdropMode::Solid,
-            ..Default::default()
-        });
+    fn selecting_glass_only_changes_the_theme() {
+        let mut view = PersonalizationView::new(PersonalizationSnapshot::default());
 
         // Picking Nord emits SetApplicationTheme(Nord).
         let nord_idx = PERSONALIZATION_THEME_CHOICES
@@ -2180,19 +2167,15 @@ mod tests {
         );
         assert_eq!(view.snapshot.theme, ApplicationTheme::Nord);
 
-        // Picking Glass while Solid with glass_supported emits GlassAcrylic backdrop + Glass theme.
         let glass_idx = PERSONALIZATION_THEME_CHOICES
             .iter()
             .position(|&t| t == ApplicationTheme::Glass)
             .unwrap();
         assert_eq!(
             view.apply_popup_selection(PERS_POPUP_THEME, glass_idx),
-            vec![
-                ViewAction::SetBackdropMode(BackdropMode::GlassAcrylic),
-                ViewAction::SetApplicationTheme(ApplicationTheme::Glass),
-            ]
+            vec![ViewAction::SetApplicationTheme(ApplicationTheme::Glass)]
         );
-        assert_eq!(view.snapshot.backdrop_mode, BackdropMode::GlassAcrylic);
+        assert_eq!(view.snapshot.theme, ApplicationTheme::Glass);
 
         // Editing Glass accent hex emits SetGlassAccentHex immediately on valid #RRGGBB;
         // reset restores default #00AEC7.

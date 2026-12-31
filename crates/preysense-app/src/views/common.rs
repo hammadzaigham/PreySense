@@ -32,10 +32,9 @@ use preysense_ui::renderer::{
 use preysense_ui::theme::{RadiiTokens, Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 use preysense_ui::uia::{UiaAction, UiaControlKind, UiaNodeSnapshot, UiaRangeState, UiaTreeStore};
 use preysense_ui::window::{
-    BackdropMode, CursorKind, MouseButton, WindowConfig, WindowEvent, WindowEventHandler,
-    WindowHost, bring_window_to_foreground, create_window, disarm_motion_timer_for_hwnd,
-    is_window_minimized, request_motion_tick_for_hwnd, set_theme_for_hwnd,
-    set_transition_opacity_for_hwnd,
+    CursorKind, MouseButton, WindowConfig, WindowEvent, WindowEventHandler, WindowHost,
+    bring_window_to_foreground, create_window, disarm_motion_timer_for_hwnd, is_window_minimized,
+    request_motion_tick_for_hwnd, set_theme_for_hwnd, set_transition_opacity_for_hwnd,
 };
 
 use crate::diagnostics_view_state::DiagnosticsSection;
@@ -90,7 +89,6 @@ pub enum ViewAction {
     SetLanguage(Locale),
     SetTemperatureUnit(TemperatureUnit),
     SetApplicationTheme(ApplicationTheme),
-    SetBackdropMode(BackdropMode),
     SetGlassAccentHex(String),
     SetBootAnimationAndSound(bool),
     ChooseCustomBootLogo,
@@ -155,8 +153,6 @@ pub struct ViewContext {
     pub locale: Locale,
     pub dpi: DpiScale,
     pub spec: &'static WindowSurfaceSpec,
-    pub glass_supported: bool,
-    pub preferred_backdrop: BackdropMode,
     pub reduced_motion: bool,
     pub app_version: &'static str,
     pub max_work_height_dip: f32,
@@ -164,14 +160,11 @@ pub struct ViewContext {
 
 impl ViewContext {
     pub fn new(surface: WindowSurfaceId, theme: ThemeTokens, locale: Locale) -> Self {
-        let glass_supported = theme.is_glass_active;
         Self {
             theme,
             locale,
             dpi: DpiScale::STANDARD,
             spec: spec_for(surface),
-            glass_supported,
-            preferred_backdrop: BackdropMode::GlassAcrylic,
             reduced_motion: false,
             app_version: preysense_defs::APP_VERSION,
             max_work_height_dip: 900.0,
@@ -198,14 +191,6 @@ impl ViewContext {
 
     pub fn window_subtitle(&self, page_key: StringKey) -> String {
         preysense_i18n::window_subtitle(self.locale, page_key)
-    }
-
-    pub fn backdrop_mode(&self) -> BackdropMode {
-        if self.theme.is_glass_active && self.glass_supported {
-            self.preferred_backdrop
-        } else {
-            BackdropMode::Solid
-        }
     }
 
     /// Computes clamped single-pass window size for `SizeToContent="Height"` surfaces.
@@ -1393,7 +1378,7 @@ impl WindowEventHandler for NativeViewHandler {
                     .unwrap_or(900.0);
                 state.ctx.max_work_height_dip = max_h;
                 let frame = state.view.build_frame(&state.ctx, max_h);
-                let backdrop = state.ctx.backdrop_mode();
+                let backdrop = state.ctx.theme.window_backdrop();
                 let theme_swapped = std::mem::take(&mut state.theme_dirty);
                 if theme_swapped {
                     host.set_theme(
@@ -1928,7 +1913,7 @@ impl<V: NativeView> NativeViewWindow<V> {
             }
             let bg = ctx.theme.window_shell_bg.with_alpha(255);
             let is_light = ctx.theme.is_light;
-            let backdrop = ctx.backdrop_mode();
+            let backdrop = ctx.theme.window_backdrop();
             state.ctx = ctx;
             state.theme_dirty = true;
             (state.visible, (bg, is_light, backdrop))
@@ -1981,7 +1966,7 @@ impl<V: NativeView> NativeViewWindow<V> {
                     min_width_dip: spec.min_width_dip.unwrap_or(spec.width_dip) as f32,
                     max_width_dip: spec.max_width_dip.unwrap_or(1400) as f32,
                     max_height_dip: spec.max_height_dip.unwrap_or(1200) as f32,
-                    backdrop: state.ctx.backdrop_mode(),
+                    backdrop: state.ctx.theme.window_backdrop(),
                     is_light_theme: state.ctx.theme.is_light,
                     solid_background: state.ctx.theme.window_shell_bg.with_alpha(255),
                     show_in_taskbar: spec.show_in_taskbar,
@@ -2093,7 +2078,7 @@ impl<V: NativeView> NativeViewWindow<V> {
                     (
                         state.ctx.theme.window_shell_bg.with_alpha(255),
                         state.ctx.theme.is_light,
-                        state.ctx.backdrop_mode(),
+                        state.ctx.theme.window_backdrop(),
                     )
                 });
                 let spec_id = state.ctx.spec.id;

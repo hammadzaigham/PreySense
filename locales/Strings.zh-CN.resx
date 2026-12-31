@@ -1890,9 +1890,6 @@
   <data name="Dusk" xml:space="preserve">
     <value>暮色</value>
   </data>
-  <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
-    <value>Acrylic</value>
-  </data>
   <data name="Ember" xml:space="preserve">
     <value>余烬</value>
   </data>
@@ -3177,9 +3174,6 @@
   <data name="Personalization_Boot_Logo_Tooltip_Format" xml:space="preserve">
     <value>JPEG 或 GIF，最大 {0} × {1} px
 最大 35 MB，色深低于 32-bit</value>
-  </data>
-  <data name="Personalization_Window_Backdrop" xml:space="preserve">
-    <value>窗口背景材质</value>
   </data>
   <data name="Theme_Low_Contrast_Warning" xml:space="preserve">
     <value>文本与表面颜色之间的对比度较低。</value>

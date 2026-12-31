@@ -594,14 +594,6 @@ impl PreySenseConfigV5 {
                 "must contain valid readable WCAG AA colors",
             ));
         }
-        if let Some(ref mode) = self.general.backdrop_mode
-            && !matches!(mode.as_str(), "Solid" | "GlassAcrylic")
-        {
-            return Err(validation(
-                "General.BackdropMode",
-                "must be 'Solid' or 'GlassAcrylic'",
-            ));
-        }
 
         if !matches!(
             self.battery.usb_power_off_charging_cutoff_percent,
@@ -876,8 +868,6 @@ pub struct GeneralPreferences {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minimize_to_tray_on_close: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backdrop_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reduced_motion: Option<bool>,
 }
 
@@ -899,7 +889,6 @@ impl Default for GeneralPreferences {
             skipped_update_version: SparseField::Absent,
             start_minimized: None,
             minimize_to_tray_on_close: None,
-            backdrop_mode: None,
             reduced_motion: None,
         }
     }
@@ -922,7 +911,6 @@ impl GeneralPreferences {
             && self.skipped_update_version.is_absent()
             && self.start_minimized.is_none()
             && self.minimize_to_tray_on_close.is_none()
-            && self.backdrop_mode.is_none()
             && self.reduced_motion.is_none()
     }
 }

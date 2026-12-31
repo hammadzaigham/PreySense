@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use preysense_contracts::ModeKeyBehavior;
 use preysense_i18n::{Locale, StringKey};
+use preysense_platform::windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use preysense_ui::controls::{
     Button, ButtonVariant, DropdownPopup, DropdownPopupState, InteractionState, ScrollViewState,
     SettingDropdownRow, WindowFooterSurface,
@@ -269,6 +270,14 @@ impl HotkeysView {
         self.recording.is_some()
     }
 
+    pub(crate) fn is_recording_for(&self, action: HotkeyAction, predator_chord: bool) -> bool {
+        self.recording
+            == Some(RecordingTarget {
+                action,
+                predator_chord,
+            })
+    }
+
     /// Resets any active hotkey capture cleanly. Returns `true` if a capture was in progress.
     pub fn cancel_recording(&mut self) -> bool {
         self.pressed_id = None;
@@ -310,13 +319,18 @@ impl HotkeysView {
         shortcut: KeyboardShortcut,
     ) -> Option<ViewAction> {
         self.recording = None;
+        if shortcut.modifiers == 0 && shortcut.virtual_key == vk::ESCAPE as u32 {
+            return Some(ViewAction::CancelHotkeyCapture);
+        }
         if predator_chord {
             let prev = self.snapshot.predator_bindings;
             if let Some(swapped) = reassign_predator_key(prev, action, shortcut.virtual_key) {
-                if swapped != prev {
-                    self.snapshot.predator_bindings = swapped;
+                if swapped != prev && prev.find_exact(shortcut.virtual_key).is_some() {
                     self.set_banner_kind(HotkeyStatusBanner::PredatorChordSwapped);
+                } else {
+                    self.clear_banner();
                 }
+                self.snapshot.predator_bindings = swapped;
                 return Some(ViewAction::AssignPredatorKey {
                     action,
                     virtual_key: shortcut.virtual_key,
@@ -324,9 +338,6 @@ impl HotkeysView {
             }
             self.set_banner_kind(HotkeyStatusBanner::PredatorKeyUnsupported);
             return None;
-        }
-        if shortcut.modifiers == 0 && shortcut.virtual_key == vk::ESCAPE as u32 {
-            return Some(ViewAction::CancelHotkeyCapture);
         }
         if !shortcut.is_valid() {
             self.set_banner_kind(HotkeyStatusBanner::InvalidCombination);
@@ -692,11 +703,7 @@ impl NativeView for HotkeysView {
             )?;
 
             if let Some(pb) = rl.predator_btn {
-                let is_rec = self.recording
-                    == Some(RecordingTarget {
-                        action: rl.action,
-                        predator_chord: true,
-                    });
+                let is_rec = self.is_recording_for(rl.action, true);
                 let k_text = if is_rec {
                     ctx.tr(StringKey::Hotkey_Record_Key).to_string()
                 } else {
@@ -741,11 +748,7 @@ impl NativeView for HotkeysView {
                 )?;
             }
 
-            let is_rec_g = self.recording
-                == Some(RecordingTarget {
-                    action: rl.action,
-                    predator_chord: false,
-                });
+            let is_rec_g = self.is_recording_for(rl.action, false);
             let g_text = if is_rec_g {
                 ctx.tr(StringKey::Hotkey_Record).to_string()
             } else if let Some(s) = data.global_shortcut {
@@ -997,6 +1000,9 @@ impl NativeView for HotkeysView {
                 HOTKEYS_MODE_KEY_POPUP_KEY,
                 Instant::now(),
             );
+            if self.recording.take().is_some() {
+                return vec![ViewAction::CancelHotkeyCapture];
+            }
             return Vec::new();
         }
         for (action, _) in HOTKEY_ROW_ORDER {
@@ -1053,8 +1059,21 @@ impl NativeView for HotkeysView {
         frame.scroll_by_wheel(&mut self.scroll, pt, delta_notches)
     }
 
-    fn handle_key_down(&mut self, _key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
-        Vec::new()
+    fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
+        let Some(target) = self.recording else {
+            return Vec::new();
+        };
+        let vk = u32::from(key);
+        if !KeyboardShortcut::is_supported_key(vk) {
+            return Vec::new();
+        }
+        // Windows can deliver foreground keys without invoking the low-level hook.
+        let shortcut = KeyboardShortcut::captured(vk, target.predator_chord, |key| {
+            // SAFETY: Read the modifier state associated with this window message.
+            unsafe { GetKeyState(key) < 0 }
+        });
+        let action = self.apply_captured_key(target.action, target.predator_chord, shortcut);
+        vec![action.unwrap_or(ViewAction::CancelHotkeyCapture)]
     }
 
     fn poll_pending(&mut self, now: Instant) -> Vec<ViewAction> {
@@ -1074,6 +1093,30 @@ mod tests {
     use super::*;
     use preysense_i18n::Locale;
     use preysense_ui::theme::ThemeTokens;
+
+    #[test]
+    fn hotkey_capture_ends_when_opening_mode_key_menu() {
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Hotkeys,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut view = HotkeysView::default();
+        let mut click = |id| {
+            let frame = view.build_frame(&ctx, 900.0);
+            let rect = frame.find_control(id).unwrap().rect;
+            let pt = DipPoint::new(rect.center_x(), rect.center_y());
+            view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+            view.handle_pointer_up(pt, MouseButton::Left, &ctx)
+        };
+        click("Hotkeys.Predator.Games");
+        assert_eq!(
+            click(ids::MODE_KEY_BEHAVIOR),
+            vec![ViewAction::CancelHotkeyCapture]
+        );
+        assert!(view.has_open_popup());
+        assert!(view.handle_key_down(b'G' as u16, &ctx).is_empty());
+    }
 
     #[test]
     fn unregistered_global_hotkey_has_localized_feedback() {

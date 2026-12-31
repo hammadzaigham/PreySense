@@ -1464,13 +1464,36 @@ fn dpapi_whitespace_and_cache_invalidation_on_mismatch() {
 }
 
 #[test]
+fn obsolete_backdrop_is_ignored_like_any_unknown_general_key() {
+    let dir = TempDir::new("backdrop-upgrade");
+    let path = dir.path().join(CONFIG_FILE_NAME);
+    for value in [json!("MicaAlt"), json!("Solid"), json!({"unknown": true})] {
+        let doc = json!({
+            "SchemaVersion": 5,
+            "General": { "BackdropMode": value, "Language": "fr-FR", "Theme": "Glass" }
+        });
+        assert!(validate_v5_document(&doc).is_empty());
+        let raw = doc.to_string();
+        fs::write(&path, &raw).unwrap();
+        let store = ConfigurationStore::open(&path).unwrap();
+        assert_eq!(store.snapshot().general.theme, ApplicationTheme::Glass);
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        store
+            .update(|cfg| cfg.general.debug_logging = true)
+            .unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["General"]["Language"], "fr-FR");
+        assert!(saved["General"].get("BackdropMode").is_none());
+    }
+}
+
+#[test]
 fn promoted_v5_fields_and_fan_profile_validation_parity() {
     let valid_doc = json!({
         "SchemaVersion": 5,
         "General": {
             "StartMinimized": true,
             "MinimizeToTrayOnClose": false,
-            "BackdropMode": "GlassAcrylic",
             "ReducedMotion": true
         },
         "Overlay": {
@@ -1502,13 +1525,11 @@ fn promoted_v5_fields_and_fan_profile_validation_parity() {
     let parsed: PreySenseConfigV5 = serde_json::from_value(valid_doc.clone()).unwrap();
     parsed.validate().expect("valid promoted fields");
     let round_trip = serde_json::to_value(&parsed).unwrap();
-    assert_eq!(round_trip["General"]["BackdropMode"], "GlassAcrylic");
     assert_eq!(round_trip["Overlay"]["StudioOpacityPercent"], 85);
     assert_eq!(round_trip["Overlay"]["StudioCornerRadiusDip"], 12.5);
 
     // Invalid promoted/fan fields are rejected by both validate_v5_document and PreySenseConfigV5::validate.
     for bad in [
-        json!({ "SchemaVersion": 5, "General": { "BackdropMode": "MicaInvalid" } }),
         json!({ "SchemaVersion": 5, "Overlay": { "StudioThemeId": "   " } }),
         json!({ "SchemaVersion": 5, "Overlay": { "StudioOpacityPercent": 101 } }),
         json!({ "SchemaVersion": 5, "Overlay": { "StudioCornerRadiusDip": 65.0 } }),

@@ -77,7 +77,6 @@ const OVERLAY_THEMES: [&str; 12] = [
 ];
 
 const TEMPERATURE_UNITS: [&str; 2] = ["Celsius", "Fahrenheit"];
-const BACKDROP_MODES: [&str; 2] = ["Solid", "GlassAcrylic"];
 const ACCENT_MODES: [&str; 3] = ["ThemeDefault", "Windows", "Custom"];
 const MODE_KEY_BEHAVIORS: [&str; 3] = ["Cycle", "ToggleTurbo", "TogglePerformance"];
 const UPDATE_FREQUENCIES: [&str; 4] = ["OnStartup", "Daily", "Weekly", "Never"];
@@ -456,10 +455,6 @@ fn build_general_preferences_schema() -> Value {
     props.insert("SkippedUpdateVersion".to_owned(), nullable_string(None));
     props.insert("StartMinimized".to_owned(), nullable_bool());
     props.insert("MinimizeToTrayOnClose".to_owned(), nullable_bool());
-    props.insert(
-        "BackdropMode".to_owned(),
-        nullable_enum_str_schema(&BACKDROP_MODES),
-    );
     props.insert("ReducedMotion".to_owned(), nullable_bool());
     obj_schema(props, None, true)
 }
@@ -2064,13 +2059,6 @@ fn validate_general(obj: &Map<String, Value>, errors: &mut Vec<String>) {
         obj,
         "MinimizeToTrayOnClose",
         "General.MinimizeToTrayOnClose",
-        errors,
-    );
-    check_opt_nullable_enum(
-        obj,
-        "BackdropMode",
-        &BACKDROP_MODES,
-        "General.BackdropMode",
         errors,
     );
     check_opt_nullable_bool(obj, "ReducedMotion", "General.ReducedMotion", errors);

@@ -602,6 +602,14 @@ impl Default for ThemeTokens {
 }
 
 impl ThemeTokens {
+    pub fn window_backdrop(&self) -> crate::window::BackdropMode {
+        if self.is_glass_active {
+            crate::window::BackdropMode::GlassAcrylic
+        } else {
+            crate::window::BackdropMode::Solid
+        }
+    }
+
     /// Resolves a complete semantic token set for any theme, including `Custom`
     /// (falling back to `Glass` if unreadable) and `Glass` (falling back to Dark
     /// solid surfaces when `glass_supported` is `false`).
@@ -611,27 +619,7 @@ impl ThemeTokens {
         glass_accent_override: Option<Rgba>,
         glass_supported: bool,
     ) -> Self {
-        Self::resolve_with_backdrop(
-            theme,
-            custom,
-            glass_accent_override,
-            glass_supported,
-            crate::window::BackdropMode::GlassAcrylic,
-        )
-    }
-
-    /// Resolves semantic tokens tuned for the active DWM backdrop mode following
-    /// Desktop Acrylic (`DWMSBT_TRANSIENTWINDOW`) guidelines.
-    pub fn resolve_with_backdrop(
-        theme: ApplicationTheme,
-        custom: Option<&CustomThemePalette>,
-        glass_accent_override: Option<Rgba>,
-        glass_supported: bool,
-        backdrop: crate::window::BackdropMode,
-    ) -> Self {
-        let glass = theme == ApplicationTheme::Glass
-            && glass_supported
-            && backdrop != crate::window::BackdropMode::Solid;
+        let glass = theme == ApplicationTheme::Glass && glass_supported;
         let base_seed = if theme == ApplicationTheme::Custom {
             if let Some(c) = custom.and_then(|p| {
                 Some(ThemeSeed {
@@ -1059,13 +1047,8 @@ mod tests {
     fn glass_acrylic_tokens_and_popup_contrast_are_valid() {
         use crate::window::{BackdropMode, backdrop_clear_color};
 
-        let acrylic = ThemeTokens::resolve_with_backdrop(
-            ApplicationTheme::Glass,
-            None,
-            None,
-            true,
-            BackdropMode::GlassAcrylic,
-        );
+        let acrylic = ThemeTokens::resolve(ApplicationTheme::Glass, None, None, true);
+        assert_eq!(acrylic.window_backdrop(), BackdropMode::GlassAcrylic);
         assert!(acrylic.is_glass_active);
         assert!(acrylic.window_shell_bg.a < 255);
         assert_eq!(

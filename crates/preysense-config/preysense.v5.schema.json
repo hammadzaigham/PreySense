@@ -228,17 +228,6 @@
             "null"
           ]
         },
-        "BackdropMode": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "Solid",
-            "GlassAcrylic",
-            null
-          ]
-        },
         "ReducedMotion": {
           "type": [
             "boolean",

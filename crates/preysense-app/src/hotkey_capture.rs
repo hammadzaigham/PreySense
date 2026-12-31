@@ -19,6 +19,24 @@ pub struct KeyboardShortcut {
 }
 
 impl KeyboardShortcut {
+    pub fn captured(vk: u32, predator_chord: bool, down: impl Fn(i32) -> bool) -> Self {
+        let mut modifiers = 0;
+        if !predator_chord {
+            for (key, flag) in [(0x12, MOD_ALT), (0x11, MOD_CONTROL), (0x10, MOD_SHIFT)] {
+                if down(key) {
+                    modifiers |= flag;
+                }
+            }
+            if down(0x5b) || down(0x5c) {
+                modifiers |= MOD_WIN;
+            }
+        }
+        Self {
+            modifiers,
+            virtual_key: vk,
+        }
+    }
+
     pub fn is_text_key(vk: u32) -> bool {
         matches!(
             vk,
@@ -240,19 +258,8 @@ pub fn reassign_predator_key(
         return Some(bindings);
     }
     let mut updated = bindings;
-    for candidate in [
-        HotkeyAction::Games,
-        HotkeyAction::Overlay,
-        HotkeyAction::Eco,
-        HotkeyAction::Quiet,
-        HotkeyAction::Balanced,
-        HotkeyAction::Performance,
-        HotkeyAction::Turbo,
-    ] {
-        if get(&bindings, candidate) == Some(key) {
-            set(&mut updated, candidate, prev);
-            break;
-        }
+    if let Some(candidate) = bindings.find_exact(key) {
+        set(&mut updated, candidate, prev);
     }
     set(&mut updated, action, key);
     Some(updated)
@@ -261,6 +268,15 @@ pub fn reassign_predator_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotkey_capture_uses_modifiers_only_for_global_shortcuts() {
+        let key = b'K' as u32;
+        let down = |vk| matches!(vk, 0x11 | 0x12 | 0x5c);
+        let global = KeyboardShortcut::captured(key, false, down);
+        assert_eq!(global.format_display(), "Win+Ctrl+Alt+K");
+        assert_eq!(KeyboardShortcut::captured(key, true, down).modifiers, 0);
+    }
 
     #[test]
     fn rejects_reserved_f12_win_g_and_shift_only_text_keys() {

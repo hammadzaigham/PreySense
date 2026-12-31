@@ -1890,9 +1890,6 @@
   <data name="Dusk" xml:space="preserve">
     <value>Crépuscule</value>
   </data>
-  <data name="Personalization_Backdrop_Acrylic" xml:space="preserve">
-    <value>Acrylic</value>
-  </data>
   <data name="Ember" xml:space="preserve">
     <value>Braise</value>
   </data>
@@ -3177,9 +3174,6 @@
   <data name="Personalization_Boot_Logo_Tooltip_Format" xml:space="preserve">
     <value>JPEG ou GIF, jusqu'à {0} × {1} px
 Max 35 MB, moins de 32-bit de couleur</value>
-  </data>
-  <data name="Personalization_Window_Backdrop" xml:space="preserve">
-    <value>Arrière-plan de la fenêtre</value>
   </data>
   <data name="Theme_Low_Contrast_Warning" xml:space="preserve">
     <value>Contraste faible entre les couleurs du texte et de la surface.</value>

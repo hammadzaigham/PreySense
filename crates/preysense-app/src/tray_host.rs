@@ -730,8 +730,6 @@ struct HookSharedState {
     coordinator: Arc<HotkeyCoordinator>,
     bindings: Mutex<PredatorShortcutBindings>,
     shortcuts: PredatorShortcutState<'static>,
-    capture_active: AtomicBool,
-    capture_predator: AtomicBool,
     mode_key_down: AtomicBool,
     mode_down_ms: AtomicIsize,
     brightness_key_down: AtomicBool,
@@ -770,8 +768,6 @@ impl HookSharedState {
             coordinator,
             bindings: Mutex::new(initial_bindings),
             shortcuts: PredatorShortcutState::new(dashboard),
-            capture_active: AtomicBool::new(false),
-            capture_predator: AtomicBool::new(false),
             mode_key_down: AtomicBool::new(false),
             mode_down_ms: AtomicIsize::new(0),
             brightness_key_down: AtomicBool::new(false),
@@ -780,8 +776,22 @@ impl HookSharedState {
     }
 
     fn send_and_wake(&self, evt: TrayEvent) {
-        let _ = self.tx.try_send(evt);
+        if let Err(mpsc::TrySendError::Full(TrayEvent::ShortcutCaptured(_))) = self.tx.try_send(evt)
+        {
+            // A busy UI must not leave the recorder waiting for an event it never received.
+            self.shortcuts.retry_capture();
+        }
         post_tray_wake(self.wake_hwnd.load(Ordering::Acquire));
+    }
+
+    fn suppress_during_capture(&self, evt: &TrayEvent) -> bool {
+        matches!(
+            evt,
+            TrayEvent::GlobalHotkey(_)
+                | TrayEvent::PredatorChord(_)
+                | TrayEvent::ModeKeyPressed
+                | TrayEvent::BrightnessDelta(_)
+        ) && self.shortcuts.is_capturing()
     }
 
     fn process_key_with_lighting(
@@ -809,55 +819,6 @@ impl HookSharedState {
         }
         let now = monotonic_ms();
         let extended = (flags & KBD_FLAG_EXTENDED) != 0;
-
-        if self.capture_active.load(Ordering::Acquire) && down {
-            if vk == 0 || vk == 0xFF {
-                return false;
-            }
-            let predator = self.capture_predator.load(Ordering::Acquire);
-            if matches!(
-                vk,
-                0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5
-            ) {
-                return true;
-            }
-            self.capture_active.store(false, Ordering::Release);
-            let modifiers = if predator {
-                0
-            } else {
-                // SAFETY: Queries current modifier key state without mutating input queues.
-                unsafe {
-                    let alt = if (GetAsyncKeyState(0x12) as u16 & 0x8000) != 0 {
-                        CAP_ALT
-                    } else {
-                        0
-                    };
-                    let ctrl = if (GetAsyncKeyState(0x11) as u16 & 0x8000) != 0 {
-                        CAP_CTRL
-                    } else {
-                        0
-                    };
-                    let shift = if (GetAsyncKeyState(0x10) as u16 & 0x8000) != 0 {
-                        CAP_SHIFT
-                    } else {
-                        0
-                    };
-                    let win = if ((GetAsyncKeyState(0x5B) as u16 & 0x8000) != 0)
-                        || ((GetAsyncKeyState(0x5C) as u16 & 0x8000) != 0)
-                    {
-                        CAP_WIN
-                    } else {
-                        0
-                    };
-                    alt | ctrl | shift | win
-                }
-            };
-            self.send_and_wake(TrayEvent::ShortcutCaptured(KeyboardShortcut {
-                modifiers,
-                virtual_key: vk,
-            }));
-            return true;
-        }
 
         // Guard stale held flags across sleep/resume or missed key-up on chassis keys.
         if self.mode_key_down.load(Ordering::Relaxed)
@@ -914,6 +875,13 @@ impl HookSharedState {
         let decision = self
             .shortcuts
             .transition(0, vk, scan, extended, down, now, Some(&bindings));
+        if let Some(predator_chord) = decision.capture_predator {
+            let shortcut = KeyboardShortcut::captured(vk, predator_chord, |key| {
+                // SAFETY: Read-only query of modifier state on the hook thread.
+                unsafe { GetAsyncKeyState(key) < 0 }
+            });
+            self.send_and_wake(TrayEvent::ShortcutCaptured(shortcut));
+        }
         if let Some(action) = decision.action {
             self.send_and_wake(TrayEvent::PredatorChord(action));
         }
@@ -1210,15 +1178,12 @@ impl KeyboardHookThread {
         if !self.is_active() {
             return false;
         }
-        self.state
-            .capture_predator
-            .store(predator_chord, Ordering::Release);
-        self.state.capture_active.store(true, Ordering::Release);
+        self.state.shortcuts.set_capture(Some(predator_chord));
         true
     }
 
     pub fn end_capture(&self) {
-        self.state.capture_active.store(false, Ordering::Release);
+        self.state.shortcuts.set_capture(None);
     }
 
     pub fn reset_input(&self, focus_changed: bool) {
@@ -1911,6 +1876,14 @@ impl TrayHost {
     pub fn drain_events(&self) -> Vec<TrayEvent> {
         let mut out = Vec::new();
         while let Ok(evt) = self.rx.try_recv() {
+            // Include actions from HID, WMI and WM_HOTKEY in the hook's capture window.
+            if self
+                .keyboard_hook
+                .as_ref()
+                .is_some_and(|hook| hook.state.suppress_during_capture(&evt))
+            {
+                continue;
+            }
             out.push(evt);
         }
         if let Some(watcher) = self.system_events.as_ref() {
@@ -2294,6 +2267,60 @@ mod tests {
         assert!(feed.push_raw_key(0x22, false, 0x47, false));
         feed.drain_into(&mut decoder, &mut cells);
         assert_eq!(cells, [KeyMap::find("G").unwrap().cell]);
+    }
+
+    #[test]
+    fn hotkey_capture_mutes_actions_until_acknowledged_and_retries_a_full_queue() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.try_send(TrayEvent::ShowDashboard).unwrap();
+        let hook =
+            HookSharedState::new_with_deduplicator(tx, PredatorShortcutBindings::default(), None);
+        hook.shortcuts.set_capture(Some(true));
+        assert!(hook.process_key(0xff, 0x75, KBD_FLAG_EXTENDED, true));
+        assert!(hook.process_key(0x47, 0x22, 0, true));
+        assert!(hook.process_key(0x47, 0x22, 0, false));
+        assert_eq!(rx.try_recv().unwrap(), TrayEvent::ShowDashboard);
+        assert!(hook.process_key(0x47, 0x22, 0, true));
+        let capture = rx.try_recv().unwrap();
+        assert!(matches!(capture, TrayEvent::ShortcutCaptured(_)));
+        assert!(!hook.suppress_during_capture(&capture));
+        assert!(!hook.suppress_during_capture(&TrayEvent::QuitRequested));
+        assert!(hook.process_key(0x52, 0x13, 0, true));
+        assert!(rx.try_recv().is_err());
+        let actions = [
+            TrayEvent::GlobalHotkey(HotkeyAction::Games),
+            TrayEvent::PredatorChord(HotkeyAction::Dashboard),
+            TrayEvent::ModeKeyPressed,
+            TrayEvent::BrightnessDelta(1),
+        ];
+        assert!(actions.iter().all(|evt| hook.suppress_during_capture(evt)));
+        hook.shortcuts.set_capture(None);
+        assert!(actions.iter().all(|evt| !hook.suppress_during_capture(evt)));
+    }
+
+    #[test]
+    fn hotkey_capture_passes_modifiers_and_owns_the_recorded_press() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        let hook =
+            HookSharedState::new_with_deduplicator(tx, PredatorShortcutBindings::default(), None);
+        hook.shortcuts.set_capture(Some(false));
+        // Suppressing Ctrl here prevents Windows from reporting it on the next key.
+        assert!(!hook.process_key(0xa2, 0x1d, 0, true));
+        assert!(!hook.process_key(0xa2, 0x1d, 0, false));
+        hook.shortcuts.set_capture(Some(true));
+        assert!(hook.process_key(0xff, 0x75, KBD_FLAG_EXTENDED, true));
+        assert!(hook.process_key(0x47, 0x22, 0, true));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            TrayEvent::ShortcutCaptured(KeyboardShortcut {
+                modifiers: 0,
+                virtual_key: 0x47,
+            })
+        );
+        assert!(hook.process_key(0x47, 0x22, 0, true));
+        assert!(hook.process_key(0x47, 0x22, 0, false));
+        assert!(hook.process_key(0xff, 0x75, KBD_FLAG_EXTENDED, false));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

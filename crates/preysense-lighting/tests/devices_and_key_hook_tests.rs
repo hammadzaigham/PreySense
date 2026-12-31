@@ -1184,6 +1184,47 @@ fn enek_client_and_ec_hid_backlight_backoff_and_reconnect() {
 }
 
 #[test]
+fn static_red_at_default_brightness_reaches_all_four_ec_keyboard_zones() {
+    let ec = Arc::new(FakeEcTransport::default());
+    let source = FakeEcDiscoverySource {
+        snapshot: Some(EcDiscoverySnapshot {
+            smbios_tables: vec![172, 15, 0, 0, 2, 91, 8, 4, 0, 10, 2, 0, 23, 1, 0, 0, 0],
+            product_name: Some("Predator PHN16-71".into()),
+            board_product: None,
+            signatures: standard_ec_signatures(),
+            lightbar_capability_reply: None,
+            logo_behavior_present: false,
+            logo_color_present: false,
+            transport: ec.clone(),
+            physical_memory: None,
+        }),
+    };
+    let controller = OemLightingController::new(LightingControllerBackends {
+        ec_source: Some(Arc::new(source)),
+        ..Default::default()
+    });
+    let devices = controller.discover(false).unwrap();
+    let keyboard = devices.iter().find(|d| d.kind == "Keyboard").unwrap();
+    assert_eq!(keyboard.leds.len(), 4);
+    let profile = DeviceLightingConfig {
+        mode: -1,
+        individual_colors: true,
+        led_colors: (0..4).map(|i| (i, "#FF0000".to_owned())).collect(),
+        ..Default::default()
+    };
+    ec.calls.lock().unwrap().clear();
+    assert!(controller.apply(&keyboard.id, &profile).unwrap());
+    let calls = ec.calls.lock().unwrap();
+    assert_eq!(calls.len(), 6);
+    assert!(matches!(&calls[0].1, EcWmiPayload::Bytes(mask) if mask[5] == 0x0f));
+    assert!(matches!(&calls[1].1, EcWmiPayload::Bytes(mode) if mode[2] == 100));
+    for (i, (method, payload)) in calls[2..].iter().enumerate() {
+        assert_eq!(method, "SetGamingRgbKb");
+        assert_eq!(*payload, EcWmiPayload::U64(0xff00 | (1 << i)));
+    }
+}
+
+#[test]
 fn oem_lighting_controller_discovers_deduplicates_applies_and_reasserts() {
     let opener = Arc::new(FakeHidOpener::default());
     let timing = Arc::new(FakeTiming::default());

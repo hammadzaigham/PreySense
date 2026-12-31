@@ -2675,12 +2675,11 @@ mod tests {
         assert_ne!(press_card, ctx.theme.accent);
         assert_ne!(press_pill, ctx.theme.accent);
         assert_eq!(press_pill, ctx.theme.button_second);
-        let glass_theme = ThemeTokens::resolve_with_backdrop(
+        let glass_theme = ThemeTokens::resolve(
             preysense_contracts::ApplicationTheme::Glass,
             None,
             None,
             true,
-            preysense_ui::window::BackdropMode::GlassAcrylic,
         );
         let (glass_hov_card, glass_hov_pill, _) = battery_card_target_colors(
             InteractionState {
@@ -2721,19 +2720,17 @@ mod tests {
         use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
             GetClientRect, SendMessageW, WM_PRINTCLIENT,
         };
-        use preysense_ui::window::BackdropMode;
 
         let out_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.artifacts/dev/battery-audit");
         std::fs::create_dir_all(&out_dir).expect("audit dir");
         let label = std::env::var("DASHBOARD_AUDIT_LABEL").unwrap_or_else(|_| "dashboard".to_string());
         let hover_battery = std::env::var("DASHBOARD_AUDIT_HOVER").is_ok_and(|v| v == "1");
-        let theme = ThemeTokens::resolve_with_backdrop(
+        let theme = ThemeTokens::resolve(
             preysense_contracts::ApplicationTheme::Graphite,
             None,
             None,
             false,
-            BackdropMode::Solid,
         );
         let mut ctx = ViewContext::new(WindowSurfaceId::Dashboard, theme, Locale::EnUs);
         ctx.reduced_motion = true;

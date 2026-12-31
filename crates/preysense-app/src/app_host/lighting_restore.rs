@@ -1102,6 +1102,10 @@ impl AppRuntimeCore {
         let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
             cfg.lighting.mode_brightness = u32::from(value);
         });
+        self.apply_mode_brightness();
+    }
+
+    fn apply_mode_brightness(&mut self) {
         let devices = self.discovered_lighting();
         if devices.is_empty() {
             let targets: Vec<LightingTargetDevice> = self.store.read(|cfg| {
@@ -1158,7 +1162,7 @@ impl AppRuntimeCore {
                 let hotkeys = self.store.read(|cfg| cfg.hotkeys.lighting.clone());
                 self.available_lighting_brightness_targets()
                     .into_iter()
-                    // Native Fn keys already step Keyboard in firmware.
+                    // The native Fn handler already stepped the keyboard.
                     .filter(|&t| {
                         (!use_fn_ladder || t != LightingBrightnessTarget::Keyboard)
                             && hotkeys.zone_follows_fn(t.config_key())
@@ -1213,75 +1217,64 @@ impl AppRuntimeCore {
         }
     }
 
-    /// Handles a native Fn brightness step while the keyboard follows the operating mode.
-    /// Returns `false` when the ordinary per-device Fn handling should run.
-    pub(super) fn step_fn_mode_brightness(&mut self, delta: i8) -> bool {
-        self.note_user_lighting_edit();
-        let devices = self.discovered_lighting();
-        let shared = self.store.read(|cfg| {
-            uses_mode_brightness(&cfg.lighting, LightingTargetDevice::Keyboard, &devices)
-                .then(|| cfg.lighting.mode_brightness.min(100) as i32)
-        });
-        let Some(current) = shared else {
-            return false;
-        };
-        let next = step_fn_brightness(current, i32::from(delta.signum()));
-        if next != current {
-            self.set_mode_brightness(next as u8);
-        }
-        true
-    }
-
-    /// Handles a native Fn brightness step (`Fn+F11` / `Fn+F12`) for the keyboard,
-    /// persisting the new rung and writing it to hardware (or the continuous runner).
+    /// Fn+F11 must never turn an explicitly disabled keyboard on. Fn+F12 can
+    /// re-enable it even when the saved brightness is already at the top rung.
     pub(super) fn step_fn_keyboard_brightness(&mut self, delta: i8) {
         if delta == 0 {
             return;
         }
-        let dir = delta.signum();
-        if self.step_fn_mode_brightness(dir) {
+        let devices = self.discovered_lighting();
+        let (shared, was_enabled, current) = self.store.read(|cfg| {
+            let profile = profile_for(&cfg.lighting, LightingTargetDevice::Keyboard, &devices);
+            let shared = is_follower(&profile);
+            let current = if shared {
+                cfg.lighting.mode_brightness
+            } else {
+                profile.brightness
+            };
+            (shared, profile.enabled, current.min(100) as u8)
+        });
+        if !was_enabled && delta < 0 {
             return;
         }
-        let devices = self.discovered_lighting();
-        let mut update: Option<(u8, bool, bool)> = None;
-        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-            let legacy_bri = cfg.lighting.keyboard.brightness;
-            let legacy_enabled = cfg.lighting.keyboard.enabled;
-            let entry = keyboard_entry(&mut cfg.lighting, &devices);
-            let current = entry.brightness.min(100);
-            let was_enabled = entry.enabled;
-            let next = step_fn_brightness(current as i32, i32::from(dir)) as u8;
-            let next_enabled = if !was_enabled && dir > 0 && next > 0 {
-                true
+        let next = step_fn_brightness(i32::from(current), i32::from(delta.signum())) as u8;
+        // A zero shared level must keep the keyboard following future mode changes.
+        let enabled = shared || next > 0;
+        if current == next && enabled == was_enabled {
+            return;
+        }
+        self.note_user_lighting_edit();
+        let saved = self.store.mark_dirty_update(Instant::now(), |cfg| {
+            let lighting = &mut cfg.lighting;
+            if shared {
+                lighting.mode_brightness = u32::from(next);
             } else {
-                next > 0
-            };
-            let enabled_changed = next_enabled != was_enabled;
-            if u32::from(next) != current
-                || legacy_bri != u32::from(next)
-                || enabled_changed
-                || legacy_enabled != next_enabled
-            {
-                entry.brightness = u32::from(next);
-                entry.enabled = next_enabled;
-                cfg.lighting.keyboard.brightness = u32::from(next);
-                cfg.lighting.keyboard.enabled = next_enabled;
-                update = Some((next, next_enabled, enabled_changed));
+                store_device_brightness(lighting, LightingTargetDevice::Keyboard, &devices, next);
+            }
+            if enabled != was_enabled {
+                keyboard_entry(lighting, &devices).enabled = enabled;
+                lighting.keyboard.enabled = enabled;
             }
         });
-        let Some((next, next_enabled, enabled_changed)) = update else {
+        if saved.is_err() {
             return;
-        };
-        if enabled_changed {
+        }
+        if enabled != was_enabled
+            && let Some(win) = self.windows.keyboard.as_ref()
+        {
+            win.with_view_mut(|v| v.keyboard_off = !enabled);
+        }
+        if shared && current != next {
+            self.apply_mode_brightness();
+            return;
+        }
+        if enabled != was_enabled {
             self.apply_saved_lighting_device(LightingTargetDevice::Keyboard);
         } else {
             self.apply_device_brightness(LightingTargetDevice::Keyboard, next);
         }
         if let Some(win) = self.windows.keyboard.as_ref() {
-            win.with_view_mut(|v| {
-                v.apply_hardware_brightness_readback(next);
-                v.keyboard_off = !next_enabled;
-            });
+            win.with_view_mut(|v| v.apply_hardware_brightness_readback(next));
             win.invalidate();
         }
     }
@@ -2896,12 +2889,64 @@ mod tests {
         assert_eq!(l.devices["light_bar"].brightness, 30);
         let _ = f.settle();
 
-        assert!(f.core.step_fn_mode_brightness(-1));
+        f.core.step_fn_keyboard_brightness(-1);
         assert_eq!(f.lighting().mode_brightness, 50);
         f.core
             .step_saved_lighting_brightness(LightingBrightnessTarget::CoverLogo, -1, false);
         assert_eq!(f.lighting().mode_brightness, 40);
         assert_eq!(f.core.effective_keyboard_brightness(), 40);
+    }
+
+    #[test]
+    fn fn_brightness_down_keeps_a_disabled_static_keyboard_off() {
+        let mut f = Fixture::new("fn_disabled_static");
+        f.edit(|l| {
+            l.keyboard.enabled = false;
+            l.keyboard.effect_tag = "static".into();
+        });
+        let now = Instant::now();
+        f.core.begin_startup_lighting_restore(now);
+        f.wait_for(now, |c| c.lighting_restore.restored_once);
+        let _ = f.settle();
+
+        let before = f.lighting();
+        f.core.step_fn_keyboard_brightness(-1);
+        assert!(!f.lighting().keyboard.enabled);
+        assert_eq!(f.lighting(), before);
+        assert!(f.settle().is_empty());
+
+        f.core.step_fn_keyboard_brightness(1);
+        assert!(f.lighting().keyboard.enabled);
+        assert!(f.settle().iter().any(|w| w == "kb:100"));
+    }
+
+    #[test]
+    fn fn_brightness_up_reenables_a_disabled_mode_keyboard_at_maximum() {
+        let mut f = Fixture::new("fn_disabled_mode");
+        f.edit(|l| {
+            l.keyboard.enabled = false;
+            l.devices.insert(
+                "keyboard".into(),
+                DeviceLightingConfig {
+                    enabled: false,
+                    brightness: 60,
+                    ..Default::default()
+                },
+            );
+        });
+        let now = Instant::now();
+        f.core.begin_startup_lighting_restore(now);
+        f.wait_for(now, |c| c.lighting_restore.restored_once);
+        let _ = f.settle();
+
+        f.core.step_fn_keyboard_brightness(1);
+        let lighting = f.lighting();
+        assert!(lighting.keyboard.enabled && lighting.devices["keyboard"].enabled);
+        assert_eq!(lighting.devices["keyboard"].brightness, 60);
+        assert_eq!(lighting.mode_brightness, 100);
+        assert!(f.settle().iter().any(|w| w == "kb:100"));
+        f.core.step_fn_keyboard_brightness(1);
+        assert!(f.settle().is_empty());
     }
 
     #[test]
@@ -2975,6 +3020,9 @@ mod tests {
             migrated_writes.iter().any(|w| w == "kb:75"),
             "expected hardware write kb:75 after migration, got {migrated_writes:?}"
         );
+        f.core.step_fn_keyboard_brightness(1);
+        assert_eq!(f.lighting().devices["keyboard"].brightness, 100);
+        assert!(f.settle().iter().any(|w| w == "kb:100"));
     }
 
     #[test]

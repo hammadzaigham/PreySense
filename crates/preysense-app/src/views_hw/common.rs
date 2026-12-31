@@ -15,7 +15,7 @@ use preysense_ui::renderer::{
 };
 use preysense_ui::theme::{Rgba, SpacingTokens, ThemeTokens, TypographyTokens};
 use preysense_ui::uia::{UiaControlKind, UiaNodeSnapshot, UiaRangeState, UiaTreeStore};
-use preysense_ui::window::{BackdropMode, MouseButton, WindowConfig};
+use preysense_ui::window::{MouseButton, WindowConfig};
 
 use crate::game_config_state::GameConfigDraft;
 use crate::window_specs::{WindowSurfaceId, WindowSurfaceSpec, spec_for};
@@ -30,7 +30,6 @@ pub struct HwViewContext {
     pub work_area: PxRect,
     pub keyboard_nav_active: bool,
     pub can_write_hardware: bool,
-    pub backdrop: BackdropMode,
 }
 
 impl Default for HwViewContext {
@@ -43,7 +42,6 @@ impl Default for HwViewContext {
             work_area: PxRect::new(0, 0, 1920, 1032),
             keyboard_nav_active: false,
             can_write_hardware: true,
-            backdrop: BackdropMode::Solid,
         }
     }
 }
@@ -56,14 +54,6 @@ impl HwViewContext {
             self.dpi.px_to_dip_x(origin_px.width()),
             self.dpi.px_to_dip_y(origin_px.height()),
         )
-    }
-
-    pub fn backdrop_mode(&self) -> BackdropMode {
-        if self.theme.is_glass_active {
-            self.backdrop
-        } else {
-            BackdropMode::Solid
-        }
     }
 
     pub fn locale_code(&self) -> &'static str {
@@ -750,7 +740,7 @@ pub fn window_config_for(id: WindowSurfaceId, ctx: &HwViewContext, title: String
             .max_height_dip
             .map(|h| h as f32)
             .unwrap_or_else(|| ctx.max_work_height_dip()),
-        backdrop: ctx.backdrop_mode(),
+        backdrop: ctx.theme.window_backdrop(),
         is_light_theme: ctx.theme.is_light,
         solid_background: ctx.theme.window_shell_bg,
         show_in_taskbar: spec.show_in_taskbar,

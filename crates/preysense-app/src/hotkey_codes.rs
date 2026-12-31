@@ -5,6 +5,8 @@
 
 use std::sync::Mutex;
 
+use crate::hotkey_capture::KeyboardShortcut;
+
 pub const PREDATOR_SCAN_CODE: u32 = 0x75;
 pub const MODE_KEY_SCAN_CODE: u32 = 0x85;
 pub const COPILOT_SCAN_CODE: u32 = 0x6E;
@@ -309,7 +311,7 @@ impl Default for PredatorShortcutBindings {
 }
 
 impl PredatorShortcutBindings {
-    fn find_exact(&self, key: u32) -> Option<HotkeyAction> {
+    pub(crate) fn find_exact(&self, key: u32) -> Option<HotkeyAction> {
         if self.games == key {
             Some(HotkeyAction::Games)
         } else if self.overlay == key {
@@ -450,9 +452,9 @@ impl DashboardActivationDeduplicator {
         false
     }
 
-    pub fn mark_hid_used_in_combo(&self, now_ms: i64) {
+    fn suppress_held_hid_tap(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if Self::is_active_hold(s.hid_down_ms, now_ms) {
+        if s.hid_down_ms.is_some() {
             s.hid_used_in_combo = true;
         }
     }
@@ -603,6 +605,7 @@ struct KeyPress {
 pub struct ShortcutDecision {
     pub consumed: bool,
     pub action: Option<HotkeyAction>,
+    pub capture_predator: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -612,6 +615,8 @@ struct ShortcutInner {
     owner: Option<isize>,
     pressed_at: i64,
     used: bool,
+    capture_predator: Option<bool>,
+    capture_submitted: bool,
 }
 
 #[derive(Debug)]
@@ -630,12 +635,37 @@ impl<'a> PredatorShortcutState<'a> {
                 owner: None,
                 pressed_at: 0,
                 used: false,
+                capture_predator: None,
+                capture_submitted: false,
             }),
         }
     }
 
     pub const fn is_modifier(vk: u32, scan: u32, extended: bool) -> bool {
         extended && scan == PREDATOR_SCAN_CODE && (vk == 0 || vk == 0xFF)
+    }
+
+    pub fn set_capture(&self, predator_chord: Option<bool>) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // A modifier held across either boundary belongs to the recording.
+        if predator_chord.is_some() || s.capture_predator.is_some() {
+            s.used |= s.owner.is_some();
+            if let Some(d) = self.dashboard {
+                d.suppress_held_hid_tap();
+            }
+        }
+        s.capture_predator = predator_chord;
+        s.capture_submitted = false;
+    }
+
+    pub fn is_capturing(&self) -> bool {
+        let s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.capture_predator.is_some()
+    }
+
+    pub fn retry_capture(&self) {
+        let mut s = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        s.capture_submitted = false;
     }
 
     pub fn reset_input(&self, focus_changed: bool) {
@@ -682,7 +712,7 @@ impl<'a> PredatorShortcutState<'a> {
             if down && s.owner.is_none() {
                 s.owner = Some(device);
                 s.pressed_at = now;
-                s.used = false;
+                s.used = s.capture_predator.is_some();
                 if let Some(d) = self.dashboard {
                     d.keyboard_pressed(now);
                 }
@@ -696,12 +726,14 @@ impl<'a> PredatorShortcutState<'a> {
                     return ShortcutDecision {
                         consumed: true,
                         action: Some(HotkeyAction::Dashboard),
+                        capture_predator: None,
                     };
                 }
             }
             return ShortcutDecision {
                 consumed: true,
                 action: None,
+                capture_predator: None,
             };
         }
 
@@ -709,12 +741,14 @@ impl<'a> PredatorShortcutState<'a> {
             return ShortcutDecision {
                 consumed: false,
                 action: None,
+                capture_predator: None,
             };
         }
         if device != 0 && s.owner.is_some_and(|o| o != 0 && o != device) {
             return ShortcutDecision {
                 consumed: false,
                 action: None,
+                capture_predator: None,
             };
         }
 
@@ -741,6 +775,7 @@ impl<'a> PredatorShortcutState<'a> {
             return ShortcutDecision {
                 consumed,
                 action: None,
+                capture_predator: None,
             };
         }
 
@@ -761,11 +796,13 @@ impl<'a> PredatorShortcutState<'a> {
             return ShortcutDecision {
                 consumed: held.consumed,
                 action: None,
+                capture_predator: None,
             };
         }
 
-        let mut modifier = s.owner == Some(device);
-        if s.owner.is_none() && self.dashboard.is_some_and(|d| d.is_hid_pressed(now)) {
+        let mut modifier = s.owner == Some(device)
+            || (s.owner.is_none() && self.dashboard.is_some_and(|d| d.is_hid_pressed(now)));
+        if modifier {
             let other = if is_hook {
                 s.raw_presses[slot]
             } else {
@@ -781,29 +818,35 @@ impl<'a> PredatorShortcutState<'a> {
             );
         }
 
-        if modifier && let Some(action) = bindings.and_then(|b| b.find_action(vk)) {
-            let press = Some(KeyPress {
-                last_down: now,
-                consumed: true,
-            });
-            if is_hook {
-                s.hook_presses[slot] = press;
-            } else {
-                s.raw_presses[slot] = press;
-            }
+        // Capture owns the whole press, including repeats and release. Let modifiers
+        // reach Windows so the next key can read their actual down state.
+        let recording = s.capture_predator.is_some();
+        let capture_key = recording && KeyboardShortcut::is_supported_key(vk);
+        let capture_predator = if capture_key && !s.capture_submitted && is_hook {
+            // Keep actions muted until the UI acknowledges this event.
+            s.capture_submitted = true;
+            s.capture_predator
+        } else {
+            None
+        };
+        let action = if modifier && !recording {
+            bindings.and_then(|b| b.find_action(vk))
+        } else {
+            None
+        };
+        // Raw Input cannot suppress a foreground message, but it must remember
+        // that the window is recording this key if a hook repeat arrives later.
+        let consumed = action.is_some() || capture_key;
+        if consumed {
             s.used = true;
             if let Some(d) = self.dashboard {
-                d.mark_hid_used_in_combo(now);
+                d.suppress_held_hid_tap();
             }
-            return ShortcutDecision {
-                consumed: true,
-                action: Some(action),
-            };
         }
 
         let press = Some(KeyPress {
             last_down: now,
-            consumed: false,
+            consumed,
         });
         if is_hook {
             s.hook_presses[slot] = press;
@@ -811,8 +854,9 @@ impl<'a> PredatorShortcutState<'a> {
             s.raw_presses[slot] = press;
         }
         ShortcutDecision {
-            consumed: false,
-            action: None,
+            consumed,
+            action,
+            capture_predator,
         }
     }
 }
@@ -820,6 +864,48 @@ impl<'a> PredatorShortcutState<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotkey_capture_suppresses_echoes_from_either_keyboard_path() {
+        let bindings = PredatorShortcutBindings::default();
+        for (first, owner) in [(0, 42), (42, 0)] {
+            let state = PredatorShortcutState::new(None);
+            let press = |device, down, now| {
+                state.transition(device, b'G' as u32, 0x22, false, down, now, Some(&bindings))
+            };
+            state.set_capture(Some(true));
+            state.transition(owner, 0xff, PREDATOR_SCAN_CODE, true, true, 100, None);
+            // The window records foreground keys when the hook misses the first down.
+            assert_eq!(
+                press(first, true, 101).capture_predator,
+                (first == 0).then_some(true)
+            );
+            state.set_capture(None);
+            assert_eq!(press(owner, true, 102).action, None);
+            assert_eq!(press(owner, true, 103).action, None);
+            press(owner, false, 104);
+            assert!(press(first, false, 105).consumed);
+            assert_eq!(press(owner, true, 106).action, Some(HotkeyAction::Games));
+        }
+    }
+
+    #[test]
+    fn hotkey_capture_cancellation_does_not_turn_held_predator_into_a_tap() {
+        let dedup = DashboardActivationDeduplicator::default();
+        let state = PredatorShortcutState::new(Some(&dedup));
+        state.transition(0, 0xff, PREDATOR_SCAN_CODE, true, true, 100, None);
+        state.set_capture(Some(true));
+        state.set_capture(None);
+        let release = state.transition(0, 0xff, PREDATOR_SCAN_CODE, true, false, 110, None);
+        assert_eq!(release.action, None);
+
+        state.set_capture(Some(true));
+        assert!(dedup.hid_pressed(600));
+        state.set_capture(None);
+        assert!(!dedup.hid_released(610));
+        assert!(dedup.hid_pressed(700));
+        assert!(dedup.hid_released(710));
+    }
 
     #[test]
     fn deduplicates_predator_tap_across_keyboard_and_hid() {

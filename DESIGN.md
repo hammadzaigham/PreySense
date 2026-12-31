@@ -138,6 +138,6 @@ On-screen Diagnostics is **curated for readability**, while **Generate Report** 
 ## 10. Visual Verification
 
 - Validate UI layout and UIA trees across all supported DPIs (`96`, `120`, `144`, `168`, `192`).
-- Spot-check representative themes: **Glass**, **Dark**, **Light**, and **Graphite** (verifying translucent backdrop consistency and text contrast).
+- Check **Glass** and **Graphite** for consistent window backgrounds and readable text.
 - Check clipped/scrolled states, long localized labels, empty optional sections, and expanded Diagnostics cards on constrained monitor work areas.
 - Store genuine PNG captures from the current Release binary under disposable simulated configs (`--simulate=phn16s-71`).

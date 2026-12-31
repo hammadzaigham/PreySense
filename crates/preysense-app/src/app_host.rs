@@ -77,7 +77,7 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
 use preysense_platform::windows_core::HSTRING;
 use preysense_ui::dpi::enable_per_monitor_v2_dpi_awareness;
 use preysense_ui::theme::{CustomThemePalette, Rgba, ThemeTokens};
-use preysense_ui::window::{BackdropMode, is_glass_backdrop_supported};
+use preysense_ui::window::is_glass_backdrop_supported;
 
 use crate::app_state::AppState;
 use crate::cli::SHOW_APP_EVENT_NAME;
@@ -2026,7 +2026,6 @@ pub struct AppRuntimeCore {
     epo_probe: Option<EpoProbe>,
     tuning_probe: TuningProbe,
     tuning_probe_rx: Option<Receiver<TuningProbeReply>>,
-    preferred_backdrop: BackdropMode,
     reduced_motion: bool,
     hotkeys_dirty: bool,
     tray_appearance_dirty: bool,
@@ -2230,9 +2229,6 @@ impl AppRuntimeCore {
         }
         // Always follow the Windows client-area animation setting (`SPI_GETCLIENTAREAANIMATION`).
         let reduced_motion = false;
-        // Keep the requested material even when this Windows build needs a solid fallback.
-        // Default Glass backdrop uses Acrylic.
-        let preferred_backdrop = BackdropMode::GlassAcrylic;
 
         Ok(Self {
             store,
@@ -2338,7 +2334,6 @@ impl AppRuntimeCore {
             epo_probe: None,
             tuning_probe: TuningProbe::default(),
             tuning_probe_rx: None,
-            preferred_backdrop,
             reduced_motion,
             hotkeys_dirty: false,
             tray_appearance_dirty: false,
@@ -2943,14 +2938,11 @@ impl AppRuntimeCore {
                 .flatten();
             (custom, glass_accent)
         });
-        let allow_glass =
-            is_glass_backdrop_supported() && self.preferred_backdrop != BackdropMode::Solid;
-        ThemeTokens::resolve_with_backdrop(
+        ThemeTokens::resolve(
             self.state.theme,
             custom.as_ref(),
             glass_accent,
-            allow_glass,
-            self.preferred_backdrop,
+            is_glass_backdrop_supported(),
         )
     }
 
@@ -2960,11 +2952,9 @@ impl AppRuntimeCore {
         let locale = self.locale;
         let temp_unit = self.state.temperature_unit;
         let reduced_motion = self.reduced_motion;
-        let preferred_backdrop = self.preferred_backdrop;
         self.windows.refresh_open_contexts(
             |surface| {
                 let mut ctx = ViewContext::new(surface, theme.clone(), locale);
-                ctx.preferred_backdrop = preferred_backdrop;
                 ctx.reduced_motion = reduced_motion;
                 ctx
             },
@@ -2972,7 +2962,6 @@ impl AppRuntimeCore {
                 locale,
                 theme: theme.clone(),
                 temperature_unit: temp_unit,
-                backdrop: preferred_backdrop,
                 ..HwViewContext::default()
             },
         );
@@ -6898,7 +6887,6 @@ impl AppRuntimeCore {
             return;
         }
 
-        let preferred_backdrop = self.preferred_backdrop;
         if !was_visible && !self.simulate_mode {
             if matches!(
                 surface,
@@ -6978,7 +6966,6 @@ impl AppRuntimeCore {
                 });
             } else {
                 let mut ctx = ViewContext::new(surface, theme.clone(), locale);
-                ctx.preferred_backdrop = preferred_backdrop;
                 ctx.reduced_motion = reduced_motion;
                 self.windows.battery = Some(crate::views::common::NativeViewWindow::new(
                     crate::views::BatteryWindowView::new(snap),
@@ -6989,7 +6976,6 @@ impl AppRuntimeCore {
 
         let view_ctx = |s| {
             let mut ctx = ViewContext::new(s, theme.clone(), locale);
-            ctx.preferred_backdrop = preferred_backdrop;
             ctx.reduced_motion = reduced_motion;
             ctx
         };
@@ -6997,7 +6983,6 @@ impl AppRuntimeCore {
             locale,
             theme: theme.clone(),
             temperature_unit: temp_unit,
-            backdrop: preferred_backdrop,
             ..HwViewContext::default()
         };
         let was_kb_visible = self.windows.is_visible(WindowSurfaceId::Keyboard);
@@ -8161,7 +8146,6 @@ impl AppRuntimeCore {
                         snap.theme = self.state.theme;
                         snap.custom_palette.clone_from(&cfg.general.custom_theme);
                         snap.temperature_unit = self.state.temperature_unit;
-                        snap.backdrop_mode = self.preferred_backdrop;
                         snap.glass_accent_hex = glass_accent_hex;
                         snap.glass_supported = is_glass_backdrop_supported();
                         snap.reduced_motion = self.reduced_motion;
@@ -8947,10 +8931,8 @@ impl AppRuntimeCore {
         let locale = self.locale;
         let temp_unit = self.state.temperature_unit;
         let reduced_motion = self.reduced_motion;
-        let preferred_backdrop = self.preferred_backdrop;
         let view_ctx = |s| {
             let mut ctx = ViewContext::new(s, theme.clone(), locale);
-            ctx.preferred_backdrop = preferred_backdrop;
             ctx.reduced_motion = reduced_motion;
             ctx
         };
@@ -8958,7 +8940,6 @@ impl AppRuntimeCore {
             locale,
             theme: theme.clone(),
             temperature_unit: temp_unit,
-            backdrop: preferred_backdrop,
             ..HwViewContext::default()
         };
         self.windows.raise_dashboard_and_open_companions(
@@ -9029,10 +9010,8 @@ impl AppRuntimeCore {
         let locale = self.locale;
         let temp_unit = self.state.temperature_unit;
         let reduced_motion = self.reduced_motion;
-        let preferred_backdrop = self.preferred_backdrop;
         let view_ctx = |s| {
             let mut ctx = ViewContext::new(s, theme.clone(), locale);
-            ctx.preferred_backdrop = preferred_backdrop;
             ctx.reduced_motion = reduced_motion;
             ctx
         };
@@ -9040,7 +9019,6 @@ impl AppRuntimeCore {
             locale,
             theme: theme.clone(),
             temperature_unit: temp_unit,
-            backdrop: preferred_backdrop,
             ..HwViewContext::default()
         };
         self.windows
@@ -9300,8 +9278,13 @@ impl AppRuntimeCore {
                 if let Some((action, predator_chord)) = self.recording_hotkey.take()
                     && let Some(win) = self.windows.hotkeys.as_ref()
                 {
-                    let follow_up = win
-                        .with_view_mut(|v| v.apply_captured_key(action, predator_chord, shortcut));
+                    let follow_up = win.with_view_mut(|v| {
+                        if v.is_recording_for(action, predator_chord) {
+                            v.apply_captured_key(action, predator_chord, shortcut)
+                        } else {
+                            None
+                        }
+                    });
                     win.invalidate();
                     if let Some(next_action) = follow_up {
                         return self.handle_view_action(next_action);
@@ -9325,6 +9308,16 @@ impl AppRuntimeCore {
             self.log
                 .logger()
                 .info(&format!("[TRACE] ViewAction: {action:?}"));
+        }
+        if matches!(
+            action,
+            ViewAction::AssignHotkey { .. }
+                | ViewAction::AssignPredatorKey { .. }
+                | ViewAction::ClearHotkey(_)
+                | ViewAction::ResetHotkeysToDefault
+        ) && self.recording_hotkey.take().is_some()
+        {
+            self.pending_capture_cmd = Some(None);
         }
         match action {
             ViewAction::CloseWindow(WindowSurfaceId::Dashboard) => {
@@ -9553,24 +9546,6 @@ impl AppRuntimeCore {
                 self.overlay.refresh_appearance();
                 self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
             }
-            ViewAction::SetBackdropMode(mode) => {
-                let effective = match mode {
-                    BackdropMode::Solid if is_glass_backdrop_supported() => {
-                        BackdropMode::GlassAcrylic
-                    }
-                    other => other,
-                };
-                self.preferred_backdrop = effective;
-                let mode_str = match effective {
-                    BackdropMode::Solid => "Solid",
-                    BackdropMode::GlassAcrylic => "GlassAcrylic",
-                };
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    cfg.general.backdrop_mode = Some(mode_str.to_owned());
-                });
-                self.refresh_open_contexts();
-                self.sync_open_window_snapshots(WindowSurfaceId::Personalization);
-            }
             ViewAction::SetGlassAccentHex(hex) => {
                 if preysense_config::themes::is_rgb_hex(&hex) {
                     let upper = hex.to_ascii_uppercase();
@@ -9777,11 +9752,6 @@ impl AppRuntimeCore {
                 let cfg = self.store.shared_snapshot();
                 apply_config_to_app_state(&cfg, &mut self.state);
                 self.log.set_debug_enabled(cfg.general.debug_logging);
-                self.preferred_backdrop = if !is_glass_backdrop_supported() {
-                    BackdropMode::Solid
-                } else {
-                    BackdropMode::GlassAcrylic
-                };
                 self.reduced_motion = false;
                 self.pending_gpu_cap = None;
                 self.gpu_cap_rx = None;
@@ -16522,18 +16492,21 @@ mod tests {
     }
 
     #[test]
-    fn acrylic_backdrop_survives_theme_changes_and_restart() {
+    fn glass_follows_the_selected_theme_across_restart() {
         let (mut core, dir) = simulated_test_core("acrylic_backdrop");
         core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Glass));
-        core.handle_view_action(ViewAction::SetBackdropMode(BackdropMode::GlassAcrylic));
-        core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Dusk));
+        core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Graphite));
         core.shutdown();
         drop(core);
 
         let mut core = open_simulated_core(&dir);
-        assert_eq!(core.state.theme, ApplicationTheme::Dusk);
+        assert_eq!(core.state.theme, ApplicationTheme::Graphite);
+        assert!(!core.resolve_theme().is_glass_active);
         core.handle_view_action(ViewAction::SetApplicationTheme(ApplicationTheme::Glass));
-        assert_eq!(core.preferred_backdrop, BackdropMode::GlassAcrylic);
+        assert_eq!(
+            core.resolve_theme().is_glass_active,
+            is_glass_backdrop_supported()
+        );
         core.shutdown();
         let _ = fs::remove_dir_all(dir);
     }
@@ -17584,6 +17557,109 @@ mod tests {
 
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hotkey_predator_capture_from_reset_survives_reload_and_dispatches() {
+        use crate::views::{HotkeysView, NativeView, NativeViewWindow, ViewContext};
+        use preysense_ui::{dpi::DipPoint, theme::ThemeTokens, window::MouseButton};
+
+        let (mut core, dir) = simulated_test_core("predator_capture");
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Hotkeys,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        core.windows.hotkeys = Some(NativeViewWindow::new(HotkeysView::default(), ctx.clone()));
+        core.handle_view_action(ViewAction::ResetHotkeysToDefault);
+        core.take_hotkeys_dirty();
+        let begin = |core: &mut AppRuntimeCore, id: &str, predator: bool| {
+            let actions = core.windows.hotkeys.as_ref().unwrap().with_view_mut(|v| {
+                let frame = v.build_frame(&ctx, 900.0);
+                let rect = frame.find_control(id).unwrap().rect;
+                let pt = DipPoint::new(rect.center_x(), rect.center_y());
+                v.handle_pointer_down(pt, MouseButton::Left, &ctx);
+                v.handle_pointer_up(pt, MouseButton::Left, &ctx)
+            });
+            for action in actions {
+                core.handle_view_action(action);
+            }
+            assert_eq!(core.take_capture_cmd(), Some(Some(predator)));
+        };
+        begin(&mut core, "Hotkeys.Global.Dashboard", false);
+        let global = KeyboardShortcut::captured(b'D' as u32, false, |vk| vk == 0x11);
+        core.handle_tray_event(TrayEvent::ShortcutCaptured(global));
+        assert_eq!(core.take_capture_cmd(), Some(None));
+        assert!(core.take_hotkeys_dirty());
+
+        begin(&mut core, "Hotkeys.Predator.Games", true);
+        core.handle_tray_event(TrayEvent::ShortcutCaptured(KeyboardShortcut {
+            modifiers: 0,
+            virtual_key: 0x1b,
+        }));
+        assert_eq!(core.take_capture_cmd(), Some(None));
+        assert!(!core.take_hotkeys_dirty());
+        begin(&mut core, "Hotkeys.Predator.Games", true);
+        core.handle_tray_event(TrayEvent::ShortcutCaptured(KeyboardShortcut {
+            modifiers: 0,
+            virtual_key: b'R' as u32,
+        }));
+        assert_eq!(core.take_capture_cmd(), Some(None));
+        assert!(core.take_hotkeys_dirty());
+        assert_eq!(
+            core.store.snapshot().hotkeys.predator_keys.overlay,
+            b'G' as u32
+        );
+
+        // Foreground input can reach the window without going through WH_KEYBOARD_LL.
+        begin(&mut core, "Hotkeys.Predator.Games", true);
+        let actions = core.windows.hotkeys.as_ref().unwrap().with_view_mut(|v| {
+            assert!(v.handle_key_down(0xff, &ctx).is_empty());
+            assert!(v.handle_key_down(0x11, &ctx).is_empty());
+            v.handle_key_down(b'K' as u16, &ctx)
+        });
+        for action in actions {
+            core.handle_view_action(action);
+        }
+        assert_eq!(core.take_capture_cmd(), Some(None));
+        assert!(core.recording_hotkey.is_none());
+        assert!(core.take_hotkeys_dirty());
+
+        // A late hook callback must not replace a binding after focus loss.
+        begin(&mut core, "Hotkeys.Predator.Games", true);
+        let cancel = core
+            .windows
+            .hotkeys
+            .as_ref()
+            .unwrap()
+            .with_view_mut(|v| v.on_focus_lost());
+        core.handle_tray_event(TrayEvent::ShortcutCaptured(KeyboardShortcut {
+            modifiers: 0,
+            virtual_key: b'X' as u32,
+        }));
+        core.handle_view_action(cancel.unwrap());
+        assert!(!core.take_hotkeys_dirty());
+        core.store.flush().unwrap();
+        core.shutdown();
+        drop(core);
+        let mut core = open_simulated_core(&dir);
+        let cfg = core.store.snapshot();
+        assert_eq!(
+            cfg.hotkeys.dashboard,
+            SparseField::Value("Ctrl+D".to_owned())
+        );
+        let bindings = predator_bindings_from_config(&cfg);
+        assert_eq!(
+            bindings.find_action(b'G' as u32),
+            Some(HotkeyAction::Overlay)
+        );
+        assert_eq!(bindings.find_action(b'R' as u32), None);
+        let state = crate::hotkey_codes::PredatorShortcutState::new(None);
+        state.transition(0, 0xff, 0x75, true, true, 1, Some(&bindings));
+        let chord = state.transition(0, b'K' as u32, 0x25, false, true, 2, Some(&bindings));
+        assert_eq!(chord.action, Some(HotkeyAction::Games));
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

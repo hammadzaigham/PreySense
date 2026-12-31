@@ -1,5 +1,7 @@
 # Firmware Equivalence Evidence
 
+For [#200](https://github.com/hammadzaigham/PreySense/issues/200), the Quanta, Compal and ENE families share the Windows Fn brightness handler wherever keyboard lighting is supported. Fn+F11 leaves a disabled keyboard off. Fn+F12 can re-enable it even at the saved maximum. The PHN16-71 four-zone test uses a simulated WMI transport and checks the full zone mask, 100% brightness and four red color commands. Physical brightness on the reporter's keyboard remains unverified. Discovery, device ownership and EC, HID and WMI protocols are unchanged.
+
 The Software editor allows different CPU and GPU point counts across the compatibility inventory. Saving retains the original handle temperatures and expands the shorter channel into the paired rows required by the existing controller. Both fans still use the higher thermal demand. The PH16-71 and PH18-71 Discovery/EQS Quiet tables cover all four cooling groups in tests. Native stage tables, factory limits, ROM boost steps and hardware access rules are unchanged.
 
 For issue #184, the PT314-51s wake log showed a successful lighting enable check while Rainbow Typing still failed. Across the compatibility inventory, the shared Windows recovery path now waits for queued lighting work and effect handoffs before reporting success. It retries keyboard registration through the existing tray setup after a transient failure. These are host changes only. EC, USB and WMI protocols are unchanged. Physical sleep and wake reproduction remains pending.

@@ -691,7 +691,7 @@ impl WindowEventHandler for HwViewHandler {
                     dpi.px_to_dip_x(size_px.width).max(0.0),
                     dpi.px_to_dip_y(size_px.height).max(0.0),
                 );
-                let backdrop = state.ctx.backdrop_mode();
+                let backdrop = state.ctx.theme.window_backdrop();
                 let theme_swapped = std::mem::take(&mut state.theme_dirty);
                 if theme_swapped {
                     host.set_theme(
@@ -1206,7 +1206,7 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
             }
             let bg = ctx.theme.window_shell_bg.with_alpha(255);
             let is_light = ctx.theme.is_light;
-            let backdrop = ctx.backdrop_mode();
+            let backdrop = ctx.theme.window_backdrop();
             state.ctx = ctx;
             state.theme_dirty = true;
             (state.reduced_motion, state.visible, (bg, is_light, backdrop))
@@ -1451,7 +1451,7 @@ impl<V: HwViewSurface + 'static> HwViewWindow<V> {
                     (
                         state.ctx.theme.window_shell_bg.with_alpha(255),
                         state.ctx.theme.is_light,
-                        state.ctx.backdrop_mode(),
+                        state.ctx.theme.window_backdrop(),
                     )
                 });
                 let needs_tick = state.prepare_show(Instant::now());
