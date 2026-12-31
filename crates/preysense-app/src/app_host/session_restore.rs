@@ -31,6 +31,7 @@ pub(super) struct RestoreReport {
     cool_boost_supported: Option<bool>,
     prochot_restored: bool,
     prochot_clear_pending: bool,
+    verified_cpu_ratio_changes: Option<usize>,
     failures: Vec<String>,
     skipped: Vec<String>,
     recovered_from: Option<u8>,
@@ -182,6 +183,15 @@ fn format_restore_messages(report: &RestoreReport) -> (Option<String>, Option<St
     let mut info = report
         .recovered_from
         .map(|raw| format!("Session restore ({ctx}) recovered WMI mode 0x{raw:02X} to Balanced"));
+    if let Some(changes) = report.verified_cpu_ratio_changes {
+        let msg = info.get_or_insert_with(|| format!("Session restore ({ctx})"));
+        if report.recovered_from.is_some() {
+            msg.push_str(" and");
+        }
+        msg.push_str(&format!(
+            " verified advanced CPU tuning (P-core ratios changed: {changes})"
+        ));
+    }
     if !report.skipped.is_empty() {
         let msg = info.get_or_insert_with(|| format!("Session restore ({ctx})"));
         msg.push_str(&format!(
@@ -258,6 +268,7 @@ fn restore(
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
     let mut recovered_from = None;
+    let mut verified_cpu_ratio_changes = None;
     let id = std::cell::Cell::new(id);
     let command = |rt: &mut HardwareRuntime, command| {
         let next = id.get().wrapping_add(1);
@@ -280,8 +291,12 @@ fn restore(
                         .into_iter()
                         .map(|(k, v)| (k, v.and_then(|e| e.max_ratio)))
                         .collect();
-                    if let Err(err) = rt.apply_advanced_cpu_tuning(&requests) {
-                        failures.push(format!("advanced CPU tuning ({})", compact_log_reason(&err)));
+                    match rt.apply_advanced_cpu_tuning(&requests) {
+                        Ok(changes) => verified_cpu_ratio_changes = Some(changes),
+                        Err(err) => failures.push(format!(
+                            "advanced CPU tuning ({})",
+                            compact_log_reason(&err)
+                        )),
                     }
                 }
             }
@@ -509,6 +524,7 @@ fn restore(
         cool_boost_supported,
         prochot_restored,
         prochot_clear_pending,
+        verified_cpu_ratio_changes,
         failures,
         skipped,
         recovered_from,
@@ -1003,7 +1019,7 @@ mod tests {
             &mut skipped
         ));
 
-        let report = RestoreReport {
+        let mut report = RestoreReport {
             resume: false,
             saved: true,
             source: PowerSourceKind::Ac,
@@ -1018,6 +1034,7 @@ mod tests {
             cool_boost_supported: None,
             prochot_restored: false,
             prochot_clear_pending: false,
+            verified_cpu_ratio_changes: None,
             failures,
             skipped,
         };
@@ -1031,6 +1048,22 @@ mod tests {
         let info = info.expect("info expected");
         assert!(info.contains("skipped unsupported"));
         assert!(info.contains("LCD overdrive detection (unsupported: not present)"));
+        assert!(!info.contains("advanced CPU tuning"));
+
+        report.skipped.clear();
+        report.failures.clear();
+        for count in [0, 1] {
+            report.verified_cpu_ratio_changes = Some(count);
+            let (warn, info) = format_restore_messages(&report);
+            assert!(warn.is_none());
+            assert!(
+                info.unwrap()
+                    .contains(&format!("P-core ratios changed: {count}"))
+            );
+        }
+        report.recovered_from = Some(0x02);
+        let (_, info) = format_restore_messages(&report);
+        assert!(info.unwrap().contains("to Balanced and verified advanced CPU tuning"));
     }
 
     #[test]
@@ -1196,6 +1229,7 @@ mod tests {
                 cool_boost_supported: Some(true),
                 prochot_restored: false,
                 prochot_clear_pending: true,
+                verified_cpu_ratio_changes: None,
                 failures: Vec::new(),
                 skipped: vec!["CPU thermal limit recovery (no saved factory baseline)".to_owned()],
             },
@@ -1232,6 +1266,7 @@ mod tests {
                 cool_boost_supported: None,
                 prochot_restored: false,
                 prochot_clear_pending: false,
+                verified_cpu_ratio_changes: None,
                 failures: Vec::new(),
                 skipped: Vec::new(),
             },

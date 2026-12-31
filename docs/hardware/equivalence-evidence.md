@@ -117,6 +117,14 @@ Stored factory records on a Predator-signature-qualified ERM4 path are read and 
 - Both models share one write qualification gate. A matching OEM trace or hardware validation must establish state-bit-to-LED mapping, mode and color selectors, applied readback, and restoration before exposing legacy lightbar controls. Independent keyboard and logo transports retain their existing qualification. The PHN16-72 fan analysis in Group 4 is unaffected by the lighting equivalence.
 - PH315-55's supplied driver hash matches the known bundle. The follow-up log contains SCM event 7000 carrying Win32 error 31 and the app log repeats the same failure. Neither supplies a Code Integrity event or the underlying driver load status. Driver-backed tuning remains unavailable on the reported system until that failure is diagnosed.
 
+## Intel OC mailbox access for P-core ratios
+
+Across the Quanta, Compal, ENE and unclassified systems in the compatibility inventory, P-core ratio overrides use the same Windows mutex on qualified Intel hybrid processors. The processor checks for Alder Lake, Raptor Lake, Meteor Lake, Arrow Lake and Panther Lake still govern eligibility. No EC handler, CPU model list, ratio bound or mailbox command changed.
+
+On PHN16S-71 with a Core Ultra 9 275HX, requesting full access to `Global\Access_Intel_OC_Mailbox` failed with `0x80070005`. The C# .NET 10 mutex and the Rust guard requesting only `SYNCHRONIZE | MUTEX_MODIFY_STATE` both acquired and released that lock. A second thread timed out while the guard held it and succeeded after release.
+
+Live startup applied and verified the sole configured override, P-core 7 at 48×. Restarting PreySense verified the same ratio with zero changes. After a Windows reboot, the scheduled startup restored and verified the override again. Other CPU families were checked against the shared code path only.
+
 ## Global CPU thermal limit
 
 - Read masks come from Intel's model-specific MSR layouts and Linux `intel_tcc`. Known six-bit and seven-bit families retain their distinct masks. An unlisted CPU that uses the default read mask remains read-only. Writes also require `MSR_PLATFORM_INFO[30]` and an unlocked target register. The same gating applies across Acer firmware families. [Linux offset implementation](https://github.com/torvalds/linux/blob/master/drivers/thermal/intel/intel_tcc.c) · [Linux programmability check](https://github.com/torvalds/linux/blob/master/drivers/thermal/intel/int340x_thermal/processor_thermal_device.c)

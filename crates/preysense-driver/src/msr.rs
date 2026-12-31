@@ -15,17 +15,18 @@ use std::time::{Duration, Instant};
 
 use preysense_contracts::clock::Clock;
 use preysense_platform::windows::Win32::Foundation::{
-    CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0,
+    CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use preysense_platform::windows::Win32::System::SystemInformation::{
     GROUP_AFFINITY, GetLogicalProcessorInformationEx, RelationProcessorPackage,
     SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
 };
 use preysense_platform::windows::Win32::System::Threading::{
-    ALL_PROCESSOR_GROUPS, CreateMutexW, GetActiveProcessorCount, GetCurrentThread, ReleaseMutex,
-    SetThreadAffinityMask, SetThreadGroupAffinity, WaitForSingleObject,
+    ALL_PROCESSOR_GROUPS, CreateMutexExW, GetActiveProcessorCount, GetCurrentThread,
+    MUTEX_MODIFY_STATE, ReleaseMutex, SYNCHRONIZATION_SYNCHRONIZE, SetThreadAffinityMask,
+    SetThreadGroupAffinity, WaitForSingleObject,
 };
-use preysense_platform::windows::core::PCWSTR;
+use preysense_platform::windows_core::w;
 
 use crate::driver_abi::{AcerPowerModeController, CpuDriverBackend, PhysicalMemoryByteAccess};
 use crate::eram::{AcerErm4Table, AcpiTableProvider};
@@ -2135,13 +2136,14 @@ struct OcMailboxMutexGuard {
 
 impl OcMailboxMutexGuard {
     fn acquire(timeout_ms: u32) -> Result<Self, String> {
-        let name: Vec<u16> = "Global\\Access_Intel_OC_Mailbox\0".encode_utf16().collect();
-        // SAFETY: Null-terminated UTF-16 mutex name; handle is closed in `Drop`.
-        let handle = unsafe { CreateMutexW(None, false, PCWSTR::from_raw(name.as_ptr())) }
-            .map_err(|err| format!("Could not open the Intel OC mailbox mutex: {err}"))?;
-        if handle.is_invalid() {
-            return Err("Could not open the Intel OC mailbox mutex.".to_string());
+        // CreateMutexW requests full control on an existing mutex. Other clients
+        // may only have the rights needed to wait and release it.
+        let access = SYNCHRONIZATION_SYNCHRONIZE | MUTEX_MODIFY_STATE;
+        // SAFETY: Static UTF-16 name, default security, no initial ownership.
+        let handle = unsafe {
+            CreateMutexExW(None, w!("Global\\Access_Intel_OC_Mailbox"), 0, access.0)
         }
+        .map_err(|err| format!("Could not open the Intel OC mailbox mutex: {err}"))?;
         // SAFETY: Valid mutex handle owned by this guard; wait is bounded by `timeout_ms`.
         let wait = unsafe { WaitForSingleObject(handle, timeout_ms) };
         if wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED {
@@ -2150,11 +2152,19 @@ impl OcMailboxMutexGuard {
                 _not_send: PhantomData,
             })
         } else {
+            let reason = if wait == WAIT_TIMEOUT {
+                "The Intel OC mailbox is busy.".to_string()
+            } else {
+                format!(
+                    "Could not wait for the Intel OC mailbox mutex: {}",
+                    std::io::Error::last_os_error()
+                )
+            };
             // SAFETY: Wait did not acquire ownership; close handle without releasing.
             unsafe {
                 let _ = CloseHandle(handle);
             }
-            Err("The Intel OC mailbox is busy.".to_string())
+            Err(reason)
         }
     }
 }
@@ -3256,6 +3266,24 @@ mod tests {
         // Host CPUID leaf 0x16 may succeed; MSR fallback is still valid when discovery returns a clock.
         let discovered = CpuTelemetryReader::discover_reference_clock_mhz(Some(&backend));
         assert!(discovered.is_some_and(|mhz| mhz > 100.0 && mhz < 10_000.0));
+    }
+
+    #[test]
+    #[ignore = "briefly acquires the shared Intel OC mailbox mutex without accessing MSRs"]
+    fn advanced_tuning_shared_mailbox_mutex_excludes_other_threads_and_releases() {
+        let held = OcMailboxMutexGuard::acquire(CpuAdvancedTuning::MUTEX_WAIT_TIMEOUT_MS)
+            .expect("open and acquire the shared mailbox mutex");
+        let blocked = std::thread::spawn(|| OcMailboxMutexGuard::acquire(0).err())
+            .join()
+            .unwrap();
+        assert_eq!(blocked.as_deref(), Some("The Intel OC mailbox is busy."));
+        drop(held);
+        std::thread::spawn(|| {
+            let _guard = OcMailboxMutexGuard::acquire(CpuAdvancedTuning::MUTEX_WAIT_TIMEOUT_MS)
+                .expect("another thread should acquire the released mailbox mutex");
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
