@@ -33,6 +33,7 @@ pub(super) struct RestoreReport {
     prochot_clear_pending: bool,
     failures: Vec<String>,
     skipped: Vec<String>,
+    recovered_from: Option<u8>,
 }
 
 fn exec_apge_get_function(
@@ -178,12 +179,16 @@ fn format_restore_messages(report: &RestoreReport) -> (Option<String>, Option<St
             report.failures.join("; ")
         )
     });
-    let info = (!report.skipped.is_empty()).then(|| {
-        format!(
-            "Session restore ({ctx}) skipped unsupported: {}",
+    let mut info = report
+        .recovered_from
+        .map(|raw| format!("Session restore ({ctx}) recovered WMI mode 0x{raw:02X} to Balanced"));
+    if !report.skipped.is_empty() {
+        let msg = info.get_or_insert_with(|| format!("Session restore ({ctx})"));
+        msg.push_str(&format!(
+            " skipped unsupported: {}",
             report.skipped.join("; ")
-        )
-    });
+        ));
+    }
     (warn, info)
 }
 
@@ -229,6 +234,18 @@ fn confirmed_adapter_for_runtime(
     })
 }
 
+// Allow an asynchronous OEM switch to settle before applying mode-specific settings.
+fn settled_mode(rt: &mut HardwareRuntime, target: PowerMode) -> Option<PowerMode> {
+    std::thread::sleep(MODE_SETTLE);
+    let backend = rt.coordinator_mut().backend_mut();
+    let mut mode = backend.read_power_mode().ok();
+    if mode != Some(target) {
+        std::thread::sleep(MODE_SETTLE);
+        mode = backend.read_power_mode().ok();
+    }
+    mode
+}
+
 fn restore(
     rt: &mut HardwareRuntime,
     cfg: &PreySenseConfigV5,
@@ -240,6 +257,7 @@ fn restore(
 ) -> RestoreReport {
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
+    let mut recovered_from = None;
     let id = std::cell::Cell::new(id);
     let command = |rt: &mut HardwareRuntime, command| {
         let next = id.get().wrapping_add(1);
@@ -285,30 +303,50 @@ fn restore(
     let usb_c_pd_active = usb_c_pd.is_some_and(|(active, _)| active);
     let source = effective_mode_power_source(raw_source, usb_c_pd_active);
     let backend = rt.coordinator_mut().backend_mut();
-    let mut mode_res = backend.read_power_mode();
-    let mut mode = mode_res.as_ref().ok().copied();
+    let mut raw = backend.read_power_mode_byte();
     let mut modes = backend.probe_supported_power_modes();
-    // A provider still starting at logon can miss the first read. Retry discovery
-    // once on the hardware owner before selecting a profile or writing a mode.
-    if saved
-        && game_mode.is_none()
-        && source != PowerSourceKind::Unknown
-        && (mode.is_none() || modes.is_empty())
-    {
+    let supported_mode = |raw: &Result<u8, HardwareBackendError>, modes: &[PowerMode]| {
+        raw.as_ref()
+            .ok()
+            .and_then(|&b| PowerMode::from_wmi_byte(b))
+            .filter(|mode| modes.contains(mode))
+    };
+    let mut mode = supported_mode(&raw, &modes);
+    let mut mode_written = false;
+    // Give the provider one chance to finish starting or switching modes.
+    if source != PowerSourceKind::Unknown && mode.is_none() {
         std::thread::sleep(MODE_SETTLE);
-        mode_res = backend.read_power_mode();
-        mode = mode_res.as_ref().ok().copied();
+        raw = backend.read_power_mode_byte();
         if modes.is_empty() {
             modes = backend.probe_supported_power_modes();
         }
-        if mode.is_none() || modes.is_empty() {
-            let detail = match &mode_res {
-                Err(err) => format!("mode read: {}", compact_log_reason(&err.to_string())),
-                Ok(_) => "supported modes empty".to_owned(),
-            };
-            failures.push(format!(
-                "power mode discovery unavailable after retry ({detail})"
-            ));
+        mode = supported_mode(&raw, &modes);
+        if mode.is_none() {
+            match raw {
+                Err(err) => failures.push(format!(
+                    "power mode discovery unavailable after retry ({})",
+                    compact_log_reason(&err.to_string())
+                )),
+                Ok(byte) => match rt.recover_balanced_mode(raw_source) {
+                    Ok(Some(current)) => mode = Some(current),
+                    Ok(None) => {
+                        mode = settled_mode(rt, PowerMode::Balanced)
+                            .filter(|&actual| actual == PowerMode::Balanced);
+                        if mode.is_some() {
+                            mode_written = true;
+                            recovered_from = Some(byte);
+                        } else {
+                            failures.push(format!(
+                                "WMI mode 0x{byte:02X} recovery to Balanced failed to settle"
+                            ));
+                        }
+                    }
+                    Err(err) => failures.push(format!(
+                        "WMI mode 0x{byte:02X} recovery to Balanced failed ({})",
+                        compact_log_reason(&err.to_string())
+                    )),
+                },
+            }
         }
     }
     rt.coordinator_mut().sync_power_mode(mode);
@@ -316,7 +354,6 @@ fn restore(
         && game_mode.is_some_and(|m| {
             modes.contains(&m) && (!m.requires_ac() || source == PowerSourceKind::Ac)
         });
-    let mut mode_written = false;
     if saved
         && game_mode.is_none()
         && mode.is_some()
@@ -333,15 +370,7 @@ fn restore(
             &mut failures,
             &mut skipped,
         );
-        // Allow Acer EC firmware to finish its async mode transition before reading back
-        // the settled power mode and writing PL1/PL2/Tau.
-        std::thread::sleep(MODE_SETTLE);
-        let backend = rt.coordinator_mut().backend_mut();
-        mode = backend.read_power_mode().ok();
-        if mode != Some(target) {
-            std::thread::sleep(MODE_SETTLE);
-            mode = backend.read_power_mode().ok();
-        }
+        mode = settled_mode(rt, target).filter(|actual| modes.contains(actual));
         if mode != Some(target)
             && matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp)
         {
@@ -482,6 +511,7 @@ fn restore(
         prochot_clear_pending,
         failures,
         skipped,
+        recovered_from,
     }
 }
 
@@ -909,6 +939,7 @@ mod tests {
             usb_c_pd: None,
             mode: Some(PowerMode::Balanced),
             mode_written: false,
+            recovered_from: None,
             modes: PowerMode::ALL.to_vec(),
             active_game: false,
             calibration: None,
@@ -1086,6 +1117,7 @@ mod tests {
                 usb_c_pd: None,
                 mode: Some(PowerMode::Balanced),
                 mode_written: false,
+                recovered_from: None,
                 modes: PowerMode::ALL.to_vec(),
                 active_game: false,
                 calibration: None,
@@ -1121,6 +1153,7 @@ mod tests {
                 usb_c_pd: None,
                 mode: Some(PowerMode::Balanced),
                 mode_written: false,
+                recovered_from: None,
                 modes: PowerMode::ALL.to_vec(),
                 active_game: false,
                 calibration: None,
@@ -1205,5 +1238,240 @@ mod tests {
             HardwareRuntimeFactory::open_with_subsystems(err_config, err_subsystems);
         let err_report = restore(&mut err_rt, &cfg, true, false, None, false, 10);
         assert_eq!(err_report.overdrive, None);
+    }
+
+    #[derive(Default)]
+    struct RecoveryWmi {
+        mode: Option<u8>,
+        mask: u8,
+        first: Option<u8>,
+        retry: Option<u8>,
+        reject: bool,
+        readback: Option<Option<u8>>,
+        writes: Arc<std::sync::Mutex<Vec<u64>>>,
+    }
+
+    impl WmiSession for RecoveryWmi {
+        fn namespace(&self) -> &str {
+            "root\\wmi"
+        }
+        fn get_object(&mut self, _: &str) -> Result<WmiObject, WmiError> {
+            Err(WmiError::NotFound("unused".into()))
+        }
+        fn exec_query(&mut self, _: &str) -> Result<Vec<WmiObject>, WmiError> {
+            Ok(Vec::new())
+        }
+        fn exec_method(
+            &mut self,
+            _: &str,
+            method: &str,
+            inputs: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            let input = inputs.first().and_then(|(_, v)| v.as_u64());
+            let value = match (method, input) {
+                ("GetGamingMiscSetting", Some(0x0a)) => u64::from(self.mask) << 8,
+                ("GetGamingMiscSetting", Some(0x0b)) => {
+                    let byte = self
+                        .first
+                        .take()
+                        .or_else(|| self.retry.take())
+                        .or(self.mode)
+                        .ok_or_else(|| WmiError::NotFound("no readback".into()))?;
+                    u64::from(byte) << 8
+                }
+                ("SetGamingMiscSetting", Some(payload)) if payload & 0xff == 0x0b => {
+                    self.writes.lock().unwrap().push(payload);
+                    if self.reject {
+                        return Err(WmiError::NotFound("write rejected".into()));
+                    }
+                    self.mode = self.readback.unwrap_or(Some((payload >> 8) as u8));
+                    0
+                }
+                _ => return Err(WmiError::NotFound("unsupported".into())),
+            };
+            let mut out = WmiObject::default();
+            out.properties
+                .insert("gmOutput".into(), WmiValue::U64(value));
+            Ok(out)
+        }
+    }
+
+    impl RecoveryWmi {
+        fn new(byte: u8) -> Self {
+            Self {
+                mode: Some(byte),
+                mask: 0x73,
+                ..Self::default()
+            }
+        }
+
+        fn run(
+            self,
+            source: PowerSourceKind,
+            saved: Option<PowerMode>,
+            game: Option<PowerMode>,
+            expected: &[u64],
+        ) -> RestoreReport {
+            let config = HardwareRuntimeConfig::new("Predator Test", Arc::new(SystemClock::new()));
+            let mut subsystems = RuntimeSubsystems::with_providers(
+                Arc::clone(&config.clock),
+                Arc::new(preysense_gpu::power_gate::FakePowerStateProvider::with_power_state(None)),
+                Arc::new(move || source),
+            );
+            let writes = Arc::clone(&self.writes);
+            subsystems.wmi_session = Some(Box::new(self));
+            let (mut rt, _events) =
+                HardwareRuntimeFactory::open_with_subsystems(config, subsystems);
+            rt.coordinator_mut()
+                .sync_power_mode(Some(PowerMode::Balanced));
+            let mut cfg = PreySenseConfigV5::default();
+            if let Some(target) = saved {
+                cfg.session.ac_power_mode = target.to_wmi_byte();
+                cfg.session.battery_power_mode = target.to_wmi_byte();
+            }
+            let report = restore(
+                &mut rt,
+                &cfg,
+                saved.is_some(),
+                game.is_some(),
+                game,
+                false,
+                1,
+            );
+            assert_eq!(*writes.lock().unwrap(), expected);
+            assert_eq!(rt.coordinator().state().power_mode.confirmed, report.mode);
+            report
+        }
+    }
+
+    #[test]
+    fn valid_or_transient_modes_need_no_recovery() {
+        for mode in PowerMode::ALL {
+            let report = RecoveryWmi::new(mode.to_wmi_byte()).run(
+                PowerSourceKind::Ac,
+                Some(mode),
+                None,
+                &[],
+            );
+            assert_eq!(report.mode, Some(mode));
+            assert_eq!(report.recovered_from, None);
+        }
+        let wmi = RecoveryWmi {
+            first: Some(0x02),
+            ..RecoveryWmi::new(0)
+        };
+        assert_eq!(
+            wmi.run(PowerSourceKind::Ac, None, None, &[]).mode,
+            Some(PowerMode::Quiet)
+        );
+    }
+
+    #[test]
+    fn recovery_respects_the_last_pre_write_read() {
+        for mode in [Some(0), None] {
+            let report = RecoveryWmi {
+                first: Some(2),
+                retry: Some(2),
+                mode,
+                ..RecoveryWmi::new(2)
+            }
+            .run(PowerSourceKind::Ac, None, None, &[]);
+            assert_eq!(report.mode, mode.map(|_| PowerMode::Quiet));
+            assert!(!report.mode_written);
+        }
+    }
+
+    #[test]
+    fn unsupported_saved_mode_readback_cannot_select_a_profile() {
+        let report = RecoveryWmi {
+            mask: 0x33,
+            readback: Some(Some(PowerMode::Eco.to_wmi_byte())),
+            ..RecoveryWmi::new(1)
+        }
+        .run(PowerSourceKind::Ac, Some(PowerMode::Turbo), None, &[0x050b]);
+        assert_eq!(report.mode, None);
+    }
+
+    #[test]
+    fn recovery_verifies_balanced_then_obeys_saved_and_game_policies() {
+        use PowerMode::*;
+        use PowerSourceKind::{Ac, Battery};
+        let report = RecoveryWmi::new(2).run(Ac, None, None, &[0x010b]);
+        assert_eq!(report.mode, Some(Balanced));
+        assert!(report.mode_written);
+        assert!(format_restore_messages(&report).1.unwrap().contains("0x02"));
+        let report = RecoveryWmi::new(0xff).run(Ac, Some(Turbo), None, &[0x010b, 0x050b]);
+        assert_eq!(report.mode, Some(Turbo));
+        assert_eq!(report.recovered_from, Some(0xff));
+        let report = RecoveryWmi {
+            mask: 0x43,
+            ..RecoveryWmi::new(5)
+        }
+        .run(Battery, Some(Performance), None, &[0x010b, 0x060b]);
+        assert_eq!(report.mode, Some(Eco));
+        let report = RecoveryWmi::new(2).run(Ac, Some(Quiet), Some(Performance), &[0x010b]);
+        assert!(report.active_game);
+        assert_eq!(report.mode, Some(Balanced));
+    }
+
+    #[test]
+    fn unavailable_source_transport_or_mask_cannot_authorize_recovery() {
+        use PowerSourceKind::{Ac, Unknown};
+        assert_eq!(
+            RecoveryWmi::new(2)
+                .run(Unknown, Some(PowerMode::Turbo), None, &[])
+                .mode,
+            None
+        );
+        for wmi in [
+            RecoveryWmi {
+                mask: 0,
+                ..RecoveryWmi::new(2)
+            },
+            RecoveryWmi {
+                mask: 0x11,
+                ..RecoveryWmi::new(2)
+            },
+            RecoveryWmi {
+                mode: None,
+                ..RecoveryWmi::new(2)
+            },
+        ] {
+            let report = wmi.run(Ac, Some(PowerMode::Turbo), None, &[]);
+            assert_eq!(report.mode, None);
+            assert!(format_restore_messages(&report).0.is_some());
+        }
+    }
+
+    #[test]
+    fn failed_recovery_never_applies_a_saved_mode() {
+        for wmi in [
+            RecoveryWmi {
+                reject: true,
+                ..RecoveryWmi::new(2)
+            },
+            RecoveryWmi {
+                readback: Some(None),
+                ..RecoveryWmi::new(2)
+            },
+            RecoveryWmi {
+                readback: Some(Some(2)),
+                ..RecoveryWmi::new(2)
+            },
+            RecoveryWmi {
+                readback: Some(Some(0)),
+                ..RecoveryWmi::new(2)
+            },
+        ] {
+            let report = wmi.run(PowerSourceKind::Ac, Some(PowerMode::Turbo), None, &[0x010b]);
+            assert_eq!(report.mode, None);
+            assert!(!report.mode_written);
+            assert!(
+                format_restore_messages(&report)
+                    .0
+                    .unwrap()
+                    .contains("recovery to Balanced failed")
+            );
+        }
     }
 }

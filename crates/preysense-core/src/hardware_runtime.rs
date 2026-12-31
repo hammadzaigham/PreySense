@@ -2169,6 +2169,59 @@ impl ProductionHardwareBackend {
         self.query_supported_modes()
     }
 
+    /// A compatibility fallback list is not firmware authorization for automatic recovery.
+    fn firmware_advertises_mode(&self, mode: PowerMode) -> bool {
+        !self.baselines.cached_supported_modes_is_fallback
+            && self
+                .baselines
+                .cached_supported_modes
+                .as_ref()
+                .is_some_and(|m| m.contains(&mode))
+    }
+
+    /// Keep an unknown identifier distinct from a transport or firmware status error.
+    pub fn read_power_mode_byte(&mut self) -> Result<u8, HardwareBackendError> {
+        let output =
+            self.exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)?;
+        Ok((output >> 8) as u8)
+    }
+
+    fn apply_power_mode(&mut self, mode: PowerMode) -> Result<PowerMode, HardwareBackendError> {
+        let payload = WMI_MISC_POWER_MODE | ((mode.to_wmi_byte() as u64) << 8);
+        self.exec_gaming_wmi(wmi_defs::METHOD_SET_MISC_SETTING, payload)?;
+        self.baselines.last_fan_mode = None;
+        self.software_native_auto_applied = false;
+        self.software_last_applied_percent = None;
+        self.software_last_applied_rpm = None;
+        self.software_last_native_recheck_ms = 0;
+        if let Some(wmi) = self.subsystems.direct_ec_wmi_adapter.as_mut() {
+            wmi.invalidate_fan_targets();
+        }
+        // Poll briefly for async Acer EC power-mode transitions so a stale 0 ms
+        // readback does not cache the old mode and turn a successful switch into PartialFailure.
+        let mut actual = match self.read_power_mode() {
+            Ok(actual) => actual,
+            Err(e) => {
+                self.software_power_mode_stale = true;
+                return Err(e);
+            }
+        };
+        if actual != mode && !cfg!(test) {
+            for _ in 0..4 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                if let Ok(polled) = self.read_power_mode() {
+                    actual = polled;
+                    if actual == mode {
+                        break;
+                    }
+                }
+            }
+        }
+        self.baselines.last_power_mode = Some(actual);
+        self.software_power_mode_stale = false;
+        Ok(actual)
+    }
+
     /// Verifies Intel DTT/EPO `.config` segment header and FNV-1a integrity lazily
     /// (zero I/O on startup). Matches the `<HHHHII>` layout in `preysense-driver/src/epo.rs`.
     pub fn verify_epo_config_header(&self) -> Result<bool, String> {
@@ -6448,9 +6501,7 @@ impl HardwareBackend for ProductionHardwareBackend {
     }
 
     fn read_power_mode(&mut self) -> Result<PowerMode, HardwareBackendError> {
-        let output =
-            self.exec_gaming_wmi(wmi_defs::METHOD_GET_MISC_SETTING, WMI_MISC_POWER_MODE)?;
-        let raw = ((output >> 8) & 0xFF) as u8;
+        let raw = self.read_power_mode_byte()?;
         PowerMode::from_wmi_byte(raw).ok_or_else(|| {
             HardwareBackendError::Failed(format!("Unrecognized WMI power mode byte 0x{raw:02X}."))
         })
@@ -6482,39 +6533,7 @@ impl HardwareBackend for ProductionHardwareBackend {
             return Ok(current);
         }
 
-        let payload = WMI_MISC_POWER_MODE | ((mode.to_wmi_byte() as u64) << 8);
-        self.exec_gaming_wmi(wmi_defs::METHOD_SET_MISC_SETTING, payload)?;
-        self.baselines.last_fan_mode = None;
-        self.software_native_auto_applied = false;
-        self.software_last_applied_percent = None;
-        self.software_last_applied_rpm = None;
-        self.software_last_native_recheck_ms = 0;
-        if let Some(wmi) = self.subsystems.direct_ec_wmi_adapter.as_mut() {
-            wmi.invalidate_fan_targets();
-        }
-        // Poll briefly for async Acer EC power-mode transitions so a stale 0 ms
-        // readback does not cache the old mode and turn a successful switch into PartialFailure.
-        let mut actual = match self.read_power_mode() {
-            Ok(actual) => actual,
-            Err(e) => {
-                self.software_power_mode_stale = true;
-                return Err(e);
-            }
-        };
-        if actual != mode && !cfg!(test) {
-            for _ in 0..4 {
-                std::thread::sleep(std::time::Duration::from_millis(60));
-                if let Ok(polled) = self.read_power_mode() {
-                    actual = polled;
-                    if actual == mode {
-                        break;
-                    }
-                }
-            }
-        }
-        self.baselines.last_power_mode = Some(actual);
-        self.software_power_mode_stale = false;
-        Ok(actual)
+        self.apply_power_mode(mode)
     }
 
     fn set_fan_mode(
@@ -8596,6 +8615,47 @@ impl HardwareRuntime {
             .event_tx
             .try_send(HardwareEvent::CommandFinished(res.clone()));
         res
+    }
+
+    /// Startup/resume only, after a bounded discovery retry. Return a mode that
+    /// became valid before the write, or None if Balanced was written and verified.
+    pub fn recover_balanced_mode(
+        &mut self,
+        source: PowerSourceKind,
+    ) -> Result<Option<PowerMode>, HardwareBackendError> {
+        let backend = self.coordinator.backend_mut();
+        if !backend.firmware_advertises_mode(PowerMode::Balanced) {
+            return Err(HardwareBackendError::Unsupported(
+                "Balanced support unconfirmed".into(),
+            ));
+        }
+        // The normal setter only skips a redundant target. Recovery must also
+        // preserve any other valid mode and stop on a failed provider read.
+        let raw = backend.read_power_mode_byte()?;
+        if let Some(current) = PowerMode::from_wmi_byte(raw)
+            && backend.firmware_advertises_mode(current)
+        {
+            return Ok(Some(current));
+        }
+        if source == PowerSourceKind::Unknown || backend.power_source() != source {
+            return Err(HardwareBackendError::TemporarilyUnavailable(
+                "power source changed or unknown".into(),
+            ));
+        }
+        self.coordinator.sync_power_mode(None);
+        self.coordinator.bump_generation();
+        let result = self
+            .coordinator
+            .backend_mut()
+            .apply_power_mode(PowerMode::Balanced);
+        self.sync_coordinator_fan_mode();
+        let actual = result?;
+        if actual != PowerMode::Balanced {
+            return Err(HardwareBackendError::Failed(format!(
+                "requested Balanced, readback returned {actual:?}"
+            )));
+        }
+        Ok(None)
     }
 
     /// Executes any [`HardwareCommand`] envelope end-to-end through the coordinator's

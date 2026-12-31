@@ -35,7 +35,26 @@ GetGamingMiscSetting( 0x0B )  →  status in bits 0..7, mode in bits 8..15
 | Turbo | `0x05` |
 | Eco | `0x06` |
 
-Some firmwares accept Set but refuse Get (or return an unknown mode byte). PreySense caches the last known Quiet/Balanced/Performance/Turbo/Eco value after a successful set or read, and GPU profile apply tolerates a missing readback so wattage / ERM4 apply is not blocked.
+Some firmware accepts mode writes but refuses reads. GPU profile application tolerates a missing readback so wattage and ERM4 settings can still apply.
+
+During startup and resume, PreySense retries mode discovery once after 250 ms if it cannot confirm a supported mode. If WMI still returns an unknown or unsupported identifier, PreySense requests Balanced through `SetGamingMiscSetting(0x010B)`. This requires a known, stable power source and explicit Balanced support in the firmware mask (`0x0A`). PreySense verifies the settled `0x0B` readback before continuing the normal saved-session or game policy. A failed read, missing support, failed write or unconfirmed result leaves the mode unknown and logs a warning. Runtime polling never requests this recovery.
+
+The same WMI checks apply across the [compatibility inventory](compatibility-inventory.json), including Quanta, Compal, ENE and unclassified systems. A fallback list of modes cannot authorize recovery. Existing EC protocols and CPU power-limit management are unchanged. Physical evidence below covers one PHN16S-71.
+
+In PredatorSense 5.2.109, `AcerHardwareService.exe` (`FUN_14000d650`) returns the WMI result and `AcerAgentService.exe` (`FUN_140019dc0` / `FUN_14003c210`) extracts the mode byte. The inspected path showed no special handling for `0x02`, EC lookup or mux-specific recovery. The UI defaults to Balanced and can send the current profile mode during initialization.
+
+The initial PHN16S-71 reading of `0x02` was outside the supported mask `0x73`. Its loaded fan table matched Balanced. Explicit Balanced selection returned `0x01` and MMIO PL2 settled at 140 W. This observation does not establish a universal meaning for `0x02` or identify what caused the initial state. The original capture script truncated the high bytes of ERAM words, so its 26/0 W readings are invalid. The corrected Balanced sample showed EC Requested 90/160 W. The initial EC words were not preserved.
+
+The following readings were captured on a PHN16S-71 with ZBJ-KQ EC 1.08, variant 0 (`0x054E=0x30`), AC power and dGPU-only mode.
+
+| Mode | WMI `0x0B` | `FANM` (`0x0554`) | `LOADED_SLOT` (`0x016F`) | Active Table (`0x0800..`) | `MSR 0x610` PL1/PL2 | `MCHBAR` MMIO PL1/PL2 |
+| :--- | :---: | :---: | :---: | :--- | :---: | :---: |
+| Initial (before set) | `0x02` | `0x02` | `0x02` | `Balanced:v0` | `85 / 140 W` | `65 / 160 W` |
+| Eco | `0x06` | `0x04` | `0x04` | `Quiet:v0, Eco:v0` | `85 / 140 W` | `45 / 50 W` |
+| Quiet | `0x00` | `0x03` | `0x03` | `Quiet:v0, Eco:v0` | `85 / 140 W` | `55 / 140 W` |
+| Balanced | `0x01` | `0x02` | `0x02` | `Balanced:v0` | `85 / 140 W` | `65 / 140 W` |
+| Performance | `0x04` | `0x01` | `0x01` | `Performance:v0` | `85 / 140 W` | `75 / 140 W` |
+| Turbo | `0x05` | `0x00` | `0x00` | `Turbo:v0` | `85 / 140 W` | `85 / 140 W` |
 
 After a successful set, PreySense applies a Windows overlay scheme:
 

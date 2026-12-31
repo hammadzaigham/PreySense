@@ -132,7 +132,9 @@ A full-image scan for `05 4E` across all 128 KB yields **17** occurrences:
 
 #### Site 9: Fan Curve Table Selector — `B1:9023` (`0x11023`)
 
-`B1:9001` maps `XRAM[0x0554]` (`FANM`) to base index `R6` (`0->0`, `1->1`, `4->2`, `5->3`, `3->4`, default `2`). At **`B1:9023`**:
+`B1:9001` uses `XRAM[0x0554]` (`FANM`) to select the base table index `R6`. On PHN16S-71 EC 1.08 the [live mode sweep](hardware_wmi_and_services.md#power-mode) confirmed slots 0 through 4 for Turbo, Performance, Balanced, Quiet and Eco respectively. The WMI identifiers for those modes are `0x05`, `0x04`, `0x01`, `0x00` and `0x06`. The loaded slot agreed with `FANM` in each settled sample. `XRAM[0x0AF0]` stayed at `0x05` throughout.
+
+At **`B1:9023`**:
 - `ESID[0] == 0`: `R7 = R6` (selects **Tables `0..4`**).
 - `ESID[0] == 1`: `R7 = R6 + 5` (selects **Tables `5..9`**).
 
@@ -234,7 +236,7 @@ In `B1:F660..F74E`, when `0x0B4D` is `1` (`0x0B40..0x0B41`), `2` (`0x0B42..0x0B4
   - **Hybrid-Power Step-Down (`B1:9CA8`, `B1:9CC0` -> `B1:8030`):** 10-row × 8-triple `(PL1_W, PL2_W, StepTimer)` table; `ESID[0] == 0` uses Rows `4..7` (`20/24W..15/18W` or `35/42W..15/18W`), `ESID[0] == 1` uses Rows `8..9` (`18/18W -> 16/16W -> 15/15W`).
   - **Battery Over-Discharge Hysteresis (`B1:9D77`):** Triggers `0x013C.5` above `7840 mA` / `8957 mA` (50 samples) and recovers below `7300 mA` (`ESID[0]=0`) or `7200 mA` / `8226 mA` (`ESID[0]=1`).
   - **Power/Load Bargraph (`B1:F6B8`):** Normalizes `XRAM[0x0799]` by `70` (`ESID[0]=0`) or `96` (`ESID[0]=1`).
-  - **Critical CPU/GPU Thermal Trip (`B0:879B..8820`):** Compares `CTMP` (`XRAM[0x0558]`) and `GTMP` (`XRAM[0x0559]`) against thresholds selected by `B0:896D` (`FANM < 2` vs. `FANM >= 2`). For `FANM < 2` (Modes 0/1: Auto/Performance/Turbo), trip = **`115 °C`** (`0x73`) and recovery = **`113 °C`** (`0x71`); for `FANM >= 2` (Modes 2+: Balanced/Quiet), trip = **`103 °C`** (`0x67`) and recovery = **`101 °C`** (`0x65`). Three consecutive trips (`XRAM[0x08CE] >= 3`) assert `XRAM[0x1607].0` and `XRAM[0x01A1].4`. (Not gated by `ESID[0]`.)
+  - **Critical CPU/GPU Thermal Trip (`B0:879B..8820`):** Compares `CTMP` (`XRAM[0x0558]`) and `GTMP` (`XRAM[0x0559]`) against thresholds selected by `B0:896D` (`FANM < 2` vs. `FANM >= 2`). For `FANM < 2` (Modes 0/1: Turbo/Performance), trip = **`115 °C`** (`0x73`) and recovery = **`113 °C`** (`0x71`); for `FANM >= 2` (Modes 2+: Balanced/Quiet/Eco), trip = **`103 °C`** (`0x67`) and recovery = **`101 °C`** (`0x65`). Three consecutive trips (`XRAM[0x08CE] >= 3`) assert `XRAM[0x1607].0` and `XRAM[0x01A1].4`. (Not gated by `ESID[0]`.)
 
 ---
 
