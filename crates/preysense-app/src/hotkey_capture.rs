@@ -19,10 +19,18 @@ pub struct KeyboardShortcut {
 }
 
 impl KeyboardShortcut {
-    pub fn captured(vk: u32, predator_chord: bool, down: impl Fn(i32) -> bool) -> Self {
+    pub fn captured(
+        vk: u32,
+        predator_chord: bool,
+        alt_context: bool,
+        down: impl Fn(i32) -> bool,
+    ) -> Self {
         let mut modifiers = 0;
         if !predator_chord {
-            for (key, flag) in [(0x12, MOD_ALT), (0x11, MOD_CONTROL), (0x10, MOD_SHIFT)] {
+            if alt_context || down(0x12) {
+                modifiers |= MOD_ALT;
+            }
+            for (key, flag) in [(0x11, MOD_CONTROL), (0x10, MOD_SHIFT)] {
                 if down(key) {
                     modifiers |= flag;
                 }
@@ -273,9 +281,13 @@ mod tests {
     fn hotkey_capture_uses_modifiers_only_for_global_shortcuts() {
         let key = b'K' as u32;
         let down = |vk| matches!(vk, 0x11 | 0x12 | 0x5c);
-        let global = KeyboardShortcut::captured(key, false, down);
+        let global = KeyboardShortcut::captured(key, false, false, down);
         assert_eq!(global.format_display(), "Win+Ctrl+Alt+K");
-        assert_eq!(KeyboardShortcut::captured(key, true, down).modifiers, 0);
+        assert_eq!(KeyboardShortcut::captured(key, true, true, down).modifiers, 0);
+        let alt_p = KeyboardShortcut::captured(0x50, false, true, |_| false);
+        assert_eq!(alt_p, KeyboardShortcut::parse("Alt+P").unwrap());
+        let mixed = KeyboardShortcut::captured(0x50, false, true, |vk| matches!(vk, 0x10 | 0x11));
+        assert_eq!(mixed, KeyboardShortcut::parse("Ctrl+Alt+Shift+P").unwrap());
     }
 
     #[test]

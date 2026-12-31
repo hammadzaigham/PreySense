@@ -761,6 +761,9 @@ pub trait NativeView: Send + 'static {
     fn handle_key_down(&mut self, _vk: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
         Vec::new()
     }
+    fn handle_alt_key_down(&mut self, _vk: u16) -> Option<ViewAction> {
+        None
+    }
     fn handle_text_char(&mut self, _ch: char, _ctx: &ViewContext) -> Vec<ViewAction> {
         Vec::new()
     }
@@ -1081,6 +1084,18 @@ impl SharedViewState<dyn NativeView> {
 }
 
 impl WindowEventHandler for NativeViewHandler {
+    fn on_alt_key_down(&mut self, host: &mut WindowHost, vk: u16) -> bool {
+        let Ok(mut state) = self.shared.try_lock() else {
+            return false;
+        };
+        if !state.transition.is_exiting && let Some(action) = state.view.handle_alt_key_down(vk) {
+            state.actions.push(action);
+            invalidate_all(host.hwnd());
+            return true;
+        }
+        false
+    }
+
     fn on_event(&mut self, host: &mut WindowHost, event: WindowEvent) {
         let Ok(mut guard) = self.shared.lock() else {
             return;
@@ -2721,6 +2736,52 @@ mod tests {
         assert!(!state.visible);
         assert!(!state.transition.is_exiting);
         assert!(state.motion.is_idle());
+    }
+
+    #[test]
+    fn hotkey_alt_p_reaches_foreground_recording_without_a_hook() {
+        use crate::views::HotkeysView;
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
+            SendMessageW, WM_SYSKEYDOWN,
+        };
+
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Hotkeys,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        let mut win = NativeViewWindow::new(HotkeysView::default(), ctx.clone());
+        win.hwnd = create_window(
+            WindowConfig::default(),
+            RendererBackendMode::Software,
+            Box::new(NativeViewHandler {
+                shared: win.shared.clone(),
+            }),
+        );
+        let hwnd = win.hwnd().unwrap();
+        let send = |vk, flags| {
+            // SAFETY: Send a key message only to the hidden test window on this thread.
+            unsafe { SendMessageW(hwnd, WM_SYSKEYDOWN, Some(WPARAM(vk)), Some(LPARAM(flags))) };
+        };
+        send(0x50, 1 << 29);
+        assert!(win.drain_actions().is_empty());
+        win.with_view_mut(|view| {
+            let frame = view.build_frame(&ctx, 900.0);
+            let rect = frame.find_control("Hotkeys.Global.Dashboard").unwrap().rect;
+            let pt = DipPoint::new(rect.center_x(), rect.center_y());
+            view.handle_pointer_down(pt, MouseButton::Left, &ctx);
+            view.handle_pointer_up(pt, MouseButton::Left, &ctx);
+            assert!(view.is_recording());
+        });
+        send(0x79, 0); // F10 without Alt also uses WM_SYSKEYDOWN.
+        assert!(win.with_view(|view| view.is_recording()));
+        send(0x50, 1 << 29);
+        assert!(matches!(
+            win.drain_actions().as_slice(),
+            [ViewAction::AssignHotkey { action: HotkeyAction::Dashboard, shortcut }]
+                if shortcut.virtual_key == 0x50 && shortcut.modifiers & crate::hotkey_capture::MOD_ALT != 0
+        ));
+        win.close();
     }
 
     #[test]

@@ -118,6 +118,7 @@ struct RecordingTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HotkeyStatusBanner {
+    Unavailable,
     PredatorChordSwapped,
     PredatorKeyUnsupported,
     InvalidCombination,
@@ -130,6 +131,7 @@ enum HotkeyStatusBanner {
 impl HotkeyStatusBanner {
     fn format(&self, locale: Locale) -> String {
         match self {
+            Self::Unavailable => preysense_i18n::get(locale, StringKey::Hotkey_Unavailable).to_string(),
             Self::PredatorChordSwapped => {
                 preysense_i18n::get(locale, StringKey::Hotkey_Predator_Chord_Swapped).to_string()
             }
@@ -270,6 +272,22 @@ impl HotkeysView {
         self.recording.is_some()
     }
 
+    fn capture_foreground_key(&mut self, key: u16, alt_context: bool) -> Option<ViewAction> {
+        let target = self.recording?;
+        let vk = u32::from(key);
+        if !KeyboardShortcut::is_supported_key(vk) {
+            return None;
+        }
+        let shortcut = KeyboardShortcut::captured(vk, target.predator_chord, alt_context, |key| {
+            // SAFETY: Read the modifier state associated with this window message.
+            unsafe { GetKeyState(key) < 0 }
+        });
+        Some(
+            self.apply_captured_key(target.action, target.predator_chord, shortcut)
+                .unwrap_or(ViewAction::CancelHotkeyCapture),
+        )
+    }
+
     pub(crate) fn is_recording_for(&self, action: HotkeyAction, predator_chord: bool) -> bool {
         self.recording
             == Some(RecordingTarget {
@@ -303,6 +321,10 @@ impl HotkeysView {
         self.banner_kind = Some(kind);
         self.last_auto_banner = Some(text.clone());
         self.snapshot.status_banner = Some(text);
+    }
+
+    pub(crate) fn show_shortcut_unavailable(&mut self) {
+        self.set_banner_kind(HotkeyStatusBanner::Unavailable);
     }
 
     fn clear_banner(&mut self) {
@@ -1060,20 +1082,11 @@ impl NativeView for HotkeysView {
     }
 
     fn handle_key_down(&mut self, key: u16, _ctx: &ViewContext) -> Vec<ViewAction> {
-        let Some(target) = self.recording else {
-            return Vec::new();
-        };
-        let vk = u32::from(key);
-        if !KeyboardShortcut::is_supported_key(vk) {
-            return Vec::new();
-        }
-        // Windows can deliver foreground keys without invoking the low-level hook.
-        let shortcut = KeyboardShortcut::captured(vk, target.predator_chord, |key| {
-            // SAFETY: Read the modifier state associated with this window message.
-            unsafe { GetKeyState(key) < 0 }
-        });
-        let action = self.apply_captured_key(target.action, target.predator_chord, shortcut);
-        vec![action.unwrap_or(ViewAction::CancelHotkeyCapture)]
+        self.capture_foreground_key(key, false).into_iter().collect()
+    }
+
+    fn handle_alt_key_down(&mut self, key: u16) -> Option<ViewAction> {
+        self.capture_foreground_key(key, true)
     }
 
     fn poll_pending(&mut self, now: Instant) -> Vec<ViewAction> {

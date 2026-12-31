@@ -67,7 +67,7 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_PRINT, WM_PRINTCLIENT,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
-    WM_THEMECHANGED, WM_TIMER,
+    WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
     WM_WINDOWPOSCHANGING, WNDCLASSEXW, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
@@ -654,6 +654,11 @@ pub enum MouseButton {
 /// Trait implemented by PreySense window controllers.
 pub trait WindowEventHandler {
     fn on_event(&mut self, host: &mut WindowHost, event: WindowEvent);
+
+    /// Only shortcut recorders should consume Alt combinations. Otherwise let Windows handle them.
+    fn on_alt_key_down(&mut self, _host: &mut WindowHost, _vk: u16) -> bool {
+        false
+    }
 
     /// Reports the active text caret/input rectangle (DIPs) for IMM32/TSF IME
     /// composition & candidate window positioning.
@@ -2334,6 +2339,13 @@ unsafe fn dispatch_native_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         delta_notches: notches,
                     },
                 );
+                LRESULT(0)
+            }
+            // Bit 29 distinguishes Alt combinations from F10 and other system key messages.
+            WM_SYSKEYDOWN
+                if lparam.0 & (1 << 29) != 0
+                    && thunk.handler.on_alt_key_down(&mut thunk.host, wparam.0 as u16) =>
+            {
                 LRESULT(0)
             }
             WM_KEYDOWN => {

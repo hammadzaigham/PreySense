@@ -48,8 +48,9 @@ use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{
     DEV_BROADCAST_DEVICEINTERFACE_W, DEV_BROADCAST_HDR, DEVICE_NOTIFY_WINDOW_HANDLE,
     DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
     GetCursorPos, GetIconInfo, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HDEVNOTIFY, HHOOK,
-    HICON, HWND_MESSAGE, ICONINFO, IDI_APPLICATION, IMAGE_ICON, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
-    LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadIconW, LoadImageW, MENUITEMINFOW, MF_SEPARATOR,
+    HICON, HWND_MESSAGE, ICONINFO, IDI_APPLICATION, IMAGE_ICON, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
+    LLKHF_EXTENDED, LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadIconW, LoadImageW, MENUITEMINFOW,
+    MF_SEPARATOR,
     MF_STRING, MIIM_BITMAP, MSG, MSGFLT_ALLOW, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMECRITICAL,
     PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PeekMessageW, PostMessageW, PostThreadMessageW,
     RegisterClassExW, RegisterDeviceNotificationW, RegisterWindowMessageW, SM_CXSMICON,
@@ -88,6 +89,8 @@ pub const WM_TRAY_WAKE: u32 = 0x8000 + 0x0055;
 
 const TRAY_HOST_CLASS_NAME: &str = "PreySense.TrayHostWindow";
 const HOTKEY_ID_BASE: i32 = 0x5053;
+// Reserve a second ID per action so a replacement can be registered before releasing the old key.
+const HOTKEY_ALTERNATE: i32 = 0x20;
 const EVENT_MODIFY_STATE_MASK: u32 = 0x0002;
 const KBD_FLAG_EXTENDED: u32 = 0x01;
 const KBD_FLAG_INJECTED: u32 = 0x10;
@@ -565,8 +568,18 @@ impl GlobalHotkeyRegistry {
             .map(|(a, _, _)| *a)
     }
 
-    fn hotkey_id(action: HotkeyAction) -> i32 {
-        HOTKEY_ID_BASE + action.hotkey_id_offset()
+    fn next_id(&self, action: HotkeyAction) -> i32 {
+        let base = HOTKEY_ID_BASE + action.hotkey_id_offset();
+        if self.action_for_id(base).is_some() {
+            base + HOTKEY_ALTERNATE
+        } else {
+            base
+        }
+    }
+
+    fn decode_id(id: i32) -> Option<HotkeyAction> {
+        let offset = id.checked_sub(HOTKEY_ID_BASE)?;
+        HotkeyAction::from_hotkey_id_offset(offset & !HOTKEY_ALTERNATE)
     }
 
     fn to_win32_mods(modifiers: u32) -> HOT_KEY_MODIFIERS {
@@ -603,9 +616,6 @@ impl GlobalHotkeyRegistry {
             return false;
         }
 
-        let prev_target = self.shortcut_for(action);
-        let prev_owner = conflict_owner.and_then(|o| self.shortcut_for(o));
-
         let Some(next) = shortcut else {
             self.unregister_action(action);
             return true;
@@ -614,15 +624,17 @@ impl GlobalHotkeyRegistry {
             return false;
         }
 
-        // Unregister previous bindings temporarily to avoid self-conflict.
-        self.unregister_action(action);
-        if let Some(owner) = conflict_owner
-            && owner != action
-        {
+        if self.shortcut_for(action) == Some(next) {
+            return true;
+        }
+        let displaced = conflict_owner.filter(|&owner| {
+            owner != action && self.shortcut_for(owner) == Some(next)
+        });
+        if let Some(owner) = displaced {
             self.unregister_action(owner);
         }
 
-        let id = Self::hotkey_id(action);
+        let id = self.next_id(action);
         // SAFETY: Valid HWND and hotkey ID; `RegisterHotKey` binds system-wide shortcut.
         let ok = unsafe {
             RegisterHotKey(
@@ -634,42 +646,25 @@ impl GlobalHotkeyRegistry {
             .is_ok()
         };
         if ok {
+            self.unregister_action(action);
             self.entries.push((action, id, next));
             return true;
         }
 
-        // Rollback both previous bindings on failure.
-        if let Some(prev) = prev_target {
-            let pid = Self::hotkey_id(action);
-            // SAFETY: Restores previous target shortcut after conflict failure.
-            if unsafe {
-                RegisterHotKey(
-                    Some(hwnd),
-                    pid,
-                    Self::to_win32_mods(prev.modifiers),
-                    prev.virtual_key,
-                )
-                .is_ok()
-            } {
-                self.entries.push((action, pid, prev));
-            }
-        }
-        if let Some(owner) = conflict_owner
-            && owner != action
-            && let Some(prev) = prev_owner
-        {
-            let oid = Self::hotkey_id(owner);
+        // Only explicit swaps temporarily displace another action.
+        if let Some(owner) = displaced {
+            let oid = self.next_id(owner);
             // SAFETY: Restores displaced owner's shortcut after conflict failure.
             if unsafe {
                 RegisterHotKey(
                     Some(hwnd),
                     oid,
-                    Self::to_win32_mods(prev.modifiers),
-                    prev.virtual_key,
+                    Self::to_win32_mods(next.modifiers),
+                    next.virtual_key,
                 )
                 .is_ok()
             } {
-                self.entries.push((owner, oid, prev));
+                self.entries.push((owner, oid, next));
             }
         }
         false
@@ -876,7 +871,8 @@ impl HookSharedState {
             .shortcuts
             .transition(0, vk, scan, extended, down, now, Some(&bindings));
         if let Some(predator_chord) = decision.capture_predator {
-            let shortcut = KeyboardShortcut::captured(vk, predator_chord, |key| {
+            let alt = flags & LLKHF_ALTDOWN.0 != 0;
+            let shortcut = KeyboardShortcut::captured(vk, predator_chord, alt, |key| {
                 // SAFETY: Read-only query of modifier state on the hook thread.
                 unsafe { GetAsyncKeyState(key) < 0 }
             });
@@ -1635,7 +1631,7 @@ unsafe fn dispatch_tray_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         preysense_platform::windows::Win32::UI::WindowsAndMessaging::WM_HOTKEY => {
             let id = wparam.0 as i32;
-            if let Some(a) = HotkeyAction::from_hotkey_id_offset(id - HOTKEY_ID_BASE) {
+            if let Some(a) = GlobalHotkeyRegistry::decode_id(id) {
                 let _ = thunk.tx.try_send(TrayEvent::GlobalHotkey(a));
             }
             LRESULT(0)
@@ -1993,6 +1989,44 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "temporarily registers Ctrl+P and Alt+P on the interactive desktop"]
+    fn hotkey_win32_alt_p_replacement_preserves_ctrl_p_on_conflict_and_dispatches() {
+        use preysense_platform::windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_HOTKEY};
+
+        let mut host = TrayHost::create(TrayHostConfig::default()).unwrap();
+        let mut other = GlobalHotkeyRegistry::new(
+            host.system_events.as_ref().unwrap().window_hwnd().unwrap(),
+        );
+        let action = HotkeyAction::Dashboard;
+        let ctrl = KeyboardShortcut::parse("Ctrl+P").unwrap();
+        let alt = KeyboardShortcut::parse("Alt+P").unwrap();
+        assert!(host.hotkeys.try_set(action, Some(ctrl), None));
+        assert!(other.try_set(HotkeyAction::Games, Some(alt), None));
+        assert!(!host.hotkeys.try_set(action, Some(alt), None));
+        assert_eq!(host.hotkeys.shortcut_for(action), Some(ctrl));
+        assert!(!other.try_set(HotkeyAction::Overlay, Some(ctrl), None));
+        other.unregister_all();
+        for key in [alt, ctrl] {
+            assert!(host.hotkeys.try_set(action, Some(key), None));
+            let &[(owner, id, registered)] = host.hotkeys.entries.as_slice() else {
+                panic!("expected a single registration");
+            };
+            assert_eq!((owner, registered), (action, key));
+            let payload = (key.virtual_key << 16) | key.modifiers;
+            // SAFETY: Dispatch to our own tray window without injecting physical input.
+            unsafe {
+                SendMessageW(
+                    host.hwnd(),
+                    WM_HOTKEY,
+                    Some(WPARAM(id as usize)),
+                    Some(LPARAM(payload as isize)),
+                )
+            };
+            assert!(host.drain_events().contains(&TrayEvent::GlobalHotkey(action)));
+        }
+    }
+
+    #[test]
     fn tray_host_initializes_with_zero_graphics_resources() {
         let host = TrayHost::create(TrayHostConfig {
             tooltip: "PreySense Test".to_string(),
@@ -2296,6 +2330,21 @@ mod tests {
         assert!(actions.iter().all(|evt| hook.suppress_during_capture(evt)));
         hook.shortcuts.set_capture(None);
         assert!(actions.iter().all(|evt| !hook.suppress_during_capture(evt)));
+    }
+
+    #[test]
+    fn hotkey_alt_p_uses_the_alt_context_of_the_recorded_press() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        let hook =
+            HookSharedState::new_with_deduplicator(tx, PredatorShortcutBindings::default(), None);
+        hook.shortcuts.set_capture(Some(false));
+        assert!(!hook.process_key(0xa4, 0x38, 0, true));
+        assert!(hook.process_key(0x50, 0x19, 0x20, true));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(TrayEvent::ShortcutCaptured(key))
+                if key.virtual_key == 0x50 && key.modifiers & CAP_ALT != 0
+        ));
     }
 
     #[test]

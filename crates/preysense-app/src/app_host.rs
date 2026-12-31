@@ -20,8 +20,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use preysense_config::schema::{
     AccentColorMode, ConfigurationStore, CoverLightingConfig,
     DeviceLightingConfig, GameProfile as ConfigGameProfile,
-    GameStorePlatform as ConfigGameStorePlatform, KeyboardLightingConfig, ModeKeyBehaviorConfig,
-    ModeTuningProfile, OverlayOrientation as ConfigOverlayOrientation,
+    GameStorePlatform as ConfigGameStorePlatform, HotkeyPreferences, KeyboardLightingConfig,
+    ModeKeyBehaviorConfig, ModeTuningProfile, OverlayOrientation as ConfigOverlayOrientation,
     OverlayPreferences as ConfigOverlayPreferences, OverlaySlot as ConfigOverlaySlot,
     SoftwareFanResponseMode, SparseField, SparseOverride, V4NativeEcStage, V4SoftwareCoolingPoint,
     WindowsPowerMode, pack_native_stages, pack_software_curve, unpack_native_stages,
@@ -117,7 +117,7 @@ use crate::services::gpu_worker::{
 };
 use crate::services::hid_arrival_watcher::HidDeviceArrivalWatcher;
 use crate::services::hid_mode_key_loop::HidModeKeyLoop;
-use crate::services::hotkey_host::HotkeyHostSync;
+use crate::services::hotkey_host::{HotkeyBackend, HotkeyHostSync};
 use crate::services::http_client::ParsedHttpsUrl;
 use crate::services::keyboard_activity::KeyboardActivityMonitor;
 use crate::services::lighting_host::{LightingHost, LightingHostCommand};
@@ -2031,7 +2031,8 @@ pub struct AppRuntimeCore {
     tray_appearance_dirty: bool,
     recording_hotkey: Option<(HotkeyAction, bool)>,
     pending_capture_cmd: Option<Option<bool>>,
-    registered_hotkeys: std::collections::HashSet<HotkeyAction>,
+    hotkey_sync: HotkeyHostSync,
+    pending_hotkey: Option<(HotkeyAction, KeyboardShortcut)>,
     update_flow: update_flow::UpdateFlow,
     lighting_restore: lighting_restore::LightingRestoreState,
     cached_lighting_doc: Option<CachedLightingDoc>,
@@ -2339,7 +2340,8 @@ impl AppRuntimeCore {
             tray_appearance_dirty: false,
             recording_hotkey: None,
             pending_capture_cmd: None,
-            registered_hotkeys: std::collections::HashSet::new(),
+            hotkey_sync: HotkeyHostSync::default(),
+            pending_hotkey: None,
             update_flow: Default::default(),
             lighting_restore: Default::default(),
             cached_lighting_doc: None,
@@ -2984,8 +2986,57 @@ impl AppRuntimeCore {
         self.pending_capture_cmd.take()
     }
 
-    pub fn set_registered_hotkeys(&mut self, actions: impl IntoIterator<Item = HotkeyAction>) {
-        self.registered_hotkeys = actions.into_iter().collect();
+    fn assign_shortcut(prefs: &mut HotkeyPreferences, action: HotkeyAction, key: KeyboardShortcut) {
+        let field = match action {
+            HotkeyAction::Dashboard => &mut prefs.dashboard,
+            HotkeyAction::Games => &mut prefs.games,
+            HotkeyAction::Overlay => &mut prefs.overlay,
+            HotkeyAction::Eco => &mut prefs.eco,
+            HotkeyAction::Quiet => &mut prefs.quiet,
+            HotkeyAction::Balanced => &mut prefs.balanced,
+            HotkeyAction::Performance => &mut prefs.performance,
+            HotkeyAction::Turbo => &mut prefs.turbo,
+            HotkeyAction::ModeKey => &mut prefs.mode_key,
+            HotkeyAction::LightingBrightness { .. } => return,
+        };
+        *field = SparseField::Value(key.format_display());
+    }
+
+    fn sync_global_hotkeys(&mut self, backend: &mut dyn HotkeyBackend) {
+        let mut prefs = self.store.shared_snapshot().hotkeys.clone();
+        let pending = self.pending_hotkey.take();
+        if let Some((action, key)) = pending {
+            Self::assign_shortcut(&mut prefs, action, key);
+        }
+        let report = self.hotkey_sync.sync_from_preferences(&prefs, backend);
+        for err in report.errors {
+            self.log
+                .logger()
+                .warn(&format!("Global hotkey registration issue: {err}"));
+        }
+        // A rejected replacement can leave the same action registered under its old key.
+        let mut rejected = false;
+        if let Some((action, key)) = pending {
+            rejected = self.hotkey_sync.shortcut_for(action) != Some(key);
+            if !rejected
+                && let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    Self::assign_shortcut(&mut cfg.hotkeys, action, key);
+                })
+            {
+                self.log
+                    .logger()
+                    .warn(&format!("Could not save global hotkey: {err}"));
+                self.hotkey_sync
+                    .sync_from_preferences(&self.store.shared_snapshot().hotkeys, backend);
+                rejected = true;
+            }
+        }
+        self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+        if rejected && let Some(win) = self.windows.hotkeys.as_ref() {
+            win.with_view_mut(|view| view.show_shortcut_unavailable());
+            win.sync_height_to_content();
+            win.invalidate();
+        }
     }
 
     fn lighting_target_to_device(target: LightingBrightnessTarget) -> Option<LightingTargetDevice> {
@@ -8116,7 +8167,7 @@ impl AppRuntimeCore {
                                 global_shortcut: shortcut,
                                 registered: self.simulate_mode
                                     || shortcut.is_none()
-                                    || self.registered_hotkeys.contains(&action),
+                                    || self.hotkey_sync.shortcut_for(action) == shortcut,
                                 can_edit: true,
                             }
                         })
@@ -9763,6 +9814,7 @@ impl AppRuntimeCore {
                 self.policy_write_gen
                     .store(self.session_policy_gen, Ordering::Release);
                 self.locale = parse_locale(&cfg.general.language);
+                self.pending_hotkey = None;
                 self.hotkeys_dirty = true;
                 self.built_in_watcher_dirty = true;
                 self.sync_game_watcher_lifecycle();
@@ -9809,6 +9861,9 @@ impl AppRuntimeCore {
                 self.pending_capture_cmd = Some(None);
             }
             ViewAction::ClearHotkey(action) => {
+                if self.pending_hotkey.is_some_and(|(target, _)| target == action) {
+                    self.pending_hotkey = None;
+                }
                 let _ = self
                     .store
                     .mark_dirty_update(Instant::now(), |cfg| match action {
@@ -9842,25 +9897,15 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
             }
             ViewAction::AssignHotkey { action, shortcut } => {
-                let formatted = shortcut.format_display();
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                    let field = match action {
-                        HotkeyAction::Dashboard => &mut cfg.hotkeys.dashboard,
-                        HotkeyAction::Games => &mut cfg.hotkeys.games,
-                        HotkeyAction::Overlay => &mut cfg.hotkeys.overlay,
-                        HotkeyAction::Eco => &mut cfg.hotkeys.eco,
-                        HotkeyAction::Quiet => &mut cfg.hotkeys.quiet,
-                        HotkeyAction::Balanced => &mut cfg.hotkeys.balanced,
-                        HotkeyAction::Performance => &mut cfg.hotkeys.performance,
-                        HotkeyAction::Turbo => &mut cfg.hotkeys.turbo,
-                        HotkeyAction::ModeKey => &mut cfg.hotkeys.mode_key,
-                        HotkeyAction::LightingBrightness { .. } => return,
-                    };
-                    *field = SparseField::Value(formatted);
-                    cfg.hotkeys.normalize();
-                });
+                if self.simulate_mode {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        Self::assign_shortcut(&mut cfg.hotkeys, action, shortcut);
+                    });
+                    self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+                } else {
+                    self.pending_hotkey = Some((action, shortcut));
+                }
                 self.hotkeys_dirty = true;
-                self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
             }
             ViewAction::AssignPredatorKey {
                 action,
@@ -9894,6 +9939,7 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
             }
             ViewAction::ResetHotkeysToDefault => {
+                self.pending_hotkey = None;
                 self.mode_key_previous_mode = None;
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     cfg.hotkeys = Default::default();
@@ -13250,7 +13296,6 @@ pub fn run_native_app_with_options(
         core.shutdown();
         return 1;
     };
-    let mut hotkey_sync = HotkeyHostSync::default();
     let mut hid_loop: Option<HidModeKeyLoop> = None;
     let mut turbo_watcher_ref: Option<Arc<TurboKeyWatcher>> = None;
     if options.simulate.is_none() {
@@ -13274,14 +13319,7 @@ pub fn run_native_app_with_options(
         let handler = core.sync_built_in_keyboard_watcher(tray.keyboard_hook());
         tray.set_raw_input_handler(handler);
         let _ = core.take_built_in_watcher_dirty();
-        let report = hotkey_sync
-            .sync_from_preferences(&core.store.shared_snapshot().hotkeys, tray.hotkeys_mut());
-        core.set_registered_hotkeys(report.registered.iter().copied());
-        for err in report.errors {
-            core.log
-                .logger()
-                .warn(&format!("Global hotkey registration issue: {err}"));
-        }
+        core.sync_global_hotkeys(tray.hotkeys_mut());
         let coordinator = Arc::clone(crate::tray_host::shared_hotkey_coordinator());
         let turbo_watcher = Arc::new(TurboKeyWatcher::new(Arc::clone(&coordinator)));
         let wake_hwnd = tray.wake_handle_raw();
@@ -13627,19 +13665,7 @@ pub fn run_native_app_with_options(
             if let Some(hook) = tray.keyboard_hook() {
                 hook.update_bindings(predator_bindings_from_config(&cfg_snap));
             }
-            let report = hotkey_sync.sync_from_preferences(&cfg_snap.hotkeys, tray.hotkeys_mut());
-            core.set_registered_hotkeys(
-                HOTKEY_ROW_ORDER
-                    .iter()
-                    .map(|&(action, _)| action)
-                    .filter(|&a| hotkey_sync.shortcut_for(a).is_some()),
-            );
-            for err in report.errors {
-                core.log
-                    .logger()
-                    .warn(&format!("Global hotkey update issue: {err}"));
-            }
-            core.sync_open_window_snapshots(WindowSurfaceId::Hotkeys);
+            core.sync_global_hotkeys(tray.hotkeys_mut());
         }
         if quit {
             continue;
@@ -13663,7 +13689,7 @@ pub fn run_native_app_with_options(
     // restoration, watcher teardown, and config flushing complete.
     core.windows.close_all();
     core.overlay.shutdown();
-    hotkey_sync.unregister_all(tray.hotkeys_mut());
+    core.hotkey_sync.unregister_all(tray.hotkeys_mut());
     if let Some(watcher) = turbo_watcher_ref.take() {
         watcher.stop();
     }
@@ -17560,6 +17586,64 @@ mod tests {
     }
 
     #[test]
+    fn hotkey_alt_p_is_saved_only_after_windows_accepts_it() {
+        use crate::views::{HotkeysView, NativeViewWindow, ViewContext};
+        use preysense_ui::theme::ThemeTokens;
+
+        struct Backend(bool);
+        impl HotkeyBackend for Backend {
+            fn try_set(
+                &mut self,
+                _: HotkeyAction,
+                _: KeyboardShortcut,
+                _: Option<HotkeyAction>,
+            ) -> bool {
+                self.0
+            }
+            fn unregister_action(&mut self, _: HotkeyAction) {}
+        }
+
+        let (mut core, dir) = simulated_test_core("alt_p");
+        let ctx = ViewContext::new(
+            WindowSurfaceId::Hotkeys,
+            ThemeTokens::default(),
+            Locale::EnUs,
+        );
+        core.windows.hotkeys = Some(NativeViewWindow::new(HotkeysView::default(), ctx));
+        let action = HotkeyAction::Dashboard;
+        let ctrl = KeyboardShortcut::parse("Ctrl+P").unwrap();
+        let alt = KeyboardShortcut::parse("Alt+P").unwrap();
+        core.pending_hotkey = Some((action, ctrl));
+        core.sync_global_hotkeys(&mut Backend(true));
+        core.pending_hotkey = Some((action, alt));
+        core.sync_global_hotkeys(&mut Backend(false));
+        assert_eq!(core.hotkey_sync.shortcut_for(action), Some(ctrl));
+        assert_eq!(
+            core.store.snapshot().hotkeys.dashboard,
+            SparseField::Value("Ctrl+P".into())
+        );
+        core.windows.hotkeys.as_ref().unwrap().with_view(|view| {
+            assert_eq!(view.snapshot.rows[0].global_shortcut, Some(ctrl));
+            assert!(view.snapshot.status_banner.is_some());
+        });
+        core.pending_hotkey = Some((action, alt));
+        core.sync_global_hotkeys(&mut Backend(true));
+        assert_eq!(core.hotkey_sync.shortcut_for(action), Some(alt));
+        core.windows.hotkeys.as_ref().unwrap().with_view(|view| {
+            assert_eq!(view.snapshot.rows[0].global_shortcut, Some(alt));
+            assert!(view.snapshot.status_banner.is_none());
+        });
+        core.store.flush().unwrap();
+        core.shutdown();
+        drop(core);
+        let mut core = open_simulated_core(&dir);
+        core.sync_global_hotkeys(&mut Backend(true));
+        assert_eq!(core.hotkey_sync.shortcut_for(action), Some(alt));
+        core.shutdown();
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn hotkey_predator_capture_from_reset_survives_reload_and_dispatches() {
         use crate::views::{HotkeysView, NativeView, NativeViewWindow, ViewContext};
         use preysense_ui::{dpi::DipPoint, theme::ThemeTokens, window::MouseButton};
@@ -17587,7 +17671,7 @@ mod tests {
             assert_eq!(core.take_capture_cmd(), Some(Some(predator)));
         };
         begin(&mut core, "Hotkeys.Global.Dashboard", false);
-        let global = KeyboardShortcut::captured(b'D' as u32, false, |vk| vk == 0x11);
+        let global = KeyboardShortcut::captured(b'D' as u32, false, false, |vk| vk == 0x11);
         core.handle_tray_event(TrayEvent::ShortcutCaptured(global));
         assert_eq!(core.take_capture_cmd(), Some(None));
         assert!(core.take_hotkeys_dirty());
