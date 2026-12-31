@@ -3229,4 +3229,7 @@ Max 35 MB, moins de 32-bit de couleur</value>
   <data name="Overlay_Studio_Palette" xml:space="preserve">
     <value>Palette Studio</value>
   </data>
+  <data name="Diag_ActivePerformanceMode" xml:space="preserve">
+    <value>Mode de performances actif</value>
+  </data>
 </root>

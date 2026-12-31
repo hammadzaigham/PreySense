@@ -1,5 +1,5 @@
 //! `DiagnosticsWindow` collapsible section state matching `DESIGN.md`:
-//! - `SystemInformation` expanded by default; all other 6 collapsed.
+//! - `SystemInformation` expanded by default; all other 7 collapsed.
 //! - `InitializationFailures` auto-expands when failures exist.
 //! - Expansion state is preserved across refreshes.
 
@@ -7,6 +7,7 @@
 pub enum DiagnosticsSection {
     SystemInformation,
     CpuAndPowerLimits,
+    FactoryModeLimits,
     GpuAndDisplay,
     FansAndThermal,
     BatteryAndAcAdapter,
@@ -18,6 +19,7 @@ pub enum DiagnosticsSection {
 pub struct DiagnosticsExpansionState {
     pub system_information: bool,
     pub cpu_and_power_limits: bool,
+    pub factory_mode_limits: bool,
     pub gpu_and_display: bool,
     pub fans_and_thermal: bool,
     pub battery_and_ac_adapter: bool,
@@ -36,6 +38,7 @@ impl DiagnosticsExpansionState {
         Self {
             system_information: true,
             cpu_and_power_limits: false,
+            factory_mode_limits: false,
             gpu_and_display: false,
             fans_and_thermal: false,
             battery_and_ac_adapter: false,
@@ -48,6 +51,7 @@ impl DiagnosticsExpansionState {
         match section {
             DiagnosticsSection::SystemInformation => self.system_information,
             DiagnosticsSection::CpuAndPowerLimits => self.cpu_and_power_limits,
+            DiagnosticsSection::FactoryModeLimits => self.factory_mode_limits,
             DiagnosticsSection::GpuAndDisplay => self.gpu_and_display,
             DiagnosticsSection::FansAndThermal => self.fans_and_thermal,
             DiagnosticsSection::BatteryAndAcAdapter => self.battery_and_ac_adapter,
@@ -60,6 +64,7 @@ impl DiagnosticsExpansionState {
         match section {
             DiagnosticsSection::SystemInformation => self.system_information = expanded,
             DiagnosticsSection::CpuAndPowerLimits => self.cpu_and_power_limits = expanded,
+            DiagnosticsSection::FactoryModeLimits => self.factory_mode_limits = expanded,
             DiagnosticsSection::GpuAndDisplay => self.gpu_and_display = expanded,
             DiagnosticsSection::FansAndThermal => self.fans_and_thermal = expanded,
             DiagnosticsSection::BatteryAndAcAdapter => self.battery_and_ac_adapter = expanded,

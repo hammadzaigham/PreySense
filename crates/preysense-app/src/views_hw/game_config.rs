@@ -102,6 +102,7 @@ enum Target {
     BoostMode,
     BoostItem(usize),
     Limits,
+    Thermal,
     Policy,
     Slider(usize),
     Gpu,
@@ -172,10 +173,13 @@ struct Layout {
     boost_dropdown: DipRect,
     limits: DipRect,
     limits_open: bool,
+    thermal: DipRect,
+    thermal_open: bool,
+    thermal_slider: DipRect,
     policy: DipRect,
     /// Revealed height of the P/E rows below `policy`.
     policy_body: f32,
-    tracks: [DipRect; 6],
+    tracks: [DipRect; 7],
     tau: DipRect,
     gpu: DipRect,
     gpu_slider: DipRect,
@@ -184,10 +188,12 @@ struct Layout {
 }
 
 const PERF_LIMITS_BODY_H: f32 = 168.0;
+const PERF_THERMAL_BODY_H: f32 = 58.0;
 const PERF_BOOST_BODY_H: f32 = 44.0;
 const PERF_GPU_BODY_H: f32 = 58.0;
 const TAU_SLIDER: usize = 4;
 const GPU_SLIDER: usize = 5;
+const THERMAL_SLIDER: usize = 6;
 
 fn launch_detection_label_width(row_width: f32) -> f32 {
     ((row_width - 12.0) * 0.30).clamp(140.0, 172.0)
@@ -204,6 +210,8 @@ impl Layout {
         windows_open: bool,
         boost_open: bool,
         limits_open: bool,
+        thermal_supported: bool,
+        thermal_open: bool,
         gpu_open: bool,
         fan_override_open: bool,
     ) -> Self {
@@ -326,7 +334,22 @@ impl Layout {
         let pl2 = DipRect::new(x, pl1.bottom() + 24.0, w, 28.0);
         let tau = DipRect::new(x, pl2.bottom() + 24.0, w, 28.0);
         let limits_extra = if limits_open { PERF_LIMITS_BODY_H } else { 0.0 };
-        let policy = DipRect::new(x, limits.bottom() + limits_extra + 12.0, w, 28.0);
+        let thermal = if thermal_supported {
+            DipRect::new(x, limits.bottom() + limits_extra + 12.0, w, 28.0)
+        } else {
+            DipRect::ZERO
+        };
+        let thermal_slider = if thermal_supported && thermal_open {
+            DipRect::new(x, thermal.bottom() + 30.0, w, 28.0)
+        } else {
+            DipRect::ZERO
+        };
+        let thermal_extra = if thermal_supported {
+            12.0 + 28.0 + if thermal_open { PERF_THERMAL_BODY_H } else { 0.0 }
+        } else {
+            0.0
+        };
+        let policy = DipRect::new(x, limits.bottom() + limits_extra + thermal_extra + 12.0, w, 28.0);
         let p_core = DipRect::new(x, policy.bottom() + 30.0, w, 28.0);
         let e_core = DipRect::new(x, p_core.bottom() + 24.0, w, 28.0);
         let perf_cpu_h = (policy.bottom() + policy_body + pad) - cpu_top;
@@ -380,9 +403,12 @@ impl Layout {
             boost_dropdown,
             limits,
             limits_open,
+            thermal,
+            thermal_open: thermal_supported && thermal_open,
+            thermal_slider,
             policy,
             policy_body,
-            tracks: [pl1, pl2, p_core, e_core, tau, gpu_slider],
+            tracks: [pl1, pl2, p_core, e_core, tau, gpu_slider, thermal_slider],
             tau,
             gpu,
             gpu_slider,
@@ -452,7 +478,15 @@ pub struct GameConfigView {
     pub pl1_row: CpuPowerLimitSliderRow,
     pub pl2_row: CpuPowerLimitSliderRow,
     pub tau_slider: SettingSliderRow,
+    tau_stops: Vec<u32>,
+    factory_tau: [Option<u32>; 5],
+    factory_pl: [(Option<i32>, Option<i32>); 5],
     pub gpu_slider: SettingSliderRow,
+    pub thermal_limit_supported: bool,
+    pub thermal_limit_editor: crate::tuning_view_state::CpuThermalLimitEditor,
+    pub thermal_limit_tj_max_celsius: Option<i32>,
+    pub thermal_limit_prochot_celsius: Option<i32>,
+    pub thermal_slider: SettingSliderRow,
     pub p_core_max_freq: CpuFrequencySliderRow,
     pub e_core_max_freq: CpuFrequencySliderRow,
     frequency_baselines: [FrequencyBaseline; 2],
@@ -597,6 +631,13 @@ impl GameConfigView {
         gpu_slider.step_increment = 1.0;
         gpu_slider.unit = "W".to_string();
         gpu_slider.automation_id = "GameConfiguration.SliderGpuPowerLimit".to_string();
+        let mut thermal_slider = SettingSliderRow::new("PROCHOT", 70.0, 105.0, 95.0);
+        thermal_slider.small_change = 1.0;
+        thermal_slider.large_change = 5.0;
+        thermal_slider.drag_snap_step = 1.0;
+        thermal_slider.step_increment = 1.0;
+        thermal_slider.unit = "°C".to_string();
+        thermal_slider.automation_id = "GameConfiguration.SliderThermalLimit".to_string();
         let mut view = Self {
             title_bar,
             game_id: id,
@@ -618,7 +659,28 @@ impl GameConfigView {
             pl1_row,
             pl2_row,
             tau_slider,
+            tau_stops: preysense_driver::msr::TAU_SLIDER_STEPS
+                .iter()
+                .map(|&s| s.max(0) as u32)
+                .collect(),
+            factory_tau: [None; 5],
+            factory_pl: [(None, None); 5],
             gpu_slider,
+            thermal_limit_supported: false,
+            thermal_limit_editor: crate::tuning_view_state::CpuThermalLimitEditor::new(
+                crate::tuning_view_state::CpuThermalLimitStatus {
+                    can_write: false,
+                    enabled: false,
+                    tj_max_celsius: None,
+                    factory_celsius: None,
+                    target_celsius: None,
+                    minimum_celsius: 70,
+                    requires_reset: false,
+                },
+            ),
+            thermal_limit_tj_max_celsius: None,
+            thermal_limit_prochot_celsius: None,
+            thermal_slider,
             p_core_max_freq,
             e_core_max_freq,
             frequency_baselines: [FrequencyBaseline::default(); 2],
@@ -790,6 +852,8 @@ impl GameConfigView {
             cpu_pl1_watts: None,
             cpu_pl2_watts: None,
             cpu_tau_seconds: None,
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: None,
             gpu_power_limit_watts: None,
             fan_mode_override: None,
             apply_cpu_processor_policy: false,
@@ -904,11 +968,102 @@ impl GameConfigView {
             self.editor.draft.cpu_pl2_watts.map(|w| w as u32),
         ];
         self.last_tau = self.editor.draft.cpu_tau_seconds.filter(|&t| t > 0);
+        let th_target = self
+            .editor
+            .draft
+            .cpu_thermal_limit_celsius
+            .unwrap_or_else(|| self.thermal_limit_editor.ui_state().draft_target_c);
+        self.thermal_slider.set_value_from_code(
+            f64::from(th_target).clamp(self.thermal_slider.min, self.thermal_slider.max),
+        );
         self.active_tab = GameConfigTab::General;
         self.dismiss_popups();
         self.scroll_y = 0.0;
         self.focus(None);
+        self.sync_tau_slider();
         self.refresh_frequency_rows();
+    }
+
+    pub fn set_factory_pl(&mut self, defaults: [(Option<i32>, Option<i32>); 5]) {
+        self.factory_pl = defaults;
+    }
+
+    fn effective_pl_display(&self, is_pl2: bool) -> (Option<u32>, f64, String) {
+        let mode_idx = power_mode_to_index(self.editor.draft.power_mode);
+        let mode_ov = self.mode_overrides[mode_idx];
+        let (row, mode_val, factory_val) = if is_pl2 {
+            (
+                &self.pl2_row,
+                mode_ov.pl2.filter(|_| mode_ov.limits),
+                self.factory_pl[mode_idx].1,
+            )
+        } else {
+            (
+                &self.pl1_row,
+                mode_ov.pl1.filter(|_| mode_ov.limits),
+                self.factory_pl[mode_idx].0,
+            )
+        };
+        if let Some(w) = row.watts {
+            return (Some(w), row.slider.draft_value, format!("{w} W"));
+        }
+        if let Some(mw) = mode_val {
+            let v = f64::from(mw.clamp(
+                CpuPowerLimitSliderRow::MIN_WATTS,
+                CpuPowerLimitSliderRow::MAX_WATTS,
+            ));
+            return (Some(mw), v, format!("{mw} W"));
+        }
+        if let Some(fw) = factory_val {
+            let v = f64::from(fw.clamp(
+                CpuPowerLimitSliderRow::MIN_WATTS as i32,
+                CpuPowerLimitSliderRow::MAX_WATTS as i32,
+            ));
+            return (u32::try_from(fw).ok(), v, format!("{fw} W"));
+        }
+        (None, row.slider.draft_value, preysense_i18n::EM_DASH.to_string())
+    }
+
+    pub fn set_factory_tau(&mut self, defaults: [Option<u32>; 5]) {
+        if self.factory_tau == defaults {
+            return;
+        }
+        self.factory_tau = defaults;
+        if !self.tau_slider.debounce.is_drag_active() {
+            self.sync_tau_slider();
+        }
+    }
+
+    fn effective_tau_seconds(&self) -> Option<u32> {
+        let mode_idx = power_mode_to_index(self.editor.draft.power_mode);
+        let mode_ov = self.mode_overrides[mode_idx];
+        self.editor
+            .draft
+            .cpu_tau_seconds
+            .filter(|&v| v > 0)
+            .map(|v| v as u32)
+            .or_else(|| mode_ov.tau.filter(|&s| s > 0 && mode_ov.limits))
+            .or_else(|| self.factory_tau[mode_idx].filter(|&s| s > 0))
+    }
+
+    fn sync_tau_slider(&mut self) {
+        let max = preysense_driver::msr::INFINITE_TAU_SLIDER_VALUE as u32;
+        let mode_idx = power_mode_to_index(self.editor.draft.power_mode);
+        let factory = self.factory_tau[mode_idx].filter(|&s| s <= max);
+        let selected = self.effective_tau_seconds().filter(|&s| s <= max);
+        self.tau_stops.clear();
+        self.tau_stops
+            .extend(preysense_driver::msr::TAU_SLIDER_STEPS.iter().map(|&s| s.max(0) as u32));
+        for seconds in [factory, selected].into_iter().flatten() {
+            if let Err(idx) = self.tau_stops.binary_search(&seconds) {
+                self.tau_stops.insert(idx, seconds);
+            }
+        }
+        self.tau_slider.max = self.tau_stops.len().saturating_sub(1) as f64;
+        let index = self
+            .tau_stops
+            .partition_point(|&s| s < selected.unwrap_or(0));
+        self.tau_slider.set_value_from_code(index as f64);
     }
 
     pub fn launch_detection_reveal_progress(&self) -> f32 {
@@ -1024,6 +1179,40 @@ impl GameConfigView {
         }
     }
 
+    pub fn set_thermal_limit_status(
+        &mut self,
+        mut status: crate::tuning_view_state::CpuThermalLimitStatus,
+        effective_prochot_celsius: Option<i32>,
+    ) {
+        self.thermal_limit_supported =
+            status.tj_max_celsius.is_some() || effective_prochot_celsius.is_some();
+        self.thermal_limit_tj_max_celsius = status.tj_max_celsius;
+        self.thermal_limit_prochot_celsius = effective_prochot_celsius
+            .or(status.target_celsius)
+            .or(status.factory_celsius);
+        if let Some(tj_max) = status.tj_max_celsius {
+            let min_c = status.minimum_celsius.min(tj_max);
+            self.thermal_slider.min = f64::from(min_c);
+            self.thermal_slider.max = f64::from(tj_max);
+        }
+        status.enabled = self.editor.draft.apply_cpu_thermal_limit;
+        status.target_celsius = self
+            .editor
+            .draft
+            .cpu_thermal_limit_celsius
+            .or(status.factory_celsius)
+            .or(self.thermal_limit_prochot_celsius);
+        self.thermal_limit_editor.apply_status(status);
+        let target = self
+            .editor
+            .draft
+            .cpu_thermal_limit_celsius
+            .unwrap_or_else(|| self.thermal_limit_editor.ui_state().draft_target_c);
+        self.thermal_slider.set_value_from_code(
+            f64::from(target).clamp(self.thermal_slider.min, self.thermal_slider.max),
+        );
+    }
+
     fn layout(&self, bounds: DipRect) -> Layout {
         Layout::new(
             bounds,
@@ -1034,6 +1223,8 @@ impl GameConfigView {
             self.editor.draft.windows_power_mode_override.is_some(),
             self.editor.draft.cpu_boost_override.is_some(),
             self.cpu_limits_open,
+            self.thermal_limit_supported,
+            self.editor.draft.apply_cpu_thermal_limit,
             self.editor.draft.gpu_power_limit_watts.is_some(),
             self.editor.draft.fan_mode_override.is_some(),
         )
@@ -1093,6 +1284,7 @@ impl GameConfigView {
                 if let Some(i) = l.tracks.iter().enumerate().position(|(i, r)| {
                     let visible = match i {
                         0 | 1 | TAU_SLIDER => l.limits_open,
+                        THERMAL_SLIDER => l.thermal_open && self.thermal_limit_editor.can_set(),
                         GPU_SLIDER => self.editor.draft.gpu_power_limit_watts.is_some(),
                         _ => self.frequency_enabled(i - P_CORE_SLIDER) && l.policy_clip().contains(pt),
                     };
@@ -1116,6 +1308,7 @@ impl GameConfigView {
                     (l.boost, Target::Boost),
                     (l.boost_dropdown, Target::BoostMode),
                     (l.limits, Target::Limits),
+                    (l.thermal, Target::Thermal),
                     (l.policy, Target::Policy),
                     (l.gpu, Target::Gpu),
                     (l.fan_toggle, Target::FanOverride),
@@ -1173,15 +1366,31 @@ impl GameConfigView {
         if i == TAU_SLIDER {
             self.tau_slider.state.pressed = !commit;
             let idx = self.tau_slider.drag_to_x(track, x, Instant::now()).round() as usize;
-            let steps = preysense_driver::msr::TAU_SLIDER_STEPS;
-            let clamped = idx.min(steps.len().saturating_sub(1));
+            let clamped = idx.min(self.tau_stops.len().saturating_sub(1));
             self.tau_slider.draft_value = clamped as f64;
             if commit {
                 let _ = self.tau_slider.end_drag();
                 self.tau_slider.set_value_from_code(clamped as f64);
-                let tau_val = (steps[clamped] > 0).then_some(steps[clamped]);
+                let sec = self.tau_stops.get(clamped).copied().unwrap_or(0);
+                let tau_val = (sec > 0).then_some(sec as i32);
                 self.last_tau = tau_val;
                 self.editor.draft.cpu_tau_seconds = tau_val;
+            }
+            return;
+        }
+        if i == THERMAL_SLIDER {
+            self.thermal_slider.state.pressed = !commit;
+            let c = self
+                .thermal_slider
+                .drag_to_x(track, x, Instant::now())
+                .round()
+                .clamp(self.thermal_slider.min, self.thermal_slider.max) as i32;
+            self.thermal_slider.draft_value = f64::from(c);
+            self.thermal_limit_editor.set_target_draft(c);
+            if commit {
+                let _ = self.thermal_slider.end_drag();
+                self.thermal_slider.set_value_from_code(f64::from(c));
+                self.editor.draft.cpu_thermal_limit_celsius = Some(c);
             }
             return;
         }
@@ -1272,6 +1481,7 @@ impl GameConfigView {
                     .trigger_popup_open(0x3700, false, Instant::now());
                 if let Some(&mode) = self.available_modes.get(i) {
                     draft.power_mode = mode;
+                    self.sync_tau_slider();
                     self.refresh_frequency_rows();
                 }
             }
@@ -1334,10 +1544,23 @@ impl GameConfigView {
                     self.pl2_row.set_watts(pl2);
                     draft.cpu_tau_seconds = tau;
                 }
-                let tau_idx = tau_index_for_seconds(draft.cpu_tau_seconds);
-                self.tau_slider.set_value_from_code(tau_idx as f64);
                 draft.cpu_pl1_watts = self.pl1_row.watts.map(|w| w as i32);
                 draft.cpu_pl2_watts = self.pl2_row.watts.map(|w| w as i32);
+                self.sync_tau_slider();
+            }
+            Target::Thermal => {
+                if self.thermal_limit_supported && self.thermal_limit_editor.can_set() {
+                    draft.apply_cpu_thermal_limit = !draft.apply_cpu_thermal_limit;
+                    if draft.apply_cpu_thermal_limit && draft.cpu_thermal_limit_celsius.is_none() {
+                        let c = self
+                            .thermal_slider
+                            .draft_value
+                            .round()
+                            .clamp(self.thermal_slider.min, self.thermal_slider.max)
+                            as i32;
+                        draft.cpu_thermal_limit_celsius = Some(c);
+                    }
+                }
             }
             Target::Gpu => {
                 if let Some(v) = draft.gpu_power_limit_watts.take() {
@@ -1429,12 +1652,23 @@ impl GameConfigView {
                 } else {
                     0.0
                 };
+                let thermal_extra = if self.thermal_limit_supported {
+                    12.0 + 28.0
+                        + if self.editor.draft.apply_cpu_thermal_limit {
+                            PERF_THERMAL_BODY_H
+                        } else {
+                            0.0
+                        }
+                } else {
+                    0.0
+                };
                 let cpu_card_h = pad * 2.0
                     + 28.0
                     + boost_extra
                     + 12.0
                     + 28.0
                     + limits_extra
+                    + thermal_extra
                     + 12.0
                     + 28.0
                     + self.policy_body_height();
@@ -1489,6 +1723,11 @@ impl GameConfigView {
                 self.editor.draft.cpu_boost_override.is_some(),
             ),
             (0x4604, Target::Limits, self.cpu_limits_open),
+            (
+                0x460a,
+                Target::Thermal,
+                self.editor.draft.apply_cpu_thermal_limit,
+            ),
             (
                 0x4605,
                 Target::Policy,
@@ -1764,6 +2003,9 @@ impl HwViewSurface for GameConfigView {
             }
             Some(Target::Slider(TAU_SLIDER)) => {
                 self.tau_slider.cancel_drag();
+            }
+            Some(Target::Slider(THERMAL_SLIDER)) => {
+                self.thermal_slider.cancel_drag();
             }
             Some(Target::Slider(GPU_SLIDER)) => {
                 self.gpu_slider.cancel_drag();
@@ -2245,6 +2487,45 @@ impl HwViewSurface for GameConfigView {
             None,
             None,
         );
+        let thermal_open = tuning && l.thermal_open && self.thermal_limit_editor.can_set();
+        if self.thermal_limit_supported {
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1844,
+                "GameConfiguration.OverrideCpuThermalLimitSwitch",
+                ctx.tr(StringKey::CPU_Thermal_Limit_Title),
+                UiaControlKind::CheckBox,
+                body(l.thermal, tuning),
+                tuning && self.thermal_limit_editor.can_set(),
+                None,
+                Some(self.editor.draft.apply_cpu_thermal_limit),
+                None,
+                None,
+            );
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1845,
+                &self.thermal_slider.automation_id,
+                ctx.tr(StringKey::CPU_Thermal_Limit_Title),
+                UiaControlKind::Slider,
+                body(l.thermal_slider, thermal_open),
+                thermal_open,
+                Some(format!("{} °C", self.thermal_slider.draft_value.round() as i32)),
+                None,
+                Some(UiaRangeState {
+                    value: self.thermal_slider.draft_value,
+                    min: self.thermal_slider.min,
+                    max: self.thermal_slider.max,
+                    small_change: self.thermal_slider.small_change,
+                    large_change: self.thermal_slider.large_change,
+                }),
+                None,
+            );
+        }
         let limits_open = tuning && self.cpu_limits_open;
         let gpu_open = tuning && self.editor.draft.gpu_power_limit_watts.is_some();
         for (node_id, slider, track, enabled) in [
@@ -2775,32 +3056,45 @@ impl HwViewSurface for GameConfigView {
                         let mut pl1 = self.pl1_row.slider.clone();
                         pl1.state.hovered = self.hover == Some(Target::Slider(0));
                         pl1.title = ctx.tr(StringKey::Sustained_Long_Power_PL1).to_string();
-                        pl1.draw(
+                        let (_, pl1_val, pl1_text) = self.effective_pl_display(false);
+                        if self.pl1_row.watts.is_none() && !pl1.debounce.is_drag_active() {
+                            pl1.set_value_from_code(pl1_val);
+                        }
+                        super::tuning_settings::draw_index_slider(
                             canvas,
+                            ctx,
+                            &pl1,
                             DipRect::new(x, l.tracks[0].y - 20.0, rw, 20.0),
                             l.tracks[0],
-                            theme,
-                            loc,
+                            &pl1_text,
                         )?;
 
                         let mut pl2 = self.pl2_row.slider.clone();
                         pl2.state.hovered = self.hover == Some(Target::Slider(1));
                         pl2.title = ctx.tr(StringKey::Burst_Peak_Power_PL2).to_string();
-                        pl2.draw(
+                        let (_, pl2_val, pl2_text) = self.effective_pl_display(true);
+                        if self.pl2_row.watts.is_none() && !pl2.debounce.is_drag_active() {
+                            pl2.set_value_from_code(pl2_val);
+                        }
+                        super::tuning_settings::draw_index_slider(
                             canvas,
+                            ctx,
+                            &pl2,
                             DipRect::new(x, l.tracks[1].y - 20.0, rw, 20.0),
                             l.tracks[1],
-                            theme,
-                            loc,
+                            &pl2_text,
                         )?;
 
                         let mut tau_sl = self.tau_slider.clone();
                         tau_sl.title = ctx.tr(StringKey::Turbo_Time_Limit_Tau).to_string();
-                        let steps = preysense_driver::msr::TAU_SLIDER_STEPS;
                         let tau_idx = (tau_sl.draft_value.round() as usize)
-                            .min(steps.len().saturating_sub(1));
-                        let tau_sec = steps[tau_idx].max(0) as u32;
-                        let tau_label = super::mode_settings::format_tau(tau_sec, ctx);
+                            .min(self.tau_stops.len().saturating_sub(1));
+                        let tau_sec = self.tau_stops.get(tau_idx).copied().unwrap_or(0);
+                        let tau_label = if tau_sec == 0 && !self.tau_slider.debounce.is_drag_active() {
+                            ctx.tr(StringKey::Off).to_owned()
+                        } else {
+                            super::mode_settings::format_tau(tau_sec, ctx)
+                        };
                         tau_sl.state.hovered = self.hover == Some(Target::Slider(TAU_SLIDER));
                         super::tuning_settings::draw_index_slider(
                             canvas,
@@ -2810,6 +3104,106 @@ impl HwViewSurface for GameConfigView {
                             l.tau,
                             &tau_label,
                         )?;
+                    }
+
+                    if self.thermal_limit_supported {
+                        draw_separator(canvas, x, l.thermal.y - 6.0, rw, theme)?;
+                        let row = l.thermal;
+                        let sw_w = SpacingTokens::SWITCH_WIDTH;
+                        let badge_fmt = TextFormatKey::new(
+                            TypographyTokens::FONT_FAMILY,
+                            TypographyTokens::FONT_SIZE_CAPTION,
+                            TextWeight::SemiBold,
+                            loc,
+                        )
+                        .with_tabular(true)
+                        .with_ellipsis(true)
+                        .with_align(TextAlign::Center, VerticalAlign::Center);
+                        let tj_str = self
+                            .thermal_limit_tj_max_celsius
+                            .map(|c| format!("{c} °C"))
+                            .unwrap_or_else(|| preysense_i18n::EM_DASH.to_string());
+                        let cur_text = preysense_i18n::format_key(
+                            ctx.locale,
+                            StringKey::CPU_Thermal_Limit_Tj_Max_0,
+                            &[&tj_str],
+                        );
+                        let cur_w = canvas
+                            .text_cache_mut()
+                            .measure_text(&cur_text, &badge_fmt, 160.0, 20.0, None)?
+                            .width
+                            .ceil()
+                            .clamp(48.0, 148.0)
+                            + 12.0;
+                        let sw_left = row.right() - sw_w;
+                        let cur_pill = DipRect::new(
+                            sw_left - 8.0 - cur_w,
+                            row.center_y() - 10.0,
+                            cur_w,
+                            20.0,
+                        );
+                        let title_right = cur_pill.x - 8.0;
+                        let can_set = self.thermal_limit_editor.can_set();
+                        let fg = if can_set {
+                            theme.text_primary
+                        } else {
+                            theme.text_muted
+                        };
+                        SettingSwitchRow::draw_leading_icon_and_title(
+                            canvas,
+                            row,
+                            Some("Lucide.Thermometer"),
+                            ctx.tr(StringKey::CPU_Thermal_Limit_Title),
+                            title_right,
+                            fg,
+                            theme,
+                            loc,
+                            true,
+                        )?;
+                        canvas.fill_rounded_rect(
+                            cur_pill,
+                            RadiiTokens::TELEMETRY_PILL,
+                            theme.elevated_card_bg,
+                        )?;
+                        canvas.draw_text(
+                            &cur_text,
+                            cur_pill,
+                            &badge_fmt,
+                            theme.text_primary,
+                            None,
+                        )?;
+                        let mut th_state = self.state(Target::Thermal);
+                        th_state.disabled = !can_set;
+                        RectangularSwitch {
+                            checked: self.editor.draft.apply_cpu_thermal_limit,
+                            on_text: None,
+                            off_text: None,
+                            state: th_state,
+                            automation_id: "GameConfiguration.OverrideCpuThermalLimitSwitch"
+                                .to_string(),
+                        }
+                        .draw_with_motion(
+                            canvas,
+                            DipRect::new(sw_left, row.y, sw_w, row.height),
+                            theme,
+                            loc,
+                            &self.popup_motion,
+                            0x460a,
+                        )?;
+                        if l.thermal_open {
+                            let mut th_sl = self.thermal_slider.clone();
+                            th_sl.title = String::new();
+                            th_sl.state.hovered =
+                                self.hover == Some(Target::Slider(THERMAL_SLIDER));
+                            th_sl.state.disabled = !can_set;
+                            th_sl.draw(
+                                canvas,
+                                DipRect::new(x, l.thermal_slider.y - 20.0, rw, 20.0),
+                                l.thermal_slider,
+                                theme,
+                                loc,
+                            )?;
+                        }
                     }
 
                     draw_separator(canvas, x, l.policy.y - 6.0, rw, theme)?;
@@ -3501,5 +3895,98 @@ mod tests {
 
         assert!(view.handle_uia_edit("GameConfiguration.LaunchArgsBox", Some("-windowed")));
         assert_eq!(view.editor.draft.launch_arguments, "-windowed");
+    }
+
+    #[test]
+    fn thermal_limit_respects_hardware_range_capability_and_shared_save_lifecycle() {
+        let mut view = GameConfigView::new(
+            "g-th",
+            GameConfigView::default_draft("Demo", r"D:\demo.exe"),
+        );
+        view.active_tab = GameConfigTab::Performance;
+        // Unsupported hardware hides the section completely and reserves zero space.
+        assert!(!view.thermal_limit_supported);
+        let h_unsupported = view.body_height();
+
+        view.set_thermal_limit_status(
+            crate::tuning_view_state::CpuThermalLimitStatus {
+                can_write: true,
+                enabled: false,
+                tj_max_celsius: Some(105),
+                factory_celsius: Some(97),
+                target_celsius: Some(97),
+                minimum_celsius: 70,
+                requires_reset: false,
+            },
+            Some(97),
+        );
+        assert!(view.thermal_limit_supported);
+        assert_eq!(view.thermal_slider.min, 70.0);
+        assert_eq!(view.thermal_slider.max, 105.0);
+        assert!(view.body_height() > h_unsupported);
+
+        let ctx = HwViewContext::default();
+        let bounds = DipRect::new(0.0, 0.0, 600.0, 1200.0);
+        let l = view.layout(bounds);
+        assert!(!view.editor.save_enabled());
+        click(&mut view, bounds, l.thermal);
+        assert!(view.editor.draft.apply_cpu_thermal_limit);
+        assert!(view.editor.save_enabled());
+
+        // Dragging clamps strictly to min..=TjMax (never above Tj-Max).
+        let l = view.layout(bounds);
+        view.drag(THERMAL_SLIDER, l.thermal_slider.right() + 40.0, bounds, true);
+        assert_eq!(view.editor.draft.cpu_thermal_limit_celsius, Some(105));
+        view.drag(THERMAL_SLIDER, l.thermal_slider.x - 40.0, bounds, true);
+        assert_eq!(view.editor.draft.cpu_thermal_limit_celsius, Some(70));
+
+        // UIA exposes toggle + slider without inline Save/Reset buttons.
+        let mut store = UiaTreeStore::new(Default::default(), 1801);
+        view.register_uia(&mut store, &ctx, PxRect::new(0, 0, 600, 1200));
+        assert_eq!(
+            store.get(1844).unwrap().automation_id,
+            "GameConfiguration.OverrideCpuThermalLimitSwitch"
+        );
+        assert_eq!(
+            store.get(1845).unwrap().automation_id,
+            "GameConfiguration.SliderThermalLimit"
+        );
+    }
+
+    #[test]
+    fn unset_tau_inherits_factory_stop_without_creating_override() {
+        let mut draft = GameConfigView::default_draft("Demo", r"D:\demo.exe");
+        draft.power_mode = PowerMode::Performance;
+        draft.cpu_pl1_watts = Some(80);
+        draft.cpu_tau_seconds = None;
+        let mut view = GameConfigView::new("demo", draft);
+
+        // No factory Tau -> stops exclude 56 s and effective Tau is None.
+        assert_eq!(view.effective_tau_seconds(), None);
+        assert!(!view.tau_stops.contains(&56));
+
+        // Setting factory Tau for Performance displays 56 s and positions thumb there,
+        // without mutating `editor.draft.cpu_tau_seconds` or enabling Save.
+        let mut defaults = [None; 5];
+        defaults[power_mode_to_index(PowerMode::Performance)] = Some(56);
+        view.set_factory_tau(defaults);
+        assert_eq!(view.effective_tau_seconds(), Some(56));
+        assert!(view.tau_stops.contains(&56));
+        let idx = view.tau_slider.draft_value.round() as usize;
+        assert_eq!(view.tau_stops[idx], 56);
+        assert_eq!(view.editor.draft.cpu_tau_seconds, None);
+        assert!(!view.editor.save_enabled());
+
+        // Unset PL2 inherits Performance factory 140 W for slider position and readout
+        // without creating a saved override.
+        let mut pl_defaults = [(None, None); 5];
+        pl_defaults[power_mode_to_index(PowerMode::Performance)] = (Some(75), Some(140));
+        view.set_factory_pl(pl_defaults);
+        view.pl2_row.set_watts(None);
+        let (_, pl2_val, pl2_text) = view.effective_pl_display(true);
+        assert_eq!(pl2_val, 140.0);
+        assert_eq!(pl2_text, "140 W");
+        assert_eq!(view.pl2_row.watts, None);
+        assert_eq!(view.editor.draft.cpu_pl2_watts, None);
     }
 }

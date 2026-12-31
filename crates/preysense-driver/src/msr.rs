@@ -1860,6 +1860,8 @@ pub struct FactoryModeBaseline {
     pub cpu_pl1_watts: i32,
     pub cpu_pl2_watts: i32,
     pub tau_seconds: i32,
+    pub gpu_delta_watts: Option<i32>,
+    pub gpu_dynamic_boost_watts: Option<i32>,
     pub gpu_watts: Option<i32>,
 }
 
@@ -1888,7 +1890,7 @@ impl DriverFactoryCalibration {
 
     fn snap_5(watts: u8, max_watts: i32) -> i32 {
         let clamped = (watts as i32).clamp(0, max_watts);
-        ((clamped as f64 / 5.0).round_ties_even() as i32) * 5
+        ((clamped as f64 / 5.0).round() as i32) * 5
     }
 
     /// Reads only stored Predator profiles. An absent table is distinct from a
@@ -1931,6 +1933,8 @@ impl DriverFactoryCalibration {
                     cpu_pl1_watts: record[1] as i32,
                     cpu_pl2_watts: record[3] as i32,
                     tau_seconds: record[2] as i32,
+                    gpu_delta_watts: Some(gpu_delta),
+                    gpu_dynamic_boost_watts: Some(gpu_db),
                     gpu_watts: gpu_baseline_watts.map(|b| b + gpu_delta + gpu_db),
                 });
             }
@@ -2043,6 +2047,8 @@ impl DriverFactoryCalibration {
                 cpu_pl1_watts: pl1,
                 cpu_pl2_watts: pl2,
                 tau_seconds: tau.clamp(0, INFINITE_TAU_SLIDER_VALUE),
+                gpu_delta_watts: None,
+                gpu_dynamic_boost_watts: None,
                 gpu_watts: None,
             });
         }
@@ -3562,5 +3568,121 @@ mod tests {
         assert!(rb_err.contains("rollback could not be verified"));
         assert_eq!(rb.ratios.borrow()[&0], 0x0012_3535);
         assert_eq!(rb.ratios.borrow()[&8], 0x0000_3531);
+    }
+
+    #[test]
+    fn erm4_gpu_limit_combines_baseline_delta_and_dynamic_boost() {
+        use crate::eram::{ERM4_PHN16S_71_BASE as BASE, NoopAcpiTableProvider};
+
+        let mut backend = FakeCpuBackend::new();
+        for (i, &b) in b"Predator".iter().enumerate() {
+            backend.bytes.insert(BASE + i as u64, b);
+        }
+        // Record layout: [P1, PM(PL1), PT(Tau), P2(PL2), DB(DynamicBoost), CT(Delta), CP]
+        let rows: &[(u64, [u8; 7])] = &[
+            (0xA0, [25, 45, 56, 140, 0, 0, 25]),  // Quiet:      DB=0,  CT=0
+            (0xA8, [35, 65, 56, 140, 15, 0, 35]), // Balanced:   DB=15, CT=0
+            (0xB0, [35, 75, 56, 140, 15, 15, 35]), // Perf:      DB=15, CT=15
+            (0xB8, [35, 85, 56, 140, 15, 30, 35]), // Turbo:     DB=15, CT=30
+            (0xC0, [20, 45, 56, 50, 0, 0, 25]),   // Eco:        DB=0,  CT=0
+        ];
+        for &(off, rec) in rows {
+            for (i, &b) in rec.iter().enumerate() {
+                backend.bytes.insert(BASE + off + i as u64, b);
+            }
+        }
+        let mut erm4 = AcerErm4Table::new();
+        let with_70 = DriverFactoryCalibration::read_erm4_modes(
+            &backend,
+            &NoopAcpiTableProvider,
+            &mut erm4,
+            Some(70),
+            Some(true),
+        )
+        .unwrap()
+        .unwrap();
+        let by_name = |name: &str| {
+            with_70
+                .iter()
+                .find(|m| m.mode_name == name)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            (
+                by_name("Eco").gpu_delta_watts,
+                by_name("Eco").gpu_dynamic_boost_watts,
+                by_name("Eco").gpu_watts
+            ),
+            (Some(0), Some(0), Some(70))
+        );
+        assert_eq!(
+            (
+                by_name("Quiet").gpu_delta_watts,
+                by_name("Quiet").gpu_dynamic_boost_watts,
+                by_name("Quiet").gpu_watts
+            ),
+            (Some(0), Some(0), Some(70))
+        );
+        assert_eq!(
+            (
+                by_name("Balanced").gpu_delta_watts,
+                by_name("Balanced").gpu_dynamic_boost_watts,
+                by_name("Balanced").gpu_watts
+            ),
+            (Some(0), Some(15), Some(85))
+        );
+        assert_eq!(
+            (
+                by_name("Performance").gpu_delta_watts,
+                by_name("Performance").gpu_dynamic_boost_watts,
+                by_name("Performance").gpu_watts
+            ),
+            (Some(15), Some(15), Some(100))
+        );
+        assert_eq!(
+            (
+                by_name("Turbo").gpu_delta_watts,
+                by_name("Turbo").gpu_dynamic_boost_watts,
+                by_name("Turbo").gpu_watts
+            ),
+            (Some(30), Some(15), Some(115))
+        );
+
+        // Verify snapping (nearest 5 W) and Dynamic Boost clamping (0..=25 W) with Delta > 0.
+        for (i, &b) in [35u8, 85, 56, 140, 40, 53, 35].iter().enumerate() {
+            backend.bytes.insert(BASE + 0xB8 + i as u64, b);
+        }
+        let clamped = DriverFactoryCalibration::read_erm4_modes(
+            &backend,
+            &NoopAcpiTableProvider,
+            &mut erm4,
+            Some(85),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let turbo = clamped.iter().find(|m| m.mode_name == "Turbo").unwrap();
+        assert_eq!(turbo.gpu_delta_watts, Some(55));
+        assert_eq!(turbo.gpu_dynamic_boost_watts, Some(25));
+        assert_eq!(turbo.gpu_watts, Some(85 + 55 + 25));
+
+        // Verify rounding boundary down (12 -> 10, 52 -> 50) and missing baseline keeps gpu_watts None.
+        for (i, &b) in [35u8, 85, 56, 140, 12, 52, 35].iter().enumerate() {
+            backend.bytes.insert(BASE + 0xB8 + i as u64, b);
+        }
+        let no_base = DriverFactoryCalibration::read_erm4_modes(
+            &backend,
+            &NoopAcpiTableProvider,
+            &mut erm4,
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let turbo_nb = no_base.iter().find(|m| m.mode_name == "Turbo").unwrap();
+        assert_eq!(turbo_nb.gpu_delta_watts, Some(50));
+        assert_eq!(turbo_nb.gpu_dynamic_boost_watts, Some(10));
+        assert_eq!(turbo_nb.gpu_watts, None);
     }
 }

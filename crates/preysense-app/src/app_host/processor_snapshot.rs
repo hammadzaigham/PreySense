@@ -196,7 +196,7 @@ impl AppRuntimeCore {
             // its updated `Session.ProcessorPolicySnapshot`.
             return;
         }
-        let Some((mode, saved, limits_only)) = self.mode_policy.take() else {
+        let Some((mode, saved, limits_only, restore_if_disabled)) = self.mode_policy.take() else {
             return;
         };
         if self.suspended
@@ -219,6 +219,21 @@ impl AppRuntimeCore {
         let policy_lock = Arc::clone(&self.policy_write_lock);
         let policy_write_gen = Arc::clone(&self.policy_write_gen);
         self.mode_policy_rx = Some(runtime.transaction(move |rt| {
+            if policy_write_gen.load(Ordering::Acquire) != policy_gen {
+                return PolicyReport {
+                    mode,
+                    source: effective_mode_power_source(
+                        rt.coordinator().backend().power_source(),
+                        usb_c_pd_active,
+                    ),
+                    policy_gen,
+                    snapshot,
+                    outcome: Ok(None),
+                    windows_ok: true,
+                    limits_issue: None,
+                    skipped_reason: Some("processor policy superseded before apply"),
+                };
+            }
             let source = effective_mode_power_source(
                 rt.coordinator().backend().power_source(),
                 usb_c_pd_active,
@@ -259,13 +274,16 @@ impl AppRuntimeCore {
                 } else {
                     Some(format_command_issue(res.outcome, res.detail.as_deref()))
                 }
-            } else {
+            } else if restore_if_disabled {
                 let res = rt.restore_cpu_power_limits(id);
                 if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
                     None
                 } else {
                     Some(format_command_issue(res.outcome, res.detail.as_deref()))
                 }
+            } else {
+                rt.discard_cpu_power_limits_baseline();
+                None
             };
             if limits_only {
                 return PolicyReport {

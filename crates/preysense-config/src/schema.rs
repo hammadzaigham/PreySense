@@ -1812,6 +1812,10 @@ pub struct ModeTuningProfile {
     #[serde(default, skip_serializing_if = "SparseOverride::is_inherit")]
     pub tau_seconds: SparseOverride<u32>,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub apply_cpu_thermal_limit: bool,
+    #[serde(default, skip_serializing_if = "SparseOverride::is_inherit")]
+    pub cpu_thermal_limit_celsius: SparseOverride<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub apply_cpu_boost: bool,
     #[serde(default, skip_serializing_if = "SparseOverride::is_inherit")]
     pub cpu_boost_mode: SparseOverride<u8>,
@@ -1842,6 +1846,8 @@ impl Default for ModeTuningProfile {
             cpu_pl1_watts: SparseOverride::Inherit,
             cpu_pl2_watts: SparseOverride::Inherit,
             tau_seconds: SparseOverride::Inherit,
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: SparseOverride::Inherit,
             apply_cpu_boost: false,
             cpu_boost_mode: SparseOverride::Inherit,
             legacy_cpu_boost: SparseField::Absent,
@@ -1863,6 +1869,8 @@ impl ModeTuningProfile {
             && self.cpu_pl1_watts.is_inherit()
             && self.cpu_pl2_watts.is_inherit()
             && self.tau_seconds.is_inherit()
+            && !self.apply_cpu_thermal_limit
+            && self.cpu_thermal_limit_celsius.is_inherit()
             && !self.apply_cpu_boost
             && self.cpu_boost_mode.is_inherit()
             && self.legacy_cpu_boost.is_absent()
@@ -2280,6 +2288,10 @@ pub struct GameProfile {
     pub cpu_pl2_watts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tau_seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub apply_cpu_thermal_limit: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_thermal_limit_celsius: Option<u32>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub apply_gpu_limits: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3622,6 +3634,14 @@ fn validate_tuning_profile(
             format!("TauSeconds must be 0..={MAX_TAU_SECONDS}"),
         ));
     }
+    if let SparseOverride::Value(prochot) = profile.cpu_thermal_limit_celsius
+        && !(50..=125).contains(&prochot)
+    {
+        return Err(validation(
+            section,
+            "CpuThermalLimitCelsius must be 50..=125".to_owned(),
+        ));
+    }
     if let SparseOverride::Value(b) = profile.cpu_boost_mode
         && b > 6
     {
@@ -3802,6 +3822,14 @@ fn validate_game_profile(p: &GameProfile) -> Result<(), ConfigError> {
     }
     if p.tau_seconds.is_some_and(|t| t > MAX_TAU_SECONDS) {
         return Err(validation("Games.Profiles.TauSeconds", "must be 0..=449"));
+    }
+    if p.cpu_thermal_limit_celsius
+        .is_some_and(|c| !(50..=125).contains(&c))
+    {
+        return Err(validation(
+            "Games.Profiles.CpuThermalLimitCelsius",
+            "must be 50..=125",
+        ));
     }
     if p.cpu_boost_mode.is_some_and(|b| b > 6) {
         return Err(validation("Games.Profiles.CpuBoostMode", "must be 0..=6"));

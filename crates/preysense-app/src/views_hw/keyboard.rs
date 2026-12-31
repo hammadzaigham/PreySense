@@ -3709,15 +3709,27 @@ impl KeyboardLightingView {
             }
             self.active_color_slot = 0;
             self.set_wheel_color(self.effect_color_slots[0]);
+            if self.effect_popup_open {
+                self.popup_motion
+                    .trigger_popup_open(0x3300, false, Instant::now());
+            }
             self.effect_popup_open = false;
             self.effect_popup_scroll_y = 0.0;
             self.last_anim_now_ms = None;
             self.anim_origin_ms = None;
             if !self.show_typing_overlay() {
+                if self.typing_overlay_popup_open {
+                    self.popup_motion
+                        .trigger_popup_open(0x3301, false, Instant::now());
+                }
                 self.typing_overlay_popup_open = false;
                 self.overlay_settings_popup_open = false;
             }
             if !self.show_keyboard_direction_selector() {
+                if self.direction_popup_open {
+                    self.popup_motion
+                        .trigger_popup_open(0x3303, false, Instant::now());
+                }
                 self.direction_popup_open = false;
                 self.direction_popup_scroll_y = 0.0;
             }
@@ -3733,6 +3745,10 @@ impl KeyboardLightingView {
     pub fn select_static_preset_by_index(&mut self, idx: usize) {
         if let Some(&(tag, _, colors_opt)) = STATIC_PRESET_CHOICES.get(idx) {
             self.selected_static_preset_index = idx;
+            if self.preset_popup_open {
+                self.popup_motion
+                    .trigger_popup_open(0x3302, false, Instant::now());
+            }
             self.preset_popup_open = false;
             if let Some([c0, c1, c2, c3]) = colors_opt {
                 let zones = [c0, c1, c2, c3].map(quick_swatch_color);
@@ -3768,6 +3784,10 @@ impl KeyboardLightingView {
         if let Some((id, _)) = self.typing_overlay_choices.get(idx) {
             let id = id.clone();
             self.selected_typing_overlay_index = idx;
+            if self.typing_overlay_popup_open {
+                self.popup_motion
+                    .trigger_popup_open(0x3301, false, Instant::now());
+            }
             self.typing_overlay_popup_open = false;
             self.typing_overlay_popup_scroll_y = 0.0;
             self.pending_actions
@@ -4595,6 +4615,25 @@ impl KeyboardLightingView {
     }
 
     pub fn close_all_popups(&mut self) {
+        let now = Instant::now();
+        for (open, node_id) in [
+            (self.effect_popup_open, 0x3300),
+            (self.typing_overlay_popup_open, 0x3301),
+            (self.preset_popup_open, 0x3302),
+            (self.direction_popup_open, 0x3303),
+            (self.anim_picker_open, 0x3310),
+            (self.anim_doc_menu_open, 0x3312),
+            (self.anim_frame_menu_open, 0x3313),
+            (self.anim_music_popup_open, 0x3314),
+            (self.anim_typing_popup_open, 0x3315),
+            (self.gallery_anim_menu_open, 0x3320),
+            (self.secondary_mode_popup_open, 0x3321),
+            (self.secondary_direction_popup_open, 0x3322),
+        ] {
+            if open {
+                self.popup_motion.trigger_popup_open(node_id, false, now);
+            }
+        }
         self.effect_popup_open = false;
         self.effect_popup_scroll_y = 0.0;
         self.preset_popup_open = false;
@@ -6759,34 +6798,44 @@ impl HwViewSurface for KeyboardLightingView {
                     }
 
                     // Draw open dropdown popups LAST so they layer cleanly above all cards.
-                    if self.effect_popup_open {
+                    let eff_p = self
+                        .popup_motion
+                        .popup_progress(0x3300, self.effect_popup_open);
+                    let pre_p = self
+                        .popup_motion
+                        .popup_progress(0x3302, self.preset_popup_open);
+                    let dir_p = self
+                        .popup_motion
+                        .popup_progress(0x3303, self.direction_popup_open);
+                    let typ_p = self
+                        .popup_motion
+                        .popup_progress(0x3301, self.typing_overlay_popup_open);
+                    if self.effect_popup_open || eff_p > 0.001 {
                         let popup = self.effect_popup(&layout, bounds, &effect_items);
-                        let progress = self.popup_motion.popup_progress(0x3300, true);
                         popup.draw_animated(
                             canvas,
                             theme,
                             loc,
                             &effect_items,
                             Some(self.effect_selected_index()),
-                            self.hovered_popup_index,
-                            progress,
+                            self.effect_popup_open.then_some(self.hovered_popup_index).flatten(),
+                            eff_p,
                         )?;
-                    } else if self.preset_popup_open
+                    } else if (self.preset_popup_open || pre_p > 0.001)
                         && let Some(pc) = layout.preset_combo
                     {
                         let popup = dropdown_popup_rect(pc, preset_items.len(), bounds.bottom());
-                        let progress = self.popup_motion.popup_progress(0x3302, true);
                         draw_dropdown_popup(
                             canvas,
                             popup,
                             &preset_items,
                             self.selected_static_preset_index,
-                            self.hovered_popup_index,
+                            self.preset_popup_open.then_some(self.hovered_popup_index).flatten(),
                             theme,
                             loc,
-                            progress,
+                            pre_p,
                         )?;
-                    } else if self.direction_popup_open
+                    } else if (self.direction_popup_open || dir_p > 0.001)
                         && let Some(dc) = layout.direction_combo
                     {
                         let popup = preysense_ui::controls::DropdownPopup::compute(
@@ -6797,17 +6846,16 @@ impl HwViewSurface for KeyboardLightingView {
                             kbd_dir_items.len(),
                             self.direction_popup_scroll_y,
                         );
-                        let progress = self.popup_motion.popup_progress(0x3303, true);
                         popup.draw_animated(
                             canvas,
                             theme,
                             loc,
                             &kbd_dir_items,
                             Some(kbd_dir_sel),
-                            self.hovered_popup_index,
-                            progress,
+                            self.direction_popup_open.then_some(self.hovered_popup_index).flatten(),
+                            dir_p,
                         )?;
-                    } else if self.typing_overlay_popup_open
+                    } else if (self.typing_overlay_popup_open || typ_p > 0.001)
                         && let Some(typing_combo) = layout.typing_combo
                     {
                         let typing_items = self.typing_overlay_labels(ctx);
@@ -6819,15 +6867,16 @@ impl HwViewSurface for KeyboardLightingView {
                             typing_items.len(),
                             self.typing_overlay_popup_scroll_y,
                         );
-                        let progress = self.popup_motion.popup_progress(0x3301, true);
                         popup.draw_animated(
                             canvas,
                             theme,
                             loc,
                             &typing_items,
                             Some(self.selected_typing_overlay_index),
-                            self.hovered_popup_index,
-                            progress,
+                            self.typing_overlay_popup_open
+                                .then_some(self.hovered_popup_index)
+                                .flatten(),
+                            typ_p,
                         )?;
                     } else if self.overlay_settings_popup_open
                         && let Some(pop) = layout.overlay_settings_popup
@@ -7211,9 +7260,13 @@ impl HwViewSurface for KeyboardLightingView {
                         0x3330,
                     )?;
 
-                    if self.gallery_anim_menu_open {
+                    let gal_p = self
+                        .popup_motion
+                        .popup_progress(0x3320, self.gallery_anim_menu_open)
+                        .clamp(0.0, 1.0);
+                    if self.gallery_anim_menu_open || gal_p > 0.001 {
                         let menu = self.gallery_anim_menu_layout(bounds);
-                        let progress = self.popup_motion.popup_progress(0x3320, true).clamp(0.0, 1.0);
+                        let progress = gal_p;
                         let slide_y = (1.0 - progress) * -6.0;
                         let panel = DipRect::new(
                             menu.panel.x,
@@ -7826,7 +7879,22 @@ impl HwViewSurface for KeyboardLightingView {
                     }
 
                     // Draw open Animations tab popups LAST so they layer above cards cleanly.
-                    if self.anim_picker_open {
+                    let ap_p = self
+                        .popup_motion
+                        .popup_progress(0x3310, self.anim_picker_open);
+                    let adm_p = self
+                        .popup_motion
+                        .popup_progress(0x3312, self.anim_doc_menu_open);
+                    let afm_p = self
+                        .popup_motion
+                        .popup_progress(0x3313, self.anim_frame_menu_open);
+                    let amp_p = self
+                        .popup_motion
+                        .popup_progress(0x3314, self.anim_music_popup_open);
+                    let atp_p = self
+                        .popup_motion
+                        .popup_progress(0x3315, self.anim_typing_popup_open);
+                    if self.anim_picker_open || ap_p > 0.001 {
                         let items: Vec<String> = if self.animation_documents.is_empty() {
                             vec!["Custom Animation".to_string()]
                         } else {
@@ -7836,19 +7904,18 @@ impl HwViewSurface for KeyboardLightingView {
                                 .collect()
                         };
                         let popup = dropdown_popup_rect(al.doc_combo, items.len(), bounds.bottom());
-                        let progress = self.popup_motion.popup_progress(0x3310, true);
                         draw_dropdown_popup(
                             canvas,
                             popup,
                             &items,
                             self.selected_animation_index
                                 .min(items.len().saturating_sub(1)),
-                            self.hovered_popup_index,
+                            self.anim_picker_open.then_some(self.hovered_popup_index).flatten(),
                             theme,
                             loc,
-                            progress,
+                            ap_p,
                         )?;
-                    } else if self.anim_doc_menu_open {
+                    } else if self.anim_doc_menu_open || adm_p > 0.001 {
                         let items = vec![
                             ctx.tr(StringKey::Lighting_Anim_Rename).to_string(),
                             ctx.tr(StringKey::Lighting_Anim_Duplicate).to_string(),
@@ -7864,49 +7931,48 @@ impl HwViewSurface for KeyboardLightingView {
                         );
                         let disabled = self.anim_doc_menu_disabled();
                         let popup = dropdown_popup_rect(anchor, items.len(), bounds.bottom());
-                        let progress = self.popup_motion.popup_progress(0x3312, true);
                         draw_dropdown_popup_with_disabled(
                             canvas,
                             popup,
                             &items,
                             &disabled,
-                            self.hovered_popup_index,
+                            self.anim_doc_menu_open.then_some(self.hovered_popup_index).flatten(),
                             theme,
                             loc,
-                            progress,
+                            adm_p,
                         )?;
-                    } else if self.anim_frame_menu_open {
+                    } else if self.anim_frame_menu_open || afm_p > 0.001 {
                         let (popup, items) = self.anim_frame_menu_popup(&al, bounds, ctx.locale);
-                        let progress = self.popup_motion.popup_progress(0x3313, true);
                         draw_dropdown_popup(
                             canvas,
                             popup,
                             &items,
                             usize::MAX,
-                            self.hovered_popup_index,
+                            self.anim_frame_menu_open.then_some(self.hovered_popup_index).flatten(),
                             theme,
                             loc,
-                            progress,
+                            afm_p,
                         )?;
-                    } else if self.anim_music_popup_open {
+                    } else if self.anim_music_popup_open || amp_p > 0.001 {
                         let items: Vec<String> = ANIM_MUSIC_SYNC_CHOICES
                             .iter()
                             .map(|&(_, key)| ctx.tr(key).to_string())
                             .collect();
                         let popup =
                             dropdown_popup_rect(al.music_combo, items.len(), bounds.bottom());
-                        let progress = self.popup_motion.popup_progress(0x3314, true);
                         draw_dropdown_popup(
                             canvas,
                             popup,
                             &items,
                             self.anim_music_sync_index,
-                            self.hovered_popup_index,
+                            self.anim_music_popup_open
+                                .then_some(self.hovered_popup_index)
+                                .flatten(),
                             theme,
                             loc,
-                            progress,
+                            amp_p,
                         )?;
-                    } else if self.anim_typing_popup_open {
+                    } else if self.anim_typing_popup_open || atp_p > 0.001 {
                         let items = self.typing_overlay_labels(ctx);
                         let popup = preysense_ui::controls::DropdownPopup::compute(
                             al.typing_combo,
@@ -7916,15 +7982,16 @@ impl HwViewSurface for KeyboardLightingView {
                             items.len(),
                             self.anim_typing_popup_scroll_y,
                         );
-                        let progress = self.popup_motion.popup_progress(0x3315, true);
                         popup.draw_animated(
                             canvas,
                             theme,
                             loc,
                             &items,
                             Some(self.anim_typing_overlay_index),
-                            self.hovered_popup_index,
-                            progress,
+                            self.anim_typing_popup_open
+                                .then_some(self.hovered_popup_index)
+                                .flatten(),
+                            atp_p,
                         )?;
                     }
                 }
@@ -8198,7 +8265,13 @@ impl HwViewSurface for KeyboardLightingView {
                 body_res?;
             }
 
-            if self.secondary_mode_popup_open && !sec_items.is_empty() {
+            let sm_p = self
+                .popup_motion
+                .popup_progress(0x3321, self.secondary_mode_popup_open);
+            let sd_p = self
+                .popup_motion
+                .popup_progress(0x3322, self.secondary_direction_popup_open);
+            if (self.secondary_mode_popup_open || sm_p > 0.001) && !sec_items.is_empty() {
                 let popup = preysense_ui::controls::DropdownPopup::compute(
                     sec_layout.mode_combo,
                     bounds,
@@ -8207,17 +8280,18 @@ impl HwViewSurface for KeyboardLightingView {
                     sec_items.len(),
                     self.secondary_mode_popup_scroll_y,
                 );
-                let progress = self.popup_motion.popup_progress(0x3321, true);
                 popup.draw_animated(
                     canvas,
                     theme,
                     loc,
                     &sec_items,
                     Some(sec_sel),
-                    self.hovered_popup_index,
-                    progress,
+                    self.secondary_mode_popup_open
+                        .then_some(self.hovered_popup_index)
+                        .flatten(),
+                    sm_p,
                 )?;
-            } else if self.secondary_direction_popup_open
+            } else if (self.secondary_direction_popup_open || sd_p > 0.001)
                 && !sec_dir_items.is_empty()
                 && let Some(dc) = sec_layout.direction_combo
             {
@@ -8229,15 +8303,16 @@ impl HwViewSurface for KeyboardLightingView {
                     sec_dir_items.len(),
                     self.secondary_direction_popup_scroll_y,
                 );
-                let progress = self.popup_motion.popup_progress(0x3322, true);
                 popup.draw_animated(
                     canvas,
                     theme,
                     loc,
                     &sec_dir_items,
                     Some(sec_dir_sel),
-                    self.hovered_popup_index,
-                    progress,
+                    self.secondary_direction_popup_open
+                        .then_some(self.hovered_popup_index)
+                        .flatten(),
+                    sd_p,
                 )?;
             }
         }
@@ -9232,6 +9307,8 @@ impl HwViewSurface for KeyboardLightingView {
             if let Some(idx) = popup.hit(pt) {
                 self.select_effect_by_index(idx);
             } else {
+                self.popup_motion
+                    .trigger_popup_open(0x3300, false, Instant::now());
                 self.effect_popup_open = false;
                 self.effect_popup_scroll_y = 0.0;
             }
@@ -9249,9 +9326,13 @@ impl HwViewSurface for KeyboardLightingView {
                         self.select_static_preset_by_index(idx);
                     }
                 } else {
+                    self.popup_motion
+                        .trigger_popup_open(0x3302, false, Instant::now());
                     self.preset_popup_open = false;
                 }
             } else {
+                self.popup_motion
+                    .trigger_popup_open(0x3302, false, Instant::now());
                 self.preset_popup_open = false;
             }
             self.hovered_popup_index = None;
@@ -9292,6 +9373,8 @@ impl HwViewSurface for KeyboardLightingView {
             if let Some(idx) = popup.hit(pt) {
                 let _ = self.select_secondary_mode_by_index(idx);
             } else {
+                self.popup_motion
+                    .trigger_popup_open(0x3321, false, Instant::now());
                 self.secondary_mode_popup_open = false;
                 self.secondary_mode_popup_scroll_y = 0.0;
             }
@@ -9313,10 +9396,14 @@ impl HwViewSurface for KeyboardLightingView {
                 if let Some(idx) = popup.hit(pt) {
                     let _ = self.select_keyboard_direction_by_index(idx);
                 } else {
+                    self.popup_motion
+                        .trigger_popup_open(0x3303, false, Instant::now());
                     self.direction_popup_open = false;
                     self.direction_popup_scroll_y = 0.0;
                 }
             } else {
+                self.popup_motion
+                    .trigger_popup_open(0x3303, false, Instant::now());
                 self.direction_popup_open = false;
                 self.direction_popup_scroll_y = 0.0;
             }
@@ -9340,10 +9427,14 @@ impl HwViewSurface for KeyboardLightingView {
                 if let Some(idx) = popup.hit(pt) {
                     let _ = self.select_secondary_direction_by_index(idx);
                 } else {
+                    self.popup_motion
+                        .trigger_popup_open(0x3322, false, Instant::now());
                     self.secondary_direction_popup_open = false;
                     self.secondary_direction_popup_scroll_y = 0.0;
                 }
             } else {
+                self.popup_motion
+                    .trigger_popup_open(0x3322, false, Instant::now());
                 self.secondary_direction_popup_open = false;
                 self.secondary_direction_popup_scroll_y = 0.0;
             }

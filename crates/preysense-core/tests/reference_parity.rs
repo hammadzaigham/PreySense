@@ -299,7 +299,7 @@ struct Registers {
     drop_gpu_write: bool,
 }
 
-impl PhysicalMemoryByteAccess for Registers {
+impl preysense_core::diagnostics::PhysicalMemoryByteAccess for Registers {
     fn read_physical_byte(&self, address: u64) -> Option<u8> {
         self.reads.borrow_mut().push(address);
         match address {
@@ -309,6 +309,9 @@ impl PhysicalMemoryByteAccess for Registers {
             _ => self.bytes.get(&address).copied(),
         }
     }
+}
+
+impl PhysicalMemoryByteAccess for Registers {
     fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
         self.writes.push((address, value));
         if !(self.drop_gpu_write && address == 0xfe80_054a) {

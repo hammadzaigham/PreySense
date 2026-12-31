@@ -1258,7 +1258,7 @@ mod tests {
         }
     }
 
-    impl PhysicalMemoryByteAccess for OwnershipDropMem {
+    impl crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess for OwnershipDropMem {
         fn read_physical_byte(&self, address: u64) -> Option<u8> {
             let val = self.bytes.get(&address).copied();
             if self.drop_on_read_addr == Some(address) {
@@ -1270,7 +1270,9 @@ mod tests {
             }
             val
         }
+    }
 
+    impl PhysicalMemoryByteAccess for OwnershipDropMem {
         fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
             self.writes.push((address, value));
             self.bytes.insert(address, value);

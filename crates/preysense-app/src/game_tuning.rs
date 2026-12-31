@@ -9,6 +9,8 @@ pub struct Overrides {
     pub pl1: Option<u32>,
     pub pl2: Option<u32>,
     pub tau: Option<u32>,
+    pub thermal_limit: bool,
+    pub thermal_limit_celsius: Option<u32>,
     pub boost: bool,
     pub boost_mode: Option<u8>,
     pub frequency: bool,
@@ -30,6 +32,8 @@ impl Overrides {
             pl1: t.cpu_pl1_watts.as_option().copied(),
             pl2: t.cpu_pl2_watts.as_option().copied(),
             tau: t.tau_seconds.as_option().copied(),
+            thermal_limit: t.apply_cpu_thermal_limit,
+            thermal_limit_celsius: t.cpu_thermal_limit_celsius.as_option().copied(),
             boost: t.apply_cpu_boost,
             boost_mode: t.cpu_boost_mode.as_option().copied(),
             frequency: t.apply_cpu_processor_policy,
@@ -49,6 +53,12 @@ impl Overrides {
             v.pl1 = self.pl1.or(mode.pl1.filter(|_| mode.limits));
             v.pl2 = self.pl2.or(mode.pl2.filter(|_| mode.limits));
             v.tau = self.tau.or(mode.tau.filter(|_| mode.limits));
+        }
+        if self.thermal_limit {
+            v.thermal_limit = true;
+            v.thermal_limit_celsius = self
+                .thermal_limit_celsius
+                .or(mode.thermal_limit_celsius.filter(|_| mode.thermal_limit));
         }
         if self.boost {
             v.boost = true;
@@ -86,6 +96,8 @@ impl GameTuning {
                 pl1: g.cpu_pl1_watts,
                 pl2: g.cpu_pl2_watts,
                 tau: g.tau_seconds,
+                thermal_limit: g.apply_cpu_thermal_limit,
+                thermal_limit_celsius: g.cpu_thermal_limit_celsius,
                 boost: g.apply_cpu_boost,
                 boost_mode: g.cpu_boost_mode,
                 frequency: g.apply_cpu_processor_policy,
@@ -113,6 +125,10 @@ impl GameTuning {
             g.cpu_pl2_watts = o.pl2;
             g.tau_seconds = o.tau;
         }
+        g.apply_cpu_thermal_limit = o.thermal_limit;
+        if o.thermal_limit {
+            g.cpu_thermal_limit_celsius = o.thermal_limit_celsius;
+        }
         g.apply_cpu_boost = o.boost;
         if o.boost {
             g.cpu_boost_mode = o.boost_mode;
@@ -138,4 +154,65 @@ pub struct GameEdit {
     pub game_id: String,
     pub generation: u64,
     pub tuning: GameTuning,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thermal_limit_precedence_is_game_over_mode_over_factory() {
+        let mode_factory = Overrides::default();
+        let mode_override = Overrides {
+            thermal_limit: true,
+            thermal_limit_celsius: Some(92),
+            ..Default::default()
+        };
+        let game_override = Overrides {
+            thermal_limit: true,
+            thermal_limit_celsius: Some(85),
+            ..Default::default()
+        };
+        let game_disabled_with_dormant = Overrides {
+            thermal_limit: false,
+            thermal_limit_celsius: Some(85),
+            ..Default::default()
+        };
+
+        // Game enabled beats mode override.
+        let res = game_override.resolve(mode_override);
+        assert!(res.thermal_limit);
+        assert_eq!(res.thermal_limit_celsius, Some(85));
+
+        // Game disabled inherits mode override (dormant game value ignored).
+        let res = game_disabled_with_dormant.resolve(mode_override);
+        assert!(res.thermal_limit);
+        assert_eq!(res.thermal_limit_celsius, Some(92));
+
+        // Both disabled yields factory policy (`None`).
+        let res = game_disabled_with_dormant.resolve(mode_factory);
+        assert!(!res.thermal_limit);
+        assert_eq!(res.thermal_limit_celsius, None);
+
+        // Existing game profiles deserialize without auto-enabling thermal override.
+        let mut prof: GameProfile = serde_json::from_str(r#"{"Id":"g1","DisplayName":"Demo"}"#).unwrap();
+        assert!(!prof.apply_cpu_thermal_limit);
+        assert_eq!(prof.cpu_thermal_limit_celsius, None);
+        GameTuning {
+            enabled: true,
+            mode: PowerMode::Performance,
+            overrides: game_override,
+        }
+        .save(&mut prof);
+        assert!(prof.apply_cpu_thermal_limit);
+        assert_eq!(prof.cpu_thermal_limit_celsius, Some(85));
+        GameTuning {
+            enabled: true,
+            mode: PowerMode::Performance,
+            overrides: game_disabled_with_dormant,
+        }
+        .save(&mut prof);
+        assert!(!prof.apply_cpu_thermal_limit);
+        assert_eq!(prof.cpu_thermal_limit_celsius, Some(85));
+    }
 }

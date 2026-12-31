@@ -1106,10 +1106,13 @@ mod tests {
         fail_writes: bool,
     }
 
-    impl PhysicalMemoryByteAccess for FakePhysMem {
+    impl crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess for FakePhysMem {
         fn read_physical_byte(&self, address: u64) -> Option<u8> {
             self.bytes.get(&address).copied()
         }
+    }
+
+    impl PhysicalMemoryByteAccess for FakePhysMem {
         fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
             if self.fail_writes {
                 return false;

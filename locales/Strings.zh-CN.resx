@@ -3229,4 +3229,7 @@
   <data name="Overlay_Studio_Palette" xml:space="preserve">
     <value>Studio 配色</value>
   </data>
+  <data name="Diag_ActivePerformanceMode" xml:space="preserve">
+    <value>当前性能模式</value>
+  </data>
 </root>

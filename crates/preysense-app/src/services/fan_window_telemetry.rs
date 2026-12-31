@@ -459,18 +459,18 @@ mod tests {
         assert_eq!(
             format_fan_readout(&s, TemperatureUnit::Celsius),
             FormattedFanReadout {
-                cpu_temperature: "70°C".to_owned(),
+                cpu_temperature: "70 °C".to_owned(),
                 cpu_fan: "0 RPM".to_owned(),
-                gpu_temperature: "100°C".to_owned(),
+                gpu_temperature: "100 °C".to_owned(),
                 gpu_fan: "3400 RPM".to_owned(),
             }
         );
         assert_eq!(
             format_fan_readout(&s, TemperatureUnit::Fahrenheit),
             FormattedFanReadout {
-                cpu_temperature: "158°F".to_owned(),
+                cpu_temperature: "158 °F".to_owned(),
                 cpu_fan: "0 RPM".to_owned(),
-                gpu_temperature: "212°F".to_owned(),
+                gpu_temperature: "212 °F".to_owned(),
                 gpu_fan: "3400 RPM".to_owned(),
             }
         );

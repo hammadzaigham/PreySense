@@ -477,6 +477,7 @@ fn snap_usb_cutoff(percent: u8) -> u32 {
 struct TuningProbe {
     thermal: Option<preysense_core::hardware_runtime::CpuProchotStatusSnapshot>,
     gpu_range: Option<(i32, i32)>,
+    gpu_baseline: Option<i32>,
 }
 
 type TuningProbeReply = (
@@ -784,6 +785,8 @@ fn game_draft(g: ConfigGameProfile) -> GameConfigDraft {
             .tau_seconds
             .filter(|_| g.apply_cpu_limits)
             .map(|v| v as i32),
+        apply_cpu_thermal_limit: g.apply_cpu_thermal_limit,
+        cpu_thermal_limit_celsius: g.cpu_thermal_limit_celsius.map(|v| v as i32),
         gpu_power_limit_watts: g
             .gpu_power_cap_watts
             .filter(|_| g.apply_gpu_limits)
@@ -844,6 +847,12 @@ fn apply_draft_to_config_profile(target: &mut ConfigGameProfile, draft: &GameCon
             .and_then(|v| u32::try_from(v).ok())
             .map(|t| t.min(preysense_config::schema::MAX_TAU_SECONDS));
     }
+    target.apply_cpu_thermal_limit = draft.apply_cpu_thermal_limit;
+    if draft.apply_cpu_thermal_limit {
+        target.cpu_thermal_limit_celsius = draft
+            .cpu_thermal_limit_celsius
+            .and_then(|v| u32::try_from(v.clamp(50, 125)).ok());
+    }
     target.apply_gpu_limits = draft.gpu_power_limit_watts.is_some();
     if target.apply_gpu_limits {
         target.gpu_power_cap_watts = draft
@@ -894,6 +903,10 @@ fn core_profile_to_config(g: &CoreGameProfile) -> ConfigGameProfile {
             .tau_seconds
             .and_then(|v| u32::try_from(v).ok())
             .map(|t| t.min(preysense_config::schema::MAX_TAU_SECONDS)),
+        apply_cpu_thermal_limit: g.apply_cpu_thermal_limit,
+        cpu_thermal_limit_celsius: g
+            .cpu_thermal_limit_celsius
+            .and_then(|v| u32::try_from(v.clamp(50, 125)).ok()),
         apply_gpu_limits: g.apply_gpu_limits,
         gpu_power_cap_watts: g
             .gpu_power_cap_watts
@@ -1463,6 +1476,10 @@ fn config_profile_to_core(g: &ConfigGameProfile) -> CoreGameProfile {
         cpu_pl1_watts: g.cpu_pl1_watts.and_then(|v| i32::try_from(v).ok()),
         cpu_pl2_watts: g.cpu_pl2_watts.and_then(|v| i32::try_from(v).ok()),
         tau_seconds: g.tau_seconds.and_then(|v| i32::try_from(v).ok()),
+        apply_cpu_thermal_limit: g.apply_cpu_thermal_limit,
+        cpu_thermal_limit_celsius: g
+            .cpu_thermal_limit_celsius
+            .and_then(|v| i32::try_from(v).ok()),
         apply_gpu_limits: g.apply_gpu_limits,
         gpu_power_cap_watts: g.gpu_power_cap_watts.and_then(|v| i32::try_from(v).ok()),
         apply_cpu_boost: g.apply_cpu_boost,
@@ -1809,9 +1826,11 @@ enum BatteryWriteKind {
         revision: u64,
     },
     CpuThermalLimit {
+        mode: PowerMode,
         enabled: bool,
         target_celsius: Option<i32>,
         reset: bool,
+        persist: bool,
         revision: u64,
     },
     ResetFanProfile,
@@ -1900,12 +1919,15 @@ pub struct AppRuntimeCore {
     session_policy_gen: u64,
     policy_write_lock: Arc<Mutex<()>>,
     policy_write_gen: Arc<AtomicU64>,
-    mode_policy: Option<(PowerMode, Overrides, bool)>,
+    mode_policy: Option<(PowerMode, Overrides, bool, bool)>,
     mode_policy_rx: Option<Receiver<processor_snapshot::PolicyReport>>,
     mode_gpu_cap_applied: bool,
     pending_gpu_cap: Option<gpu_cap::PendingCap>,
     gpu_cap_gen: u64,
     gpu_cap_rx: Option<Receiver<(u64, CommandOutcome, bool)>>,
+    pending_game_pl1_verify: Option<game_session_tuning::PendingGamePl1Verify>,
+    game_pl1_verify_gen: Arc<AtomicU64>,
+    game_pl1_verify_rx: Option<Receiver<(u64, Option<CommandOutcome>)>>,
     game_matcher: Arc<GameProfileMatcher>,
     game_hook: Option<ForegroundWinEventHook>,
     game_tracking: game_tracking::Tracking,
@@ -1997,6 +2019,7 @@ pub struct AppRuntimeCore {
     game_launch_rx: Receiver<(String, preysense_core::games::launcher::GameLaunchResult)>,
     last_diagnostics_report: Option<HardwareDiagnosticsReport>,
     cached_factory_limits: Option<crate::services::factory_limits::FactoryLimits>,
+    cached_dtt_apat_key: Option<crate::services::dtt_apat::DttApatCacheKey>,
     factory_limits_probed: bool,
     factory_limits_retry_after: Option<Instant>,
     last_gpu_capabilities: Option<preysense_gpu::dds::GpuModeCapabilities>,
@@ -2014,6 +2037,9 @@ pub struct AppRuntimeCore {
     gpu_startup_cap_probe_done: bool,
     /// Defers the startup waking tuning probe if a passive probe is already in flight.
     tuning_probe_wake_pending: bool,
+    /// Set after a GPU topology change so the next naturally awake NVML read revalidates
+    /// the persisted `Calibration.GpuBasePowerWatts`.
+    gpu_baseline_revalidation_pending: bool,
     /// Mode selected purely for viewing/editing inside the Tuning window.
     tuning_selected_mode: Option<PowerMode>,
     display_writer: Option<DisplayWriter>,
@@ -2036,6 +2062,7 @@ pub struct AppRuntimeCore {
     usb_c_pd_active: bool,
     usb_c_pd_watts: Option<u32>,
     power_inlet_probe_rx: Option<Receiver<PowerInletProbeReply>>,
+    mode_transition_gen: Arc<std::sync::atomic::AtomicU64>,
     pending_mode_source: PowerSourceKind,
     mode_key_previous_mode: Option<PowerMode>,
     supported_modes: Vec<PowerMode>,
@@ -2141,6 +2168,37 @@ impl AppRuntimeCore {
         let (artwork_tx, artwork_rx) = mpsc::channel();
         let (game_launch_tx, game_launch_rx) = mpsc::channel();
         let game_matcher = build_game_matcher(&cfg.games.profiles);
+        // Migrate legacy global PROCHOT override into per-mode settings once while retaining baseline.
+        let legacy_prochot_target = cfg
+            .profiles
+            .cpu_thermal_limit
+            .as_ref()
+            .filter(|s| s.enabled)
+            .and_then(|s| s.target_celsius.filter(|&c| (50..=125).contains(&c)));
+        if let Some(target_c) = legacy_prochot_target {
+            let target_u32 = target_c as u32;
+            let _ = store.mark_dirty_update(Instant::now(), |c| {
+                let any_per_mode = preysense_config::schema::CANONICAL_MODE_ORDER
+                    .iter()
+                    .any(|m| {
+                        let t = &c.profiles.mode(m).tuning;
+                        t.apply_cpu_thermal_limit || !t.cpu_thermal_limit_celsius.is_inherit()
+                    });
+                if !any_per_mode {
+                    for m in preysense_config::schema::CANONICAL_MODE_ORDER {
+                        let t = &mut c.profiles.mode_mut(m).tuning;
+                        t.apply_cpu_thermal_limit = true;
+                        t.cpu_thermal_limit_celsius =
+                            preysense_config::schema::SparseOverride::Value(target_u32);
+                    }
+                }
+                if let Some(legacy) = c.profiles.cpu_thermal_limit.as_mut() {
+                    legacy.enabled = false;
+                    legacy.target_celsius = None;
+                    legacy.restore_pending = false;
+                }
+            });
+        }
         // Always follow the Windows client-area animation setting (`SPI_GETCLIENTAREAANIMATION`).
         let reduced_motion = false;
         // Keep the requested material even when this Windows build needs a solid fallback.
@@ -2180,6 +2238,9 @@ impl AppRuntimeCore {
             pending_gpu_cap: None,
             gpu_cap_gen: 0,
             gpu_cap_rx: None,
+            pending_game_pl1_verify: None,
+            game_pl1_verify_gen: Arc::new(AtomicU64::new(0)),
+            game_pl1_verify_rx: None,
             game_matcher: Arc::new(game_matcher),
             game_hook: None,
             game_tracking: Default::default(),
@@ -2269,6 +2330,7 @@ impl AppRuntimeCore {
             game_launch_rx,
             last_diagnostics_report: None,
             cached_factory_limits: None,
+            cached_dtt_apat_key: None,
             factory_limits_probed: false,
             factory_limits_retry_after: None,
             last_gpu_capabilities: None,
@@ -2280,6 +2342,7 @@ impl AppRuntimeCore {
             gpu_startup_routing_wake_done: false,
             gpu_startup_cap_probe_done: false,
             tuning_probe_wake_pending: false,
+            gpu_baseline_revalidation_pending: false,
             tuning_selected_mode: None,
             display_writer: None,
             display_summary: simulate_mode.then(simulated_display_summary),
@@ -2298,6 +2361,7 @@ impl AppRuntimeCore {
             usb_c_pd_active: false,
             usb_c_pd_watts: None,
             power_inlet_probe_rx: None,
+            mode_transition_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pending_tuning: None,
             staged_mode: None,
             manual_mode_rx: None,
@@ -3250,11 +3314,86 @@ impl AppRuntimeCore {
         }
     }
 
+    fn persist_gpu_baseline_if_needed(
+        &mut self,
+        observed_baseline: Option<i32>,
+        erm4_supported: Option<bool>,
+    ) {
+        let HardwareBackendSlot::Production {
+            runtime,
+            identity_loaded,
+            ..
+        } = &self.backend
+        else {
+            return;
+        };
+        if !*identity_loaded {
+            return;
+        }
+        let runtime_cfg = runtime.coordinator().backend().config();
+        let revalidation_pending = self.gpu_baseline_revalidation_pending;
+        let plan = self.store.read(|cfg| {
+            crate::services::factory_limits::plan_gpu_baseline_persistence(
+                cfg,
+                runtime_cfg,
+                observed_baseline,
+                erm4_supported,
+                revalidation_pending,
+            )
+        });
+        if let Some(plan) = plan {
+            let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                crate::services::factory_limits::apply_gpu_baseline_persistence(cfg, &plan);
+            });
+        }
+        if observed_baseline.is_some()
+            && preysense_gpu::power_gate::GpuPowerBaseline::verified_saved_watts(observed_baseline)
+                .is_some()
+            && erm4_supported == Some(true)
+        {
+            self.gpu_baseline_revalidation_pending = false;
+        }
+    }
+
+    fn effective_gpu_baseline_for_erm4(
+        &self,
+        cfg: &preysense_config::schema::PreySenseConfigV5,
+    ) -> Option<i32> {
+        let HardwareBackendSlot::Production { runtime, .. } = &self.backend else {
+            return None;
+        };
+        let live = runtime.cached_gpu_default_power_limit_watts();
+        if self.gpu_baseline_revalidation_pending {
+            return live;
+        }
+        live.or_else(|| {
+            crate::services::factory_limits::saved_gpu_baseline_watts(
+                cfg,
+                runtime.coordinator().backend().config(),
+            )
+        })
+    }
+
     fn resolve_factory_limits(
         &mut self,
         cfg: &preysense_config::schema::PreySenseConfigV5,
         allow_driver_start: bool,
     ) -> Option<crate::services::factory_limits::FactoryLimits> {
+        let current_apat_key = crate::services::dtt_apat::current_cache_key();
+        if self.cached_dtt_apat_key != Some(current_apat_key) {
+            self.cached_dtt_apat_key = Some(current_apat_key);
+            self.cached_factory_limits = None;
+        }
+        let effective_gpu_baseline = self.effective_gpu_baseline_for_erm4(cfg);
+        if let Some(cached) = self.cached_factory_limits.clone()
+            && cached.factory_mode_limit_source.as_deref() == Some("ERM4 + DTT APAT")
+        {
+            let needs_gpu_baseline =
+                cached.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none());
+            if !needs_gpu_baseline || effective_gpu_baseline.is_none() {
+                return Some(cached);
+            }
+        }
         if let Some(limits) = match &self.backend {
             HardwareBackendSlot::Production { runtime, .. } => {
                 crate::services::factory_limits::from_config(
@@ -3264,30 +3403,123 @@ impl AppRuntimeCore {
             }
             HardwareBackendSlot::Simulator(_) => None,
         } {
+            let needs_gpu_reconstruction =
+                crate::services::factory_limits::is_erm4_source(
+                    limits.factory_mode_limit_source.as_deref(),
+                )
+                    && limits.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none())
+                    && effective_gpu_baseline.is_some();
+            if !needs_gpu_reconstruction {
+                self.cached_factory_limits = Some(limits.clone());
+                return Some(limits);
+            }
+            if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+                let board = runtime.coordinator().backend().config().board_product.clone();
+                if let Some((driver, acpi)) = if allow_driver_start {
+                    runtime.ensure_driver_and_acpi()
+                } else {
+                    runtime.open_driver_and_acpi()
+                }
+                && let Some(enriched) =
+                    crate::services::factory_limits::read_erm4_effective(
+                        driver.as_ref(),
+                        acpi.as_ref(),
+                        effective_gpu_baseline,
+                        board.as_deref(),
+                    )
+                {
+                    self.cached_factory_limits = Some(enriched.clone());
+                    return Some(enriched);
+                }
+            }
             self.cached_factory_limits = Some(limits.clone());
             return Some(limits);
         }
         if let Some(cached) = self.cached_factory_limits.clone() {
+            let needs_gpu_baseline = crate::services::factory_limits::is_erm4_source(
+                cached.factory_mode_limit_source.as_deref(),
+            )
+                && cached.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none());
+            if !needs_gpu_baseline || effective_gpu_baseline.is_none() {
+                return Some(cached);
+            }
+            if let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend {
+                let board = runtime.coordinator().backend().config().board_product.clone();
+                if let Some((driver, acpi)) = if allow_driver_start {
+                    runtime.ensure_driver_and_acpi()
+                } else {
+                    runtime.open_driver_and_acpi()
+                }
+                && let Some(enriched) =
+                    crate::services::factory_limits::read_erm4_effective(
+                        driver.as_ref(),
+                        acpi.as_ref(),
+                        effective_gpu_baseline,
+                        board.as_deref(),
+                    )
+                {
+                    self.cached_factory_limits = Some(enriched.clone());
+                    return Some(enriched);
+                }
+            }
             return Some(cached);
         }
         let now = Instant::now();
         if !self.can_probe_factory_limits(now) {
             return None;
         }
-        let pair = match &mut self.backend {
+        let (pair, board) = match &mut self.backend {
             HardwareBackendSlot::Production { runtime, .. } => {
-                if allow_driver_start {
+                let board = runtime.coordinator().backend().config().board_product.clone();
+                let pair = if allow_driver_start {
                     runtime.ensure_driver_and_acpi()
                 } else {
                     runtime.open_driver_and_acpi()
-                }
+                };
+                (pair, board)
             }
             HardwareBackendSlot::Simulator(_) => return None,
         };
         let (driver, acpi) = pair?;
-        let limits = crate::services::factory_limits::read_erm4(driver.as_ref(), acpi.as_ref());
+        let limits = crate::services::factory_limits::read_erm4_effective(
+            driver.as_ref(),
+            acpi.as_ref(),
+            effective_gpu_baseline,
+            board.as_deref(),
+        );
         self.record_factory_limits_probe_result(&limits, now);
         limits
+    }
+
+    fn resolve_factory_pl_by_mode(
+        &mut self,
+        cfg: &preysense_config::schema::PreySenseConfigV5,
+        allow_driver_start: bool,
+    ) -> [(Option<i32>, Option<i32>); 5] {
+        let mut out = [(None, None); 5];
+        if let Some(limits) = self.resolve_factory_limits(cfg, allow_driver_start) {
+            for mode in limits.factory_mode_limits {
+                if let Some(idx) = PowerMode::ALL
+                    .iter()
+                    .position(|&m| mode_config_key(m).eq_ignore_ascii_case(&mode.mode))
+                {
+                    out[idx] = (mode.pl1_watts, mode.pl2_watts);
+                }
+            }
+        }
+        if self.calibration_provenance_matches(cfg) {
+            for (idx, &mode) in PowerMode::ALL.iter().enumerate() {
+                if let Some(row) = cfg.calibration.factory_defaults.get(mode_config_key(mode)) {
+                    if out[idx].0.is_none() {
+                        out[idx].0 = row.cpu_pl1_watts.map(|w| w as i32);
+                    }
+                    if out[idx].1.is_none() {
+                        out[idx].1 = row.cpu_pl2_watts.map(|w| w as i32);
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn resolve_factory_tau_by_mode(
@@ -3484,18 +3716,32 @@ impl AppRuntimeCore {
             .to_owned();
         let generated_at_utc = format_utc_timestamp(now_ns() / 1_000_000_000);
 
-        let (factory_mode_limits, factory_mode_tau_seconds, factory_mode_limit_source) =
-            factory_limits
-                .map(|l| {
-                    (
-                        l.factory_mode_limits,
-                        l.factory_mode_tau_seconds,
-                        l.factory_mode_limit_source,
-                    )
-                })
-                .unwrap_or_default();
+        let (
+            factory_mode_limits,
+            factory_mode_tau_seconds,
+            factory_mode_limit_source,
+            mut dtt_apat_diagnostics,
+        ) = factory_limits
+            .map(|l| {
+                (
+                    l.factory_mode_limits,
+                    l.factory_mode_tau_seconds,
+                    l.factory_mode_limit_source,
+                    l.apat_diagnostics,
+                )
+            })
+            .unwrap_or_default();
+        if dtt_apat_diagnostics.is_none()
+            && let HardwareBackendSlot::Production { runtime, .. } = &self.backend
+        {
+            let board = runtime.coordinator().backend().config().board_product.clone();
+            dtt_apat_diagnostics = Some(
+                crate::services::dtt_apat::read_active_apat_diagnostics(board.as_deref()),
+            );
+        }
 
-        match &mut self.backend {
+        let mut pending_gpu_baseline_persist: Option<(i32, bool)> = None;
+        let report = match &mut self.backend {
             HardwareBackendSlot::Production { runtime, .. } => {
                 let input = RuntimeDiagnosticsInput {
                     active_performance_mode: Some(active_mode_name),
@@ -3514,6 +3760,7 @@ impl AppRuntimeCore {
                     factory_mode_limits,
                     factory_mode_tau_seconds,
                     factory_mode_limit_source,
+                    dtt_apat_diagnostics,
                     configured_adapter_limit_watts,
                     factory_gpu_power_limit_watts,
                     configured_gpu_power_limit_watts,
@@ -3557,6 +3804,50 @@ impl AppRuntimeCore {
                     is_mock_hardware: false,
                 };
                 let mut report = runtime.collect_diagnostics_report(&input);
+                let observed_baseline = report
+                    .gpu_display
+                    .vbios_default_power_limit_watts
+                    .or_else(|| runtime.cached_gpu_default_power_limit_watts());
+                let is_erm4 = crate::services::factory_limits::is_erm4_source(
+                    report.cpu_power.factory_mode_limit_source.as_deref(),
+                );
+                if is_erm4
+                    && report
+                        .cpu_power
+                        .factory_mode_limits
+                        .iter()
+                        .all(|m| m.gpu_watts.is_none())
+                    && let Some(baseline) = observed_baseline
+                {
+                    let board = runtime.coordinator().backend().config().board_product.clone();
+                    if let Some((driver, acpi)) = runtime.ensure_driver_and_acpi()
+                        && let Some(enriched) =
+                            crate::services::factory_limits::read_erm4_effective(
+                                driver.as_ref(),
+                                acpi.as_ref(),
+                                Some(baseline),
+                                board.as_deref(),
+                            )
+                    {
+                        report.cpu_power.factory_mode_limits = enriched.factory_mode_limits.clone();
+                        report.cpu_power.factory_mode_tau_seconds =
+                            enriched.factory_mode_tau_seconds.clone();
+                        report.cpu_power.factory_mode_limit_source =
+                            enriched.factory_mode_limit_source.clone();
+                        report.cpu_power.dtt_apat_diagnostics =
+                            enriched.apat_diagnostics.clone();
+                        self.cached_factory_limits = Some(enriched);
+                    }
+                }
+                if let Some(baseline) = observed_baseline
+                    && let Some(erm4_supported) = report
+                        .cpu_power
+                        .factory_mode_limit_source
+                        .as_deref()
+                        .map(|s| crate::services::factory_limits::is_erm4_source(Some(s)))
+                {
+                    pending_gpu_baseline_persist = Some((baseline, erm4_supported));
+                }
                 if report.fans_thermal.current_cpu_rpm.is_none() {
                     report.fans_thermal.current_cpu_rpm =
                         telemetry.and_then(|t| t.fans.cpu_rpm.value.map(|v| v as i32));
@@ -3729,7 +4020,11 @@ impl AppRuntimeCore {
                     ec_compatibility_profile: None,
                 }
             }
+        };
+        if let Some((baseline, erm4_supported)) = pending_gpu_baseline_persist {
+            self.persist_gpu_baseline_if_needed(Some(baseline), Some(erm4_supported));
         }
+        report
     }
 
     fn sanitized_diagnostics_markdown(&mut self) -> String {
@@ -5062,6 +5357,11 @@ impl AppRuntimeCore {
 
     fn apply_tuning_probe(&mut self, gpu_probed: bool, probe: TuningProbe) {
         self.tuning_probe.thermal = probe.thermal;
+        if let Some(tj) = probe.thermal.map(|t| t.tj_max_celsius)
+            && let Some(fl) = self.cached_factory_limits.as_mut()
+        {
+            fl.hydrate_prochot_thresholds(tj);
+        }
         if gpu_probed {
             self.tuning_probe.gpu_range = probe.gpu_range;
         }
@@ -5079,8 +5379,36 @@ impl AppRuntimeCore {
         let gpu_allowed = !self.should_defer_background_nvidia_access()
             && !self.gpu_switch_in_progress()
             && self.state.active_gpu_tile != Some(GpuModeTile::IgpuOnly);
-        let should_probe_factory =
-            self.cached_factory_limits.is_none() && self.can_probe_factory_limits(Instant::now());
+        let current_apat_key = crate::services::dtt_apat::current_cache_key();
+        if self.cached_dtt_apat_key != Some(current_apat_key) {
+            self.cached_dtt_apat_key = Some(current_apat_key);
+            self.cached_factory_limits = None;
+        }
+        let needs_factory_gpu_baseline = self.cached_factory_limits.as_ref().is_some_and(|fl| {
+            crate::services::factory_limits::is_erm4_source(
+                fl.factory_mode_limit_source.as_deref(),
+            )
+                && fl.factory_mode_limits.iter().all(|m| m.gpu_watts.is_none())
+        });
+        let revalidation_pending = self.gpu_baseline_revalidation_pending;
+        let should_probe_factory = (self.cached_factory_limits.is_none()
+            && self.can_probe_factory_limits(Instant::now()))
+            || needs_factory_gpu_baseline
+            || revalidation_pending;
+        let saved_gpu_baseline = if revalidation_pending {
+            None
+        } else {
+            let cfg = self.store.shared_snapshot();
+            match &self.backend {
+                HardwareBackendSlot::Production { runtime, .. } => {
+                    crate::services::factory_limits::saved_gpu_baseline_watts(
+                        &cfg,
+                        runtime.coordinator().backend().config(),
+                    )
+                }
+                HardwareBackendSlot::Simulator(_) => None,
+            }
+        };
         let HardwareBackendSlot::Production {
             runtime,
             events,
@@ -5105,13 +5433,32 @@ impl AppRuntimeCore {
             } else {
                 None
             };
-            let factory_limits = should_probe_factory.then(|| {
+            let gpu_baseline = rt.cached_gpu_default_power_limit_watts();
+            let effective_baseline = if revalidation_pending {
+                gpu_baseline
+            } else {
+                gpu_baseline.or(saved_gpu_baseline)
+            };
+            let factory_limits = (should_probe_factory
+                && ((!needs_factory_gpu_baseline && !revalidation_pending)
+                    || effective_baseline.is_some()))
+            .then(|| {
+                let board = rt.coordinator().backend().config().board_product.clone();
                 let (driver, acpi) = rt.open_driver_and_acpi()?;
-                crate::services::factory_limits::read_erm4(driver.as_ref(), acpi.as_ref())
+                crate::services::factory_limits::read_erm4_effective(
+                    driver.as_ref(),
+                    acpi.as_ref(),
+                    effective_baseline,
+                    board.as_deref(),
+                )
             });
             (
                 gpu_allowed,
-                TuningProbe { thermal, gpu_range },
+                TuningProbe {
+                    thermal,
+                    gpu_range,
+                    gpu_baseline,
+                },
                 factory_limits,
             )
         }));
@@ -5153,6 +5500,7 @@ impl AppRuntimeCore {
 
     fn poll_os_queries(&mut self) {
         self.finish_mode_policy();
+        self.finish_game_pl1_verify();
         if let Some((generation, result, pending)) = take_ready(&mut self.gpu_cap_rx) {
             self.finish_gpu_cap(generation, result, pending);
         }
@@ -5171,10 +5519,19 @@ impl AppRuntimeCore {
         }
         if let Some((gpu_probed, probe, factory_limits_opt)) = take_ready(&mut self.tuning_probe_rx)
         {
+            let observed_gpu_baseline = probe.gpu_baseline;
             self.apply_tuning_probe(gpu_probed, probe);
-            if let Some(factory_limits) = factory_limits_opt {
+            if let Some(factory_limits) = factory_limits_opt
+                && (factory_limits.is_some() || self.cached_factory_limits.is_none())
+            {
                 self.record_factory_limits_probe_result(&factory_limits, Instant::now());
             }
+            let erm4_supported = self
+                .cached_factory_limits
+                .as_ref()
+                .and_then(|fl| fl.factory_mode_limit_source.as_deref())
+                .map(|s| crate::services::factory_limits::is_erm4_source(Some(s)));
+            self.persist_gpu_baseline_if_needed(observed_gpu_baseline, erm4_supported);
             if self.tuning_probe_wake_pending {
                 self.request_tuning_probe_with_wake(true);
             }
@@ -5229,12 +5586,24 @@ impl AppRuntimeCore {
             self.sync_open_thermal_limit_snapshots();
             if quick_gaming_visible && let Some(cfg) = shared_cfg.as_deref() {
                 let factory_tau = self.resolve_factory_tau_by_mode(cfg, false);
+                let factory_pl = self.resolve_factory_pl_by_mode(cfg, false);
                 let gpu_range = self
                     .tuning_probe
                     .gpu_range
                     .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32));
+                let prochot_mode = self
+                    .game_session
+                    .active_profile()
+                    .and_then(|g| PowerMode::from_wmi_byte(g.power_mode))
+                    .unwrap_or(self.state.active_mode);
+                let prochot_ctx = self
+                    .current_prochot_status_for_mode(cfg, prochot_mode)
+                    .map(|(s, p)| (s, p.effective_celsius));
                 if let Some(win) = self.windows.quick_gaming.as_ref() {
-                    win.with_view_mut(|v| v.set_tuning_context(factory_tau, gpu_range));
+                    win.with_view_mut(|v| {
+                        v.set_factory_pl(factory_pl);
+                        v.set_tuning_context(factory_tau, gpu_range, prochot_ctx);
+                    });
                     win.invalidate();
                 }
             }
@@ -5475,56 +5844,58 @@ impl AppRuntimeCore {
                 }
                 (
                     BatteryWriteKind::CpuThermalLimit {
+                        mode,
                         enabled,
                         target_celsius,
+                        persist,
                         revision,
                         ..
                     },
                     Ok(ControlWriteOutcome::Done),
-                ) if revision == self.cpu_thermal_limit_gen => {
-                    let already_saved = self.store.read(|cfg| {
-                        cfg.profiles.cpu_thermal_limit.as_ref().is_some_and(|e| {
-                            e.enabled == enabled
-                                && e.target_celsius == target_celsius
-                                && !e.restore_pending
-                        })
-                    });
-                    if !already_saved {
-                        let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                            let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
-                                preysense_config::schema::CpuThermalLimitSettings {
-                                    enabled: false,
-                                    target_celsius: None,
-                                    baseline: None,
-                                    restore_pending: false,
-                                },
-                            );
-                            entry.enabled = enabled;
-                            entry.target_celsius = target_celsius;
-                            entry.restore_pending = false;
+                ) if revision == self.cpu_thermal_limit_gen || !persist => {
+                    let mode_key = mode_config_key(mode);
+                    if persist {
+                        let target_override = if enabled {
+                            target_celsius
+                                .and_then(|c| u32::try_from(c).ok())
+                                .map(preysense_config::schema::SparseOverride::Value)
+                                .unwrap_or(preysense_config::schema::SparseOverride::Inherit)
+                        } else {
+                            preysense_config::schema::SparseOverride::Inherit
+                        };
+                        let already_saved = self.store.read(|cfg| {
+                            let t = &cfg.profiles.mode(mode_key).tuning;
+                            t.apply_cpu_thermal_limit == enabled
+                                && t.cpu_thermal_limit_celsius == target_override
                         });
+                        if !already_saved {
+                            let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                                let t = &mut cfg.profiles.mode_mut(mode_key).tuning;
+                                t.apply_cpu_thermal_limit = enabled;
+                                t.cpu_thermal_limit_celsius = target_override;
+                            });
+                        }
                     }
-                    let saved_factory = self.store.read(|cfg| {
-                        cfg.profiles
-                            .cpu_thermal_limit
+                    if mode == self.state.active_mode
+                        && let Some(probe) = self.tuning_probe.thermal.as_mut()
+                    {
+                        let factory_c = self
+                            .cached_factory_limits
                             .as_ref()
-                            .and_then(|s| s.baseline.as_ref())
-                            .filter(|b| !b.hardware_key.is_empty())
-                            .map(|b| (b.tj_max_celsius, b.offset_celsius))
-                    });
-                    if let Some(probe) = self.tuning_probe.thermal.as_mut() {
-                        let next_effective = if enabled {
+                            .and_then(|fl| {
+                                fl.factory_prochot_celsius(mode_key, probe.tj_max_celsius)
+                            })
+                            .unwrap_or(probe.factory_celsius);
+                        probe.effective_celsius = if enabled {
                             target_celsius.unwrap_or(probe.effective_celsius)
                         } else {
-                            saved_factory
-                                .filter(|(tj, _)| *tj == probe.tj_max_celsius)
-                                .map(|(tj, off)| tj - off)
-                                .unwrap_or(probe.factory_celsius)
+                            factory_c
                         };
-                        probe.effective_celsius = next_effective;
                     }
-                    self.request_tuning_probe();
-                    self.sync_open_thermal_limit_snapshots();
+                    if persist {
+                        self.request_tuning_probe();
+                        self.sync_open_thermal_limit_snapshots();
+                    }
                 }
                 (
                     BatteryWriteKind::CpuThermalLimit {
@@ -5977,7 +6348,7 @@ impl AppRuntimeCore {
             ) {
                 self.state.active_mode = target;
                 self.state.dashboard_model.active_mode = target;
-                self.apply_saved_mode_tuning(target);
+                self.apply_saved_mode_tuning_after_switch(target);
                 applied_mode = true;
                 self.apply_effective_fan_profile();
                 self.refresh_stale_tuning_workspace();
@@ -6209,31 +6580,6 @@ impl AppRuntimeCore {
     }
 
     fn request_manual_mode(&mut self, mode: PowerMode, source: PowerSourceKind) {
-        self.request_mode_with_tuning(mode, source, None);
-    }
-
-    fn request_mode_with_tuning(
-        &mut self,
-        mode: PowerMode,
-        source: PowerSourceKind,
-        draft: Option<Overrides>,
-    ) {
-        if self.game_session.is_active()
-            || !self.supported_modes.contains(&mode)
-            || (source == PowerSourceKind::Battery && mode.requires_ac())
-        {
-            return;
-        }
-        self.deferred_mode_key = None;
-        self.pending_tuning = draft;
-        self.pending_mode_source = source;
-        let now_ms = now_ns() / 1_000_000;
-        if let Some(env) = self.state.request_power_mode(mode, now_ms) {
-            self.stage_manual_mode(env, mode, source, now_ms, None);
-        }
-    }
-
-    fn request_hotkey_mode(&mut self, mode: PowerMode, source: PowerSourceKind) {
         if !self.supported_modes.contains(&mode)
             || (source == PowerSourceKind::Battery && mode.requires_ac())
         {
@@ -6244,7 +6590,7 @@ impl AppRuntimeCore {
         self.pending_mode_source = source;
         let now_ms = now_ns() / 1_000_000;
         if let Some(env) = self.state.request_power_mode(mode, now_ms) {
-            self.stage_hotkey_mode(env, mode, source, now_ms, None);
+            self.stage_manual_mode(env, mode, source, now_ms, None);
         }
     }
 
@@ -6257,11 +6603,27 @@ impl AppRuntimeCore {
         updated_profile.power_mode = mode_byte;
         self.game_session.update_active_profile(&updated_profile);
         let game_id = active.id;
+        if let Some(edit) = self.session_edit.as_mut()
+            && edit.game_id == game_id
+        {
+            edit.tuning.mode = mode;
+        }
+        if let Some(win) = &self.windows.quick_gaming {
+            win.with_view_mut(|v| {
+                if let Some(t) = &mut v.tuning {
+                    t.sync_game_mode(mode);
+                }
+            });
+            win.invalidate();
+        }
         let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
             if let Some(p) = cfg.games.profiles.iter_mut().find(|p| p.id == game_id) {
                 p.power_mode = mode_byte;
             }
         });
+        if self.windows.is_visible(WindowSurfaceId::Games) {
+            self.sync_open_window_snapshots(WindowSurfaceId::Games);
+        }
     }
 
     fn handle_mode_key(&mut self) {
@@ -6329,10 +6691,9 @@ impl AppRuntimeCore {
             supersede_key: Some("power_mode".into()),
             command: HardwareCommand::SetPowerMode(mode),
         };
-        self.stage_hotkey_mode(env, mode, source, now_ns() / 1_000_000, previous);
+        self.stage_manual_mode(env, mode, source, now_ns() / 1_000_000, previous);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn finish_manual_mode_inner(
         &mut self,
         mode: PowerMode,
@@ -6341,7 +6702,6 @@ impl AppRuntimeCore {
         now_ms: u64,
         draft: Option<Overrides>,
         previous: Option<PowerMode>,
-        from_hotkey: bool,
     ) {
         self.state
             .mode_scheduler
@@ -6365,15 +6725,24 @@ impl AppRuntimeCore {
             self.state.active_mode = mode;
             self.state.dashboard_model.active_mode = mode;
             self.tuning_selected_mode = None;
-            if from_hotkey && self.game_session.is_active() {
+            if self.game_session.is_active() {
                 self.persist_active_game_mode(mode);
+                if let Some(tuning) = self.current_game_tuning()
+                    && tuning.enabled
+                {
+                    let _ = self.apply_session_tuning_after_mode_switch(tuning);
+                }
+                self.show_mode_toast(mode);
+                self.refresh_stale_tuning_workspace();
+                self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
+                return;
             } else if source == self.live_mode_power_source() {
                 self.save_mode_preference(source, mode, true);
             }
             if let Some(draft) = draft {
-                self.apply_tuning_values(mode, draft);
+                self.apply_tuning_values_after_switch(mode, draft);
             } else {
-                self.apply_saved_mode_tuning(mode);
+                self.apply_saved_mode_tuning_after_switch(mode);
             }
             self.apply_effective_fan_profile();
             self.show_mode_toast(mode);
@@ -6414,7 +6783,7 @@ impl AppRuntimeCore {
             self.state.mode_scheduler.poll(now_ms)
         {
             let source = self.pending_mode_source;
-            if self.game_session.is_active() || source != self.live_mode_power_source() {
+            if source != self.live_mode_power_source() {
                 self.state.mode_scheduler.cancel();
                 return;
             }
@@ -6584,10 +6953,20 @@ impl AppRuntimeCore {
             let mut view = crate::views_hw::QuickGamingView::new();
             let cfg = self.store.shared_snapshot();
             let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
+            let factory_pl_by_mode = self.resolve_factory_pl_by_mode(&cfg, false);
             let gpu_range = self
                 .effective_gpu_cap_range()
                 .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32));
-            view.set_tuning_context(factory_tau_by_mode, gpu_range);
+            let prochot_open_mode = self
+                .game_session
+                .active_profile()
+                .and_then(|g| PowerMode::from_wmi_byte(g.power_mode))
+                .unwrap_or(self.state.active_mode);
+            let prochot_ctx = self
+                .current_prochot_status_for_mode(&cfg, prochot_open_mode)
+                .map(|(s, p)| (s, p.effective_celsius));
+            view.set_factory_pl(factory_pl_by_mode);
+            view.set_tuning_context(factory_tau_by_mode, gpu_range, prochot_ctx);
             view.hydrate_launcher_from_config_profiles(&cfg.games.profiles);
             let now = Instant::now();
             if let Some(active) = self.game_session.active_profile() {
@@ -7071,6 +7450,20 @@ impl AppRuntimeCore {
                         .backend_mut()
                         .note_gpu_topology_changed();
                 }
+                self.gpu_baseline_revalidation_pending = true;
+                if self
+                    .cached_factory_limits
+                    .as_ref()
+                    .is_some_and(|fl| {
+                        crate::services::factory_limits::is_erm4_source(
+                            fl.factory_mode_limit_source.as_deref(),
+                        )
+                    })
+                {
+                    self.cached_factory_limits = None;
+                    self.factory_limits_probed = false;
+                    self.factory_limits_retry_after = None;
+                }
                 self.accepted_refresh_rate_hz = sw.applied_refresh_hz;
                 self.last_telemetry_poll = None;
             }
@@ -7490,22 +7883,52 @@ impl AppRuntimeCore {
         })
     }
 
-    fn current_prochot_status(
+    fn mode_factory_prochot_celsius(
+        &self,
+        cfg: &preysense_config::schema::PreySenseConfigV5,
+        mode: PowerMode,
+        prochot_snapshot: &preysense_core::hardware_runtime::CpuProchotStatusSnapshot,
+    ) -> i32 {
+        if let Some(factory) = self
+            .cached_factory_limits
+            .as_ref()
+            .and_then(|fl| {
+                fl.factory_prochot_celsius(mode_config_key(mode), prochot_snapshot.tj_max_celsius)
+            })
+        {
+            return factory;
+        }
+        let saved_factory = cfg
+            .profiles
+            .cpu_thermal_limit
+            .as_ref()
+            .and_then(|s| s.baseline.as_ref())
+            .filter(|b| {
+                !b.hardware_key.is_empty() && b.tj_max_celsius == prochot_snapshot.tj_max_celsius
+            })
+            .map(|b| b.tj_max_celsius - b.offset_celsius);
+        saved_factory.unwrap_or(prochot_snapshot.factory_celsius)
+    }
+
+    fn current_prochot_status_for_mode(
         &mut self,
         cfg: &preysense_config::schema::PreySenseConfigV5,
+        mode: PowerMode,
     ) -> Option<(
         crate::tuning_view_state::CpuThermalLimitStatus,
         preysense_core::hardware_runtime::CpuProchotStatusSnapshot,
     )> {
-        let saved_thermal = cfg.profiles.cpu_thermal_limit.as_ref();
+        let mode_tuning = &cfg.profiles.mode(mode_config_key(mode)).tuning;
+        let saved_override = mode_tuning
+            .apply_cpu_thermal_limit
+            .then(|| mode_tuning.cpu_thermal_limit_celsius.as_option().copied())
+            .flatten()
+            .map(|c| c as i32);
         let prochot_snapshot = match &mut self.backend {
             HardwareBackendSlot::Production { .. } => self.tuning_probe.thermal,
             HardwareBackendSlot::Simulator(_) => {
                 let factory = 100;
-                let effective = match saved_thermal {
-                    Some(s) if s.enabled => s.target_celsius.unwrap_or(factory),
-                    _ => factory,
-                };
+                let effective = saved_override.unwrap_or(factory);
                 Some(preysense_core::hardware_runtime::CpuProchotStatusSnapshot {
                     tj_max_celsius: 105,
                     effective_celsius: effective,
@@ -7516,43 +7939,39 @@ impl AppRuntimeCore {
                 })
             }
         }?;
-        let saved_thermal_enabled = saved_thermal.is_some_and(|s| s.enabled);
-        let saved_factory = saved_thermal
-            .and_then(|s| s.baseline.as_ref())
-            .filter(|b| !b.hardware_key.is_empty() && b.tj_max_celsius == prochot_snapshot.tj_max_celsius)
-            .map(|b| b.tj_max_celsius - b.offset_celsius);
-        let factory_c = saved_factory.unwrap_or(prochot_snapshot.factory_celsius);
+        let factory_c = self.mode_factory_prochot_celsius(cfg, mode, &prochot_snapshot);
+        let target_c = saved_override.unwrap_or(if mode == self.state.active_mode {
+            prochot_snapshot.effective_celsius
+        } else {
+            factory_c
+        });
+        let enabled = saved_override.is_some();
         let status = crate::tuning_view_state::CpuThermalLimitStatus {
             can_write: prochot_snapshot.can_write,
-            enabled: saved_thermal_enabled || prochot_snapshot.effective_celsius != factory_c,
+            enabled,
             tj_max_celsius: Some(prochot_snapshot.tj_max_celsius),
             factory_celsius: Some(factory_c),
-            target_celsius: Some(prochot_snapshot.effective_celsius),
+            target_celsius: Some(target_c),
             minimum_celsius: prochot_snapshot.minimum_celsius,
-            requires_reset: prochot_snapshot.effective_celsius != factory_c,
+            requires_reset: target_c != factory_c,
         };
         Some((status, prochot_snapshot))
     }
 
     fn sync_open_thermal_limit_snapshots(&mut self) {
         let cfg = self.store.shared_snapshot();
-        let Some((status, p)) = self.current_prochot_status(&cfg) else {
+        let selected_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
+        let Some((status, p)) = self.current_prochot_status_for_mode(&cfg, selected_mode) else {
             return;
         };
         if self.windows.is_visible(WindowSurfaceId::ModeSettings)
             && let Some(win) = self.windows.mode_settings.as_ref()
         {
             win.with_view_mut(|v| {
-                v.tuning
-                    .set_thermal_limit_status(status, Some(p.effective_celsius));
-            });
-            win.invalidate();
-        }
-        if self.windows.is_visible(WindowSurfaceId::TuningSettings)
-            && let Some(win) = self.windows.tuning_settings.as_ref()
-        {
-            win.with_view_mut(|v| {
-                v.set_thermal_limit_status(status, Some(p.effective_celsius));
+                if !v.tuning.unsaved_draft {
+                    v.tuning
+                        .set_thermal_limit_status(status, Some(p.effective_celsius));
+                }
             });
             win.invalidate();
         }
@@ -7851,26 +8270,8 @@ impl AppRuntimeCore {
                     }
                     HardwareBackendSlot::Simulator(_) => adapter_watts_cfg.or(Some(230)),
                 };
-                let saved_thermal = cfg.profiles.cpu_thermal_limit.as_ref();
-                let prochot_snapshot = match &mut self.backend {
-                    HardwareBackendSlot::Production { .. } => self.tuning_probe.thermal,
-                    HardwareBackendSlot::Simulator(_) => {
-                        let factory = 100;
-                        let effective = match saved_thermal {
-                            Some(s) if s.enabled => s.target_celsius.unwrap_or(factory),
-                            _ => factory,
-                        };
-                        Some(preysense_core::hardware_runtime::CpuProchotStatusSnapshot {
-                            tj_max_celsius: 105,
-                            effective_celsius: effective,
-                            factory_celsius: factory,
-                            can_write: true,
-                            locked: false,
-                            minimum_celsius: 70,
-                        })
-                    }
-                };
-                let saved_thermal_enabled = saved_thermal.is_some_and(|s| s.enabled);
+                let prochot_status_for_view =
+                    self.current_prochot_status_for_mode(&cfg, active_mode);
                 let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
                 let active_mode_key = mode_config_key(active_mode);
                 let (factory_pl1_readout, factory_pl2_readout) = self
@@ -7908,31 +8309,14 @@ impl AppRuntimeCore {
                         let v = &mut v.tuning;
                         let keep_unsaved_tuning = v.unsaved_draft && !mode_changed;
                         v.set_reduced_motion(reduced);
-                        if let Some(p) = prochot_snapshot {
-                            let saved_factory = saved_thermal
-                                .and_then(|s| s.baseline.as_ref())
-                                .filter(|b| {
-                                    !b.hardware_key.is_empty()
-                                        && b.tj_max_celsius == p.tj_max_celsius
-                                })
-                                .map(|b| b.tj_max_celsius - b.offset_celsius);
-                            let factory_c = saved_factory.unwrap_or(p.factory_celsius);
-                            let status = crate::tuning_view_state::CpuThermalLimitStatus {
-                                can_write: p.can_write,
-                                enabled: saved_thermal_enabled || p.effective_celsius != factory_c,
-                                tj_max_celsius: Some(p.tj_max_celsius),
-                                factory_celsius: Some(factory_c),
-                                target_celsius: Some(p.effective_celsius),
-                                minimum_celsius: p.minimum_celsius,
-                                requires_reset: p.effective_celsius != factory_c,
-                            };
-                            v.set_thermal_limit_status(status, Some(p.effective_celsius));
-                        }
                         v.factory_pl1_readout_watts = factory_pl1_readout;
                         v.factory_pl2_readout_watts = factory_pl2_readout;
                         v.set_factory_tau(factory_tau_by_mode);
                         v.on_battery = on_battery;
                         if !keep_unsaved_tuning {
+                            if let Some((status, p)) = prochot_status_for_view {
+                                v.set_thermal_limit_status(status, Some(p.effective_celsius));
+                            }
                             v.sync_windows_power_mode_selection(
                                 apply_windows_power_mode,
                                 windows_power_mode,
@@ -8014,26 +8398,6 @@ impl AppRuntimeCore {
                         }
                     }
                 };
-                let saved_thermal = cfg.profiles.cpu_thermal_limit.as_ref();
-                let prochot_snapshot = match &mut self.backend {
-                    HardwareBackendSlot::Production { .. } => self.tuning_probe.thermal,
-                    HardwareBackendSlot::Simulator(_) => {
-                        let factory = 100;
-                        let effective = match saved_thermal {
-                            Some(s) if s.enabled => s.target_celsius.unwrap_or(factory),
-                            _ => factory,
-                        };
-                        Some(preysense_core::hardware_runtime::CpuProchotStatusSnapshot {
-                            tj_max_celsius: 105,
-                            effective_celsius: effective,
-                            factory_celsius: factory,
-                            can_write: true,
-                            locked: false,
-                            minimum_celsius: 70,
-                        })
-                    }
-                };
-                let saved_thermal_enabled = saved_thermal.is_some_and(|s| s.enabled);
                 let coolboost = self
                     .pending_cool_boost
                     .or_else(|| cfg.profiles.cool_boost_enabled.as_option().copied());
@@ -8091,26 +8455,6 @@ impl AppRuntimeCore {
                         }
                         v.intel_epo_override_stale = epo_ui.override_stale;
                         v.intel_epo_status_text = epo_ui.status_text;
-                        if let Some(p) = prochot_snapshot {
-                            let saved_factory = saved_thermal
-                                .and_then(|s| s.baseline.as_ref())
-                                .filter(|b| {
-                                    !b.hardware_key.is_empty()
-                                        && b.tj_max_celsius == p.tj_max_celsius
-                                })
-                                .map(|b| b.tj_max_celsius - b.offset_celsius);
-                            let factory_c = saved_factory.unwrap_or(p.factory_celsius);
-                            let status = crate::tuning_view_state::CpuThermalLimitStatus {
-                                can_write: p.can_write,
-                                enabled: saved_thermal_enabled || p.effective_celsius != factory_c,
-                                tj_max_celsius: Some(p.tj_max_celsius),
-                                factory_celsius: Some(factory_c),
-                                target_celsius: Some(p.effective_celsius),
-                                minimum_celsius: p.minimum_celsius,
-                                requires_reset: p.effective_celsius != factory_c,
-                            };
-                            v.set_thermal_limit_status(status, Some(p.effective_celsius));
-                        }
                         v.supports_coolboost = supports_coolboost;
                         if let Some(cb) = coolboost {
                             v.set_coolboost_enabled(cb);
@@ -8290,12 +8634,22 @@ impl AppRuntimeCore {
             }
             WindowSurfaceId::QuickGaming => {
                 let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
+                let factory_pl_by_mode = self.resolve_factory_pl_by_mode(&cfg, false);
                 let gpu_range = self
                     .effective_gpu_cap_range()
                     .map(|(lo, hi)| (lo.max(1) as u32, hi.max(1) as u32));
+                let prochot_open_mode = self
+                    .game_session
+                    .active_profile()
+                    .and_then(|g| PowerMode::from_wmi_byte(g.power_mode))
+                    .unwrap_or(self.state.active_mode);
+                let prochot_ctx = self
+                    .current_prochot_status_for_mode(&cfg, prochot_open_mode)
+                    .map(|(s, p)| (s, p.effective_celsius));
                 if let Some(win) = self.windows.quick_gaming.as_ref() {
                     win.with_view_mut(|v| {
-                        v.set_tuning_context(factory_tau_by_mode, gpu_range);
+                        v.set_factory_pl(factory_pl_by_mode);
+                        v.set_tuning_context(factory_tau_by_mode, gpu_range, prochot_ctx);
                         v.set_available_modes(self.supported_modes.clone());
                         v.hydrate_launcher_from_config_profiles(&cfg.games.profiles);
                     });
@@ -8325,16 +8679,29 @@ impl AppRuntimeCore {
                     let prof = cfg.games.profiles.iter().find(|g| g.id == *id);
                     let art = prof.and_then(resolve_existing_artwork_path);
                     let needs_fetch = prof.is_some() && art.is_none();
+                    let prochot_mode = prof
+                        .and_then(|g| PowerMode::from_wmi_byte(g.power_mode))
+                        .unwrap_or(self.state.active_mode);
+                    let prochot_ctx = self
+                        .current_prochot_status_for_mode(&cfg, prochot_mode)
+                        .map(|(s, p)| (s, p.effective_celsius));
+                    let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
+                    let factory_pl_by_mode = self.resolve_factory_pl_by_mode(&cfg, false);
                     if let Some(win) = self.windows.game_config.as_ref() {
                         win.with_view_mut(|v| {
                             v.set_reduced_motion(reduced);
                             v.set_artwork_cache_active(true);
                             v.set_artwork_path(art);
                             v.set_available_modes(self.supported_modes.clone());
+                            v.set_factory_tau(factory_tau_by_mode);
+                            v.set_factory_pl(factory_pl_by_mode);
                             v.set_gpu_power_cap_range(
                                 gpu_range.map(|(lo, _)| lo.max(1) as u32),
                                 gpu_range.map(|(_, hi)| hi.max(1) as u32),
                             );
+                            if let Some((status, eff_c)) = prochot_ctx {
+                                v.set_thermal_limit_status(status, Some(eff_c));
+                            }
                         });
                         win.invalidate();
                     }
@@ -8753,7 +9120,7 @@ impl AppRuntimeCore {
                         if let Some(raw) = other.power_mode()
                             && let Some(mode) = power_mode_from_u8(raw)
                         {
-                            self.request_hotkey_mode(mode, self.live_mode_power_source());
+                            self.request_manual_mode(mode, self.live_mode_power_source());
                         }
                     }
                 }
@@ -9342,6 +9709,7 @@ impl AppRuntimeCore {
                 self.pending_gpu_cap = None;
                 self.gpu_cap_rx = None;
                 self.gpu_cap_gen = self.gpu_cap_gen.wrapping_add(1);
+                self.cancel_game_pl1_verify();
                 self.mode_policy = None;
                 self.mode_policy_rx = None;
                 self.session_policy_gen = self.session_policy_gen.wrapping_add(1);
@@ -9875,27 +10243,40 @@ impl AppRuntimeCore {
                     .cloned();
                 self.open_window(WindowSurfaceId::GameConfig);
                 let mut missing_art_id = None;
-                if let (Some(g), Some(win)) = (profile, self.windows.game_config.as_ref()) {
+                if let Some(g) = profile {
                     let resolved_art = resolve_existing_artwork_path(&g);
                     if resolved_art.is_none() {
                         missing_art_id = Some(g.id.clone());
                     }
                     let game_id = g.id.clone();
                     let draft = game_draft(g);
+                    let cfg = self.store.shared_snapshot();
                     let reduced = self.reduced_motion;
                     let gpu_range = self.effective_gpu_cap_range();
-                    win.with_view_mut(|v| {
-                        v.set_reduced_motion(reduced);
-                        v.hydrate_game(game_id, draft);
-                        v.set_gpu_power_cap_range(
-                            gpu_range.map(|(lo, _)| lo.max(1) as u32),
-                            gpu_range.map(|(_, hi)| hi.max(1) as u32),
-                        );
-                        v.set_artwork_cache_active(true);
-                        v.set_artwork_path(resolved_art);
-                    });
-                    win.sync_height_to_content();
-                    win.invalidate();
+                    let prochot_ctx = self
+                        .current_prochot_status_for_mode(&cfg, draft.power_mode)
+                        .map(|(s, p)| (s, p.effective_celsius));
+                    let factory_tau_by_mode = self.resolve_factory_tau_by_mode(&cfg, false);
+                    let factory_pl_by_mode = self.resolve_factory_pl_by_mode(&cfg, false);
+                    if let Some(win) = self.windows.game_config.as_ref() {
+                        win.with_view_mut(|v| {
+                            v.set_reduced_motion(reduced);
+                            v.hydrate_game(game_id, draft);
+                            v.set_factory_tau(factory_tau_by_mode);
+                            v.set_factory_pl(factory_pl_by_mode);
+                            v.set_gpu_power_cap_range(
+                                gpu_range.map(|(lo, _)| lo.max(1) as u32),
+                                gpu_range.map(|(_, hi)| hi.max(1) as u32),
+                            );
+                            if let Some((status, eff_c)) = prochot_ctx {
+                                v.set_thermal_limit_status(status, Some(eff_c));
+                            }
+                            v.set_artwork_cache_active(true);
+                            v.set_artwork_path(resolved_art);
+                        });
+                        win.sync_height_to_content();
+                        win.invalidate();
+                    }
                 }
                 if let Some(missing_id) = missing_art_id {
                     self.enqueue_artwork_fetch(missing_id, false);
@@ -9926,6 +10307,8 @@ impl AppRuntimeCore {
                 pl1_watts,
                 pl2_watts,
                 tau_seconds,
+                apply_cpu_thermal_limit,
+                cpu_thermal_limit_celsius,
                 apply_cpu_processor_policy,
                 p_core_max_mhz,
                 e_core_max_mhz,
@@ -9946,6 +10329,10 @@ impl AppRuntimeCore {
                     )
                 });
                 let tau_s = tau_seconds;
+                let thermal_c = apply_cpu_thermal_limit
+                    .then_some(cpu_thermal_limit_celsius)
+                    .flatten()
+                    .and_then(|c| u32::try_from(c.clamp(50, 125)).ok());
                 let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     let t = &mut cfg.profiles.mode_mut(key).tuning;
                     t.apply_windows_power_mode = apply_windows_power_mode;
@@ -9962,6 +10349,9 @@ impl AppRuntimeCore {
                     t.cpu_pl2_watts =
                         pl2_clamped.map_or(SparseOverride::Inherit, SparseOverride::Value);
                     t.tau_seconds = tau_s.map_or(SparseOverride::Inherit, SparseOverride::Value);
+                    t.apply_cpu_thermal_limit = apply_cpu_thermal_limit;
+                    t.cpu_thermal_limit_celsius =
+                        thermal_c.map_or(SparseOverride::Inherit, SparseOverride::Value);
                     t.apply_cpu_processor_policy = apply_cpu_processor_policy;
                     t.cpu_p_core_max_frequency_mhz =
                         p_core_max_mhz.map_or(SparseOverride::Inherit, SparseOverride::Value);
@@ -9974,10 +10364,9 @@ impl AppRuntimeCore {
                 });
                 if mode == self.state.active_mode {
                     if self.game_session.is_active() {
-                        let saved = self.store.read(|cfg| {
-                            Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode)))
-                        });
-                        self.apply_tuning_values(mode, saved);
+                        if let Some(tuning) = self.current_game_tuning() {
+                            let _ = self.apply_session_tuning(tuning, false);
+                        }
                     } else {
                         self.apply_saved_mode_tuning(mode);
                     }
@@ -9991,10 +10380,9 @@ impl AppRuntimeCore {
                 self.sync_open_window_snapshots(WindowSurfaceId::ModeSettings);
                 if mode == self.state.active_mode {
                     if self.game_session.is_active() {
-                        let saved = self.store.read(|cfg| {
-                            Overrides::from_mode(cfg.profiles.mode(mode_config_key(mode)))
-                        });
-                        self.apply_tuning_values(mode, saved);
+                        if let Some(tuning) = self.current_game_tuning() {
+                            let _ = self.apply_session_tuning(tuning, false);
+                        }
                     } else {
                         self.apply_saved_mode_tuning(mode);
                     }
@@ -10024,14 +10412,23 @@ impl AppRuntimeCore {
                 target_celsius,
                 reset,
             } => {
+                let target_mode = self.tuning_selected_mode.unwrap_or(self.state.active_mode);
+                let mode_key = mode_config_key(target_mode);
                 let eff_enabled = enabled && !reset;
                 let eff_target = if reset { None } else { target_celsius };
-                // Persist factory baseline + restore_pending BEFORE the first enabling write
-                // so an interrupted run can recover the original TCC offset on next startup.
+                let target_override = if eff_enabled {
+                    eff_target
+                        .and_then(|c| u32::try_from(c).ok())
+                        .map(preysense_config::schema::SparseOverride::Value)
+                        .unwrap_or(preysense_config::schema::SparseOverride::Inherit)
+                } else {
+                    preysense_config::schema::SparseOverride::Inherit
+                };
+                // Save per-mode override immediately so switching modes picks it up cleanly.
                 let (previously_enabled, mut baseline) = self.store.read(|cfg| {
                     let s = cfg.profiles.cpu_thermal_limit.as_ref();
                     (
-                        s.is_some_and(|s| s.enabled),
+                        cfg.profiles.mode(mode_key).tuning.apply_cpu_thermal_limit,
                         s.and_then(|s| s.baseline.clone()),
                     )
                 });
@@ -10052,10 +10449,17 @@ impl AppRuntimeCore {
                             if hw_key.is_empty() {
                                 return None;
                             }
+                            let mode_factory_c = self
+                                .cached_factory_limits
+                                .as_ref()
+                                .and_then(|fl| {
+                                    fl.factory_prochot_celsius(mode_key, p.tj_max_celsius)
+                                })
+                                .unwrap_or(p.factory_celsius);
                             Some(preysense_config::schema::CpuThermalLimitBaseline {
                                 hardware_key: hw_key,
                                 tj_max_celsius: p.tj_max_celsius,
-                                offset_celsius: (p.tj_max_celsius - p.factory_celsius).max(0),
+                                offset_celsius: (p.tj_max_celsius - mode_factory_c).max(0),
                             })
                         });
                     let matches_captured = |saved: &preysense_config::schema::CpuThermalLimitBaseline,
@@ -10076,6 +10480,28 @@ impl AppRuntimeCore {
                         baseline_to_persist.clone_from(&effective_baseline);
                     }
                     baseline = effective_baseline;
+                }
+                // Editing a non-active mode persists the per-mode override without mutating live MSR 0x1A2.
+                if target_mode != self.state.active_mode {
+                    let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                        if let Some(base) = baseline_to_persist.clone() {
+                            let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
+                                preysense_config::schema::CpuThermalLimitSettings {
+                                    enabled: false,
+                                    target_celsius: None,
+                                    baseline: None,
+                                    restore_pending: false,
+                                },
+                            );
+                            entry.baseline = Some(base);
+                            entry.restore_pending = false;
+                        }
+                        let t = &mut cfg.profiles.mode_mut(mode_key).tuning;
+                        t.apply_cpu_thermal_limit = eff_enabled;
+                        t.cpu_thermal_limit_celsius = target_override;
+                    });
+                    self.sync_open_thermal_limit_snapshots();
+                    return;
                 }
                 self.cpu_thermal_limit_gen = self.cpu_thermal_limit_gen.wrapping_add(1);
                 let revision = self.cpu_thermal_limit_gen;
@@ -10099,12 +10525,22 @@ impl AppRuntimeCore {
                             offset_celsius: b.offset_celsius,
                         }
                     });
+                    let mode_factory_override = self
+                        .cached_factory_limits
+                        .as_ref()
+                        .zip(self.tuning_probe.thermal)
+                        .and_then(|(fl, p)| {
+                            fl.factory_prochot_celsius(mode_key, p.tj_max_celsius)
+                                .and_then(|fc| u8::try_from(fc).ok())
+                        });
                     let id = RequestId(self.next_request_id);
                     self.next_request_id = self.next_request_id.wrapping_add(1);
-                    let target_u8 = eff_target.and_then(|v| u8::try_from(v).ok());
+                    let target_u8 = if eff_enabled {
+                        eff_target.and_then(|v| u8::try_from(v).ok())
+                    } else {
+                        mode_factory_override
+                    };
                     self.battery_write_rx.push(runtime.transaction(move |rt| {
-                        // Persist the captured factory baseline durably BEFORE writing MSR 0x1A2
-                        // so an interruption cannot leave a custom override without its baseline.
                         if let Some(base) = baseline_to_persist {
                             let persist_res = store_for_worker
                                 .mark_dirty_update(Instant::now(), |cfg| {
@@ -10117,16 +10553,17 @@ impl AppRuntimeCore {
                                         },
                                     );
                                     entry.baseline = Some(base.clone());
-                                    // PROCHOT is set-and-forget (re-applied on startup/restore/resume, never reverted).
                                     entry.restore_pending = false;
                                 })
                                 .and_then(|()| store_for_worker.flush().map(|_| ()));
                             if let Err(err) = persist_res {
                                 return (
                                     BatteryWriteKind::CpuThermalLimit {
+                                        mode: target_mode,
                                         enabled: eff_enabled,
                                         target_celsius: eff_target,
                                         reset,
+                                        persist: true,
                                         revision,
                                     },
                                     Err(format!("Failed to persist PROCHOT baseline: {err}")),
@@ -10146,6 +10583,14 @@ impl AppRuntimeCore {
                             } else {
                                 CommandOutcome::Rejected
                             }
+                        } else if !eff_enabled && let Some(factory_c) = target_u8 {
+                            rt.reapply_cpu_thermal_limit_with_baseline(
+                                id,
+                                rt.coordinator().state().generation,
+                                factory_c,
+                                persisted.as_ref(),
+                            )
+                            .outcome
                         } else {
                             rt.handle_command(CommandEnvelope {
                                 request_id: id,
@@ -10168,9 +10613,11 @@ impl AppRuntimeCore {
                         };
                         (
                             BatteryWriteKind::CpuThermalLimit {
+                                mode: target_mode,
                                 enabled: eff_enabled,
                                 target_celsius: eff_target,
                                 reset,
+                                persist: true,
                                 revision,
                             },
                             res,
@@ -10203,21 +10650,13 @@ impl AppRuntimeCore {
                         Some(CommandOutcome::Applied | CommandOutcome::NoOp)
                     ) {
                         let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
-                            let entry = cfg.profiles.cpu_thermal_limit.get_or_insert(
-                                preysense_config::schema::CpuThermalLimitSettings {
-                                    enabled: false,
-                                    target_celsius: None,
-                                    baseline: None,
-                                    restore_pending: false,
-                                },
-                            );
-                            entry.enabled = eff_enabled;
-                            entry.target_celsius = eff_target;
-                            entry.restore_pending = false;
+                            let t = &mut cfg.profiles.mode_mut(mode_key).tuning;
+                            t.apply_cpu_thermal_limit = eff_enabled;
+                            t.cpu_thermal_limit_celsius = target_override;
                         });
                     } else {
                         self.log.logger().warn(&format!(
-                            "CPU thermal limit commit did not succeed (enabled={eff_enabled}, reset={reset}, outcome={outcome:?})."
+                            "CPU thermal limit commit did not succeed (mode={mode_key}, enabled={eff_enabled}, reset={reset}, outcome={outcome:?})."
                         ));
                     }
                     self.request_tuning_probe();
@@ -12035,6 +12474,7 @@ impl AppRuntimeCore {
                 self.pending_gpu_cap = None;
                 self.gpu_cap_rx = None;
                 self.gpu_cap_gen = self.gpu_cap_gen.wrapping_add(1);
+                self.cancel_game_pl1_verify();
                 self.mode_policy = None;
                 self.mode_policy_rx = None;
                 self.session_policy_gen = self.session_policy_gen.wrapping_add(1);
@@ -12054,6 +12494,8 @@ impl AppRuntimeCore {
                 self.ac_inlet = AcInletState::Unknown;
                 self.usb_c_pd_active = false;
                 self.usb_c_pd_watts = None;
+                self.mode_transition_gen
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 self.state.mode_scheduler.cancel();
                 self.suspended = true;
             }
@@ -12534,6 +12976,7 @@ impl AppRuntimeCore {
         self.pending_gpu_cap = None;
         self.gpu_cap_rx = None;
         self.gpu_cap_gen = self.gpu_cap_gen.wrapping_add(1);
+        self.cancel_game_pl1_verify();
         self.session_policy_gen = self.session_policy_gen.wrapping_add(1);
         self.policy_write_gen
             .store(self.session_policy_gen, Ordering::Release);
@@ -12823,6 +13266,7 @@ pub fn run_native_app_with_options(
             core.auto_refresh_retry_at.filter(|_| !core.suspended),
             core.display_deadline(now),
             core.gpu_cap_deadline(),
+            core.game_pl1_verify_deadline(),
             core.update_check_deadline(),
             core.lighting_restore_deadline(now),
             tray_retry_at,
@@ -13062,6 +13506,7 @@ pub fn run_native_app_with_options(
         core.poll_mode_lighting_restore(Instant::now());
         core.dispatch_mode_policy();
         core.poll_gpu_cap(Instant::now());
+        core.poll_game_pl1_verify(Instant::now());
         core.dispatch_staged_mode();
     }
 
@@ -13206,7 +13651,6 @@ mod tests {
                 0,
                 None,
                 previous,
-                false,
             );
             if outcome == CommandOutcome::Rejected {
                 assert_eq!(core.mode_key_previous_mode, Some(PowerMode::Quiet));
@@ -13507,6 +13951,8 @@ mod tests {
             pl1_watts: Some(120),
             pl2_watts: Some(60),
             tau_seconds: Some(4),
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: None,
             apply_cpu_processor_policy: false,
             p_core_max_mhz: None,
             e_core_max_mhz: None,
@@ -13880,6 +14326,8 @@ mod tests {
             pl1_watts: Some(300),
             pl2_watts: Some(95),
             tau_seconds: Some(12),
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: None,
             apply_cpu_processor_policy: true,
             p_core_max_mhz: Some(4800),
             e_core_max_mhz: Some(3600),
@@ -14610,7 +15058,8 @@ mod tests {
         let mut core = AppRuntimeCore::open(&opts).expect("open core");
         core.open_window(WindowSurfaceId::ModeSettings);
 
-        // Save 88 C -> persists config and immediately syncs ModeSettingsView (Save disabled, Reset enabled).
+        // Save 88 C -> persists per-mode override and immediately syncs ModeSettingsView.
+        let active_key = mode_config_key(core.state.active_mode);
         core.handle_hw_view_action(HwViewAction::CommitCpuThermalLimit {
             enabled: true,
             target_celsius: Some(88),
@@ -14618,10 +15067,12 @@ mod tests {
         });
         let saved = core
             .store
-            .read(|cfg| cfg.profiles.cpu_thermal_limit.clone())
-            .expect("saved thermal limit");
-        assert!(saved.enabled);
-        assert_eq!(saved.target_celsius, Some(88));
+            .read(|cfg| cfg.profiles.mode(active_key).tuning.clone());
+        assert!(saved.apply_cpu_thermal_limit);
+        assert_eq!(
+            saved.cpu_thermal_limit_celsius,
+            preysense_config::schema::SparseOverride::Value(88)
+        );
         core.windows
             .mode_settings
             .as_ref()
@@ -14637,7 +15088,7 @@ mod tests {
                 assert_eq!(v.thermal_limit_prochot_celsius, Some(88));
             });
 
-        // Reset -> clears config override and immediately restores ModeSettingsView to factory 100 C.
+        // Reset -> clears per-mode override and immediately restores ModeSettingsView to factory 100 C.
         core.handle_hw_view_action(HwViewAction::CommitCpuThermalLimit {
             enabled: false,
             target_celsius: None,
@@ -14645,10 +15096,9 @@ mod tests {
         });
         let reset_cfg = core
             .store
-            .read(|cfg| cfg.profiles.cpu_thermal_limit.clone())
-            .expect("reset thermal limit");
-        assert!(!reset_cfg.enabled);
-        assert_eq!(reset_cfg.target_celsius, None);
+            .read(|cfg| cfg.profiles.mode(active_key).tuning.clone());
+        assert!(!reset_cfg.apply_cpu_thermal_limit);
+        assert!(reset_cfg.cpu_thermal_limit_celsius.is_inherit());
         core.windows
             .mode_settings
             .as_ref()
@@ -14664,6 +15114,55 @@ mod tests {
                 assert_eq!(v.thermal_limit_prochot_celsius, Some(100));
             });
 
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_global_prochot_migrates_to_per_mode_overrides_preserving_baseline() {
+        let dir = std::env::temp_dir().join(format!(
+            "preysense_prochot_migrate_{}_{}",
+            std::process::id(),
+            now_ns()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let cfg_path = dir.join("preysense.json");
+        let mut initial = preysense_config::schema::PreySenseConfigV5::default();
+        initial.profiles.cpu_thermal_limit =
+            Some(preysense_config::schema::CpuThermalLimitSettings {
+                enabled: true,
+                target_celsius: Some(91),
+                baseline: Some(preysense_config::schema::CpuThermalLimitBaseline {
+                    hardware_key: "cpu-test".to_owned(),
+                    tj_max_celsius: 105,
+                    offset_celsius: 8,
+                }),
+                restore_pending: false,
+            });
+        fs::write(&cfg_path, initial.to_pretty_json().unwrap()).unwrap();
+
+        let opts = AppHostOptions {
+            start_minimized: true,
+            simulate: Some(SimulatorScenario::Phn16s71),
+            config_path: cfg_path,
+            log_dir: Some(dir.clone()),
+        };
+        let mut core = AppRuntimeCore::open(&opts).expect("open core");
+        core.store.read(|cfg| {
+            let legacy = cfg.profiles.cpu_thermal_limit.as_ref().unwrap();
+            assert!(!legacy.enabled);
+            assert_eq!(legacy.target_celsius, None);
+            assert!(legacy.baseline.is_some());
+            for mode in preysense_config::schema::CANONICAL_MODE_ORDER {
+                let t = &cfg.profiles.mode(mode).tuning;
+                assert!(t.apply_cpu_thermal_limit);
+                assert_eq!(
+                    t.cpu_thermal_limit_celsius,
+                    preysense_config::schema::SparseOverride::Value(91)
+                );
+            }
+        });
         core.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
@@ -15637,6 +16136,8 @@ mod tests {
             pl1_watts: Some(110),
             pl2_watts: Some(135),
             tau_seconds: Some(8),
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: None,
             apply_cpu_processor_policy: false,
             p_core_max_mhz: None,
             e_core_max_mhz: None,
@@ -15714,6 +16215,8 @@ mod tests {
             pl1_watts: Some(75),
             pl2_watts: Some(95),
             tau_seconds: Some(6),
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: None,
             apply_cpu_processor_policy: false,
             p_core_max_mhz: None,
             e_core_max_mhz: None,
@@ -16142,6 +16645,7 @@ mod tests {
             TuningProbe {
                 thermal: Some(thermal),
                 gpu_range: None,
+                gpu_baseline: None,
             },
             None,
         ))
@@ -16160,6 +16664,7 @@ mod tests {
             TuningProbe {
                 thermal: None,
                 gpu_range: Some((60, 115)),
+                gpu_baseline: Some(70),
             },
             None,
         ))
@@ -16175,6 +16680,7 @@ mod tests {
             TuningProbe {
                 thermal: Some(thermal),
                 gpu_range: Some((50, 140)),
+                gpu_baseline: None,
             },
         );
         assert_eq!(core.tuning_probe.gpu_range, None);

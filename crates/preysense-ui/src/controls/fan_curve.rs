@@ -624,9 +624,9 @@ impl FanCurveCanvas {
         };
         match self.mode {
             FanCurveMode::Software { use_rpm: false, .. } => {
-                format!("{display_temp}°C · {}%", pt.value)
+                format!("{display_temp} °C · {}%", pt.value)
             }
-            _ => format!("{display_temp}°C · {} RPM", pt.value),
+            _ => format!("{display_temp} °C · {} RPM", pt.value),
         }
     }
 
@@ -742,7 +742,7 @@ impl FanCurveCanvas {
         motion_ctx: Option<(&MotionEngine, u64)>,
     ) -> Result<(), RenderError> {
         const TEMP_LABELS: [&str; 11] = [
-            "0°C", "10°C", "20°C", "30°C", "40°C", "50°C", "60°C", "70°C", "80°C", "90°C", "100°C",
+            "0 °C", "10 °C", "20 °C", "30 °C", "40 °C", "50 °C", "60 °C", "70 °C", "80 °C", "90 °C", "100 °C",
         ];
         const PCT_LABELS: [&str; 6] = ["0%", "20%", "40%", "60%", "80%", "100%"];
 
@@ -987,10 +987,10 @@ impl FanCurveCanvas {
             };
             match self.mode {
                 FanCurveMode::Software { use_rpm: false, .. } => {
-                    let _ = write!(text_buf, "{display_temp}°C · {}%", sel_pt.value);
+                    let _ = write!(text_buf, "{display_temp} °C · {}%", sel_pt.value);
                 }
                 _ => {
-                    let _ = write!(text_buf, "{display_temp}°C · {} RPM", sel_pt.value);
+                    let _ = write!(text_buf, "{display_temp} °C · {} RPM", sel_pt.value);
                 }
             }
             let text = text_buf.as_str();

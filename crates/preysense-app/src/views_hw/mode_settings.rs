@@ -17,9 +17,10 @@ use super::tuning_settings::{draw_index_slider, finish_slider};
 use preysense_contracts::{GpuModeTile, PowerMode};
 use preysense_i18n::StringKey;
 use preysense_ui::controls::{
-    Button, ButtonVariant, CollapsibleSection, CpuFrequencySliderRow, CpuPowerLimitSliderRow,
-    InteractionState, RectangularSwitch, SegmentedTabs, SettingDropdownRow, SettingSliderRow,
-    SettingSwitchRow, ThemedIcon, Tooltip, TooltipMotionState, WindowFooterSurface, WindowTitleBar,
+    Button, ButtonVariant, CardSectionStack, CollapsibleSection, CpuFrequencySliderRow,
+    CpuPowerLimitSliderRow, InteractionState, RectangularSwitch, SegmentedTabs, SettingDropdownRow,
+    SettingSliderRow, SettingSwitchRow, ThemedIcon, Tooltip, TooltipMotionState,
+    WindowFooterSurface, WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::motion::{MotionEngine, animations_allowed_for};
@@ -75,6 +76,9 @@ const NODE_TUNING_SETTINGS_HDR: u64 = 0x3148;
 const NODE_TUNING_EPO_SW: u64 = 0x3149;
 const NODE_TUNING_THERMAL_SW: u64 = 0x314A;
 const NODE_TUNING_COOLBOOST_SW: u64 = 0x314B;
+const NODE_GAME_PROFILE_SW: u64 = 0x314C;
+const NODE_GAME_FAN_SW: u64 = 0x314D;
+const NODE_GAME_FAN_TABS: u64 = 0x314E;
 const NODE_TUNING_TOOLTIP: u64 = 0x3160;
 
 /// Draws a collapsible expander chevron (`Lucide.ChevronRight` -> `Lucide.ChevronDown`)
@@ -212,8 +216,6 @@ enum TuningHit {
     Settings,
     Epo,
     Thermal,
-    ThermalReset,
-    ThermalSave,
     CoolBoost,
     Slider(TuningSlider),
     Item(usize),
@@ -236,6 +238,19 @@ pub mod frequency;
 mod game;
 
 use frequency::{FrequencyBaseline, ResolvedFrequency, frequency_override};
+
+struct CpuCardGeometry {
+    height: f32,
+    boost_y: f32,
+    boost_body: f32,
+    limits_y: f32,
+    limits_body: f32,
+    thermal_show: bool,
+    thermal_y: f32,
+    thermal_body: f32,
+    policy_y: f32,
+    policy_body: f32,
+}
 
 struct TuningLayout {
     fan_controls: DipRect,
@@ -261,8 +276,6 @@ struct TuningLayout {
     epo: DipRect,
     thermal: DipRect,
     thermal_clip: DipRect,
-    thermal_reset: DipRect,
-    thermal_save: DipRect,
     coolboost: DipRect,
     tracks: [(TuningSlider, DipRect); 8],
 }
@@ -325,6 +338,7 @@ pub struct ModeSettingsView {
     /// Unclamped genuine factory/measured readouts (never clamped to 5..250 W).
     pub factory_pl1_readout_watts: Option<i32>,
     pub factory_pl2_readout_watts: Option<i32>,
+    factory_pl_by_mode: [(Option<i32>, Option<i32>); 5],
 
     // CPU Frequency & Scheduling
     pub cpu_policy_supported: bool,
@@ -370,6 +384,7 @@ pub struct ModeSettingsView {
 
     pub verification_text: Option<String>,
     boost_open: bool,
+    last_popup_boost: bool,
     pressed: Option<TuningHit>,
     hover: Option<TuningHit>,
     tooltip_motion: TooltipMotionState,
@@ -480,6 +495,7 @@ impl ModeSettingsView {
             tau_selected: false,
             factory_pl1_readout_watts: None,
             factory_pl2_readout_watts: None,
+            factory_pl_by_mode: [(None, None); 5],
             cpu_policy_supported: true,
             apply_cpu_policy: false,
             p_core_max_freq,
@@ -520,6 +536,7 @@ impl ModeSettingsView {
             coolboost_enabled: false,
             verification_text: None,
             boost_open: false,
+            last_popup_boost: false,
             pressed: None,
             hover: None,
             tooltip_motion: TooltipMotionState::new(NODE_TUNING_TOOLTIP),
@@ -915,59 +932,27 @@ impl ModeSettingsView {
         )
     }
 
-    /// Toggles PROCHOT override; turning off a saved override emits immediate factory restore.
+    /// Toggles per-mode PROCHOT override; persisted and applied by footer Save.
     pub fn set_prochot_enabled(&mut self, checked: bool) {
         if !self.thermal_limit_supported {
             return;
         }
         let prev_expanded = self.thermal_limit_editor.ui_state().details_expanded;
-        let restore_now = self.thermal_limit_editor.set_toggle(checked);
+        let _ = self.thermal_limit_editor.set_toggle(checked);
         let next_expanded = self.thermal_limit_editor.ui_state().details_expanded;
         if prev_expanded != next_expanded {
             self.motion
                 .trigger_content_reveal(NODE_PROCHOT_REVEAL, next_expanded, Instant::now());
         }
-        if restore_now {
-            self.pending_actions
-                .push(HwViewAction::CommitCpuThermalLimit {
-                    enabled: false,
-                    target_celsius: None,
-                    reset: false,
-                });
-        }
+        self.unsaved_draft = true;
     }
 
     pub fn set_prochot_draft_celsius(&mut self, celsius: i32) {
+        if !self.thermal_limit_supported {
+            return;
+        }
         self.thermal_limit_editor.set_target_draft(celsius);
-    }
-
-    pub fn click_prochot_save(&mut self) {
-        if !self.thermal_limit_supported {
-            return;
-        }
-        let ui = self.thermal_limit_editor.ui_state();
-        if ui.save_enabled {
-            self.pending_actions
-                .push(HwViewAction::CommitCpuThermalLimit {
-                    enabled: true,
-                    target_celsius: Some(ui.draft_target_c),
-                    reset: false,
-                });
-        }
-    }
-
-    pub fn click_prochot_reset(&mut self) {
-        if !self.thermal_limit_supported {
-            return;
-        }
-        if self.thermal_limit_editor.ui_state().reset_enabled {
-            self.pending_actions
-                .push(HwViewAction::CommitCpuThermalLimit {
-                    enabled: false,
-                    target_celsius: None,
-                    reset: true,
-                });
-        }
+        self.unsaved_draft = true;
     }
 
     pub fn click_reset(&mut self) {
@@ -989,6 +974,7 @@ impl ModeSettingsView {
             WindowsPowerModeChoice::Balanced => 1,
             WindowsPowerModeChoice::BestPerformance => 2,
         };
+        let prochot_ui = self.thermal_limit_editor.ui_state();
         self.pending_actions.push(HwViewAction::SaveTuningProfile {
             mode: self.selected_mode,
             apply_windows_power_mode: self.apply_windows_power_mode,
@@ -1003,6 +989,9 @@ impl ModeSettingsView {
             pl1_watts: self.pl1_row.watts.map(|w| w as i32),
             pl2_watts: self.pl2_row.watts.map(|w| w as i32),
             tau_seconds: self.selected_tau(),
+            apply_cpu_thermal_limit: self.thermal_limit_supported && prochot_ui.toggle_checked,
+            cpu_thermal_limit_celsius: (self.thermal_limit_supported && prochot_ui.toggle_checked)
+                .then_some(prochot_ui.draft_target_c),
             apply_cpu_processor_policy: self.apply_cpu_policy,
             p_core_max_mhz: self.frequency_caps[0],
             e_core_max_mhz: self.frequency_caps[1],
@@ -1075,43 +1064,86 @@ impl ModeSettingsView {
     }
 
     fn windows_power_mode_card_height_for(&self, animated: bool) -> f32 {
-        if self.windows_power_mode_supported {
-            48.0 + 50.0
-                * self.reveal_for(NODE_WINDOWS_REVEAL, self.apply_windows_power_mode, animated)
-        } else {
-            0.0
+        if !self.windows_power_mode_supported {
+            return 0.0;
         }
+        let mut stack = CardSectionStack::new();
+        let body =
+            50.0 * self.reveal_for(NODE_WINDOWS_REVEAL, self.apply_windows_power_mode, animated);
+        stack.push(SpacingTokens::SETTING_HEADER_HEIGHT, body);
+        stack.total_height()
     }
 
     fn windows_power_mode_card_height(&self) -> f32 {
         self.windows_power_mode_card_height_for(false)
     }
 
+    fn cpu_card_geometry(&self, animated: bool) -> CpuCardGeometry {
+        let header_h = SpacingTokens::SETTING_HEADER_HEIGHT;
+        let mut stack = CardSectionStack::new();
+
+        let boost_body = if self.cpu_boost_supported {
+            50.0 * self.reveal_for(NODE_BOOST_REVEAL, self.apply_cpu_boost, animated)
+        } else {
+            0.0
+        };
+        let boost_y = if self.cpu_boost_supported {
+            stack.push(header_h, boost_body)
+        } else {
+            0.0
+        };
+
+        let limits_body = if self.cpu_limits_supported {
+            180.0 * self.reveal_for(NODE_LIMITS_REVEAL, self.apply_cpu_limits, animated)
+        } else {
+            0.0
+        };
+        let limits_y = if self.cpu_limits_supported {
+            stack.push(header_h, limits_body)
+        } else {
+            0.0
+        };
+
+        let thermal_show = self.thermal_limit_supported;
+        let thermal_body = if thermal_show {
+            self.prochot_body_height_for(animated)
+        } else {
+            0.0
+        };
+        let thermal_y = if thermal_show {
+            stack.push(header_h, thermal_body)
+        } else {
+            0.0
+        };
+
+        let policy_body = if self.cpu_policy_supported {
+            let full = if self.hybrid_cpu { 122.0 } else { 66.0 };
+            full * self.reveal_for(NODE_POLICY_REVEAL, self.apply_cpu_policy, animated)
+        } else {
+            0.0
+        };
+        let policy_y = if self.cpu_policy_supported {
+            stack.push(header_h, policy_body)
+        } else {
+            0.0
+        };
+
+        CpuCardGeometry {
+            height: stack.total_height(),
+            boost_y,
+            boost_body,
+            limits_y,
+            limits_body,
+            thermal_show,
+            thermal_y,
+            thermal_body,
+            policy_y,
+            policy_body,
+        }
+    }
+
     fn cpu_card_height_for(&self, animated: bool) -> f32 {
-        let pad = SpacingTokens::CARD_PADDING;
-        let mut y = pad;
-        let mut count = 0usize;
-        if self.cpu_boost_supported {
-            y += if count > 0 { 14.0 } else { 0.0 }
-                + 24.0
-                + 50.0 * self.reveal_for(NODE_BOOST_REVEAL, self.apply_cpu_boost, animated);
-            count += 1;
-        }
-        if self.cpu_limits_supported {
-            y += if count > 0 { 14.0 } else { 0.0 }
-                + 24.0
-                + 180.0 * self.reveal_for(NODE_LIMITS_REVEAL, self.apply_cpu_limits, animated);
-            count += 1;
-        }
-        if self.cpu_policy_supported {
-            let policy_body = if self.hybrid_cpu { 122.0 } else { 66.0 };
-            y += if count > 0 { 14.0 } else { 0.0 }
-                + 24.0
-                + policy_body
-                    * self.reveal_for(NODE_POLICY_REVEAL, self.apply_cpu_policy, animated);
-            count += 1;
-        }
-        if count == 0 { 0.0 } else { y + pad }
+        self.cpu_card_geometry(animated).height
     }
 
     fn cpu_card_height(&self) -> f32 {
@@ -1119,11 +1151,13 @@ impl ModeSettingsView {
     }
 
     fn gpu_card_height_for(&self, animated: bool) -> f32 {
-        if self.gpu_limits_supported {
-            48.0 + 66.0 * self.reveal_for(NODE_GPU_REVEAL, self.apply_gpu_limits, animated)
-        } else {
-            0.0
+        if !self.gpu_limits_supported {
+            return 0.0;
         }
+        let mut stack = CardSectionStack::new();
+        let body = 66.0 * self.reveal_for(NODE_GPU_REVEAL, self.apply_gpu_limits, animated);
+        stack.push(SpacingTokens::SETTING_HEADER_HEIGHT, body);
+        stack.total_height()
     }
 
     fn gpu_card_height(&self) -> f32 {
@@ -1138,7 +1172,7 @@ impl ModeSettingsView {
         }
     }
 
-    fn prochot_section_height_for(&self, animated: bool) -> f32 {
+    fn prochot_body_height_for(&self, animated: bool) -> f32 {
         if !self.thermal_limit_supported {
             return 0.0;
         }
@@ -1147,10 +1181,10 @@ impl ModeSettingsView {
             self.thermal_limit_editor.ui_state().details_expanded,
             animated,
         );
-        38.0 + 88.0 * prochot_p
+        66.0 * prochot_p
     }
 
-    fn global_tuning_body_height(&self, animated: bool) -> f32 {
+    fn global_tuning_body_height(&self, _animated: bool) -> f32 {
         let mut body = if self.adapter_preset_watts.is_empty() {
             0.0
         } else {
@@ -1158,9 +1192,6 @@ impl ModeSettingsView {
         };
         if self.intel_epo_supported {
             body += self.epo_row_height();
-        }
-        if self.thermal_limit_supported {
-            body += self.prochot_section_height_for(animated);
         }
         if self.supports_coolboost {
             body += 38.0;
@@ -1210,31 +1241,25 @@ impl ModeSettingsView {
         let windows_card = card(self.windows_power_mode_card_height_for(true));
         let windows = card_row(windows_card, pad, 24.0);
         let windows_choices = card_row(windows_card, pad + 36.0, 38.0);
-        let cpu = card(self.cpu_card_height_for(true));
-        let boost = card_row(cpu, pad, 24.0);
-        let boost_mode = card_row(cpu, pad + 38.0, 34.0);
-        let boost_p = self.reveal_for(NODE_BOOST_REVEAL, self.apply_cpu_boost, true);
-        let limits_y = pad
-            + if self.cpu_boost_supported {
-                38.0 + 50.0 * boost_p
-            } else {
-                0.0
-            };
-        let limits = card_row(cpu, limits_y, 24.0);
-        let limits_p = self.reveal_for(
-            NODE_LIMITS_REVEAL,
-            self.cpu_limits_supported && self.apply_cpu_limits,
-            true,
-        );
-        let policy_y = limits_y
-            + if self.cpu_limits_supported {
-                38.0 + 180.0 * limits_p
-            } else {
-                0.0
-            };
-        let policy = card_row(cpu, policy_y, 24.0);
+        let header_h = SpacingTokens::SETTING_HEADER_HEIGHT;
+        let cpu_geo = self.cpu_card_geometry(true);
+        let cpu = card(cpu_geo.height);
+        let boost = card_row(cpu, cpu_geo.boost_y, header_h);
+        let boost_mode = card_row(cpu, cpu_geo.boost_y + 38.0, 34.0);
+        let limits_y = cpu_geo.limits_y;
+        let limits = card_row(cpu, limits_y, header_h);
+        let thermal_show = cpu_geo.thermal_show;
+        let thermal_y = cpu_geo.thermal_y;
+        let thermal = if thermal_show {
+            card_row(cpu, thermal_y, header_h)
+        } else {
+            DipRect::ZERO
+        };
+        let thermal_track = card_row(cpu, thermal_y + 60.0, 30.0);
+        let policy_y = cpu_geo.policy_y;
+        let policy = card_row(cpu, policy_y, header_h);
         let gpu_card = card(self.gpu_card_height_for(true));
-        let gpu = card_row(gpu_card, pad, 24.0);
+        let gpu = card_row(gpu_card, pad, header_h);
         let fan_controls = card(self.fan_height.get());
         let settings = card(self.global_tuning_card_height_for(true));
         let heading = DipRect::new(settings.x, settings.y, settings.width, 44.0);
@@ -1242,22 +1267,6 @@ impl ModeSettingsView {
         let epo = card_row(settings, cur_y + 6.0, 26.0);
         if self.intel_epo_supported {
             cur_y += self.epo_row_height();
-        }
-        let prochot_y = cur_y;
-        let thermal = card_row(settings, prochot_y + 6.0, 24.0);
-        let thermal_track = DipRect::new(
-            thermal.x,
-            settings.y + prochot_y + 56.0,
-            thermal.width,
-            28.0,
-        );
-        let btn_w = 78.0_f32;
-        let btn_h = 26.0_f32;
-        let btn_y = thermal_track.bottom() + 8.0;
-        let thermal_save = DipRect::new(thermal.right() - btn_w, btn_y, btn_w, btn_h);
-        let thermal_reset = DipRect::new(thermal_save.x - 8.0 - btn_w, btn_y, btn_w, btn_h);
-        if self.thermal_limit_supported {
-            cur_y += self.prochot_section_height_for(true);
         }
         let adapter_y = cur_y;
         let adapter_track = if self.adapter_preset_watts.is_empty() {
@@ -1287,12 +1296,6 @@ impl ModeSettingsView {
                 .intersect(card)
                 .unwrap_or(DipRect::ZERO)
         };
-        let policy_p = self.reveal_for(NODE_POLICY_REVEAL, self.apply_cpu_policy, true);
-        let thermal_p = self.reveal_for(
-            NODE_PROCHOT_REVEAL,
-            self.thermal_limit_editor.ui_state().details_expanded,
-            true,
-        );
         TuningLayout {
             fan_controls,
             profile: Self::game_switch(bounds),
@@ -1305,24 +1308,18 @@ impl ModeSettingsView {
             cpu,
             boost,
             boost_mode,
-            boost_clip: reveal_clip(cpu, boost, 50.0 * boost_p),
+            boost_clip: reveal_clip(cpu, boost, cpu_geo.boost_body),
             limits,
-            limits_clip: reveal_clip(cpu, limits, 180.0 * limits_p),
+            limits_clip: reveal_clip(cpu, limits, cpu_geo.limits_body),
             policy,
-            policy_clip: reveal_clip(
-                cpu,
-                policy,
-                policy_p * if self.hybrid_cpu { 122.0 } else { 66.0 },
-            ),
+            policy_clip: reveal_clip(cpu, policy, cpu_geo.policy_body),
             gpu_card,
             gpu,
             settings,
             heading,
             epo,
             thermal,
-            thermal_clip: reveal_clip(settings, thermal, 88.0 * thermal_p),
-            thermal_reset,
-            thermal_save,
+            thermal_clip: reveal_clip(cpu, thermal, cpu_geo.thermal_body),
             coolboost,
             tracks,
         }
@@ -1359,11 +1356,21 @@ impl ModeSettingsView {
     }
 
     fn dismiss_popup(&mut self) -> bool {
-        let was_open = self.mode_dropdown.popup_open || self.boost_open;
+        let now = Instant::now();
+        let mode_was = self.mode_dropdown.popup_open;
+        let boost_was = self.boost_open;
+        if mode_was {
+            self.last_popup_boost = false;
+            self.motion.trigger_popup_open(NODE_MODE_POPUP, false, now);
+        }
+        if boost_was {
+            self.last_popup_boost = true;
+            self.motion.trigger_popup_open(NODE_BOOST_POPUP, false, now);
+        }
         self.mode_dropdown.popup_open = false;
         self.boost_open = false;
         self.hover = None;
-        was_open
+        mode_was || boost_was
     }
 
     fn hit(&self, pt: DipPoint, l: &TuningLayout, ctx: &HwViewContext) -> Option<TuningHit> {
@@ -1444,13 +1451,13 @@ impl ModeSettingsView {
         }
         let policy_blocked = self.intel_epo_blocking;
         let settings_vis = !self.embedded && self.game.is_none() && self.tuning_settings_expanded;
-        let thermal = settings_vis
-            && self.thermal_limit_supported
+        let thermal = self.thermal_limit_supported
             && self.thermal_limit_editor.can_set();
         for (visible, row, target) in [
             (self.windows_power_mode_supported, l.windows, Windows),
             (self.cpu_boost_supported, l.boost, Boost),
             (self.cpu_limits_supported, l.limits, Limits),
+            (thermal, l.thermal, Thermal),
             (
                 self.cpu_policy_supported && !policy_blocked,
                 l.policy,
@@ -1462,7 +1469,6 @@ impl ModeSettingsView {
                 l.epo,
                 Epo,
             ),
-            (thermal && l.settings.contains(pt), l.thermal, Thermal),
             (
                 settings_vis && self.supports_coolboost && l.settings.contains(pt),
                 l.coolboost,
@@ -1471,15 +1477,6 @@ impl ModeSettingsView {
         ] {
             if visible && switch_rect(row).contains(pt) {
                 return Some(target);
-            }
-        }
-        let ui = self.thermal_limit_editor.ui_state();
-        if thermal && ui.details_expanded && l.thermal_clip.contains(pt) {
-            if ui.reset_enabled && l.thermal_reset.contains(pt) {
-                return Some(ThermalReset);
-            }
-            if ui.save_enabled && l.thermal_save.contains(pt) {
-                return Some(ThermalSave);
             }
         }
         l.tracks
@@ -1499,12 +1496,20 @@ impl ModeSettingsView {
         let now = Instant::now();
         match hit {
             Mode => {
+                if self.boost_open {
+                    self.motion.trigger_popup_open(NODE_BOOST_POPUP, false, now);
+                }
                 self.boost_open = false;
+                self.last_popup_boost = false;
                 self.mode_dropdown.popup_open = true;
                 self.motion.trigger_popup_open(NODE_MODE_POPUP, true, now);
             }
             BoostMode => {
+                if self.mode_dropdown.popup_open {
+                    self.motion.trigger_popup_open(NODE_MODE_POPUP, false, now);
+                }
                 self.mode_dropdown.popup_open = false;
+                self.last_popup_boost = true;
                 self.boost_open = true;
                 self.motion.trigger_popup_open(NODE_BOOST_POPUP, true, now);
             }
@@ -1606,8 +1611,6 @@ impl ModeSettingsView {
                         .trigger_switch_progress(NODE_TUNING_THERMAL_SW, prev, next, now);
                 }
             }
-            ThermalReset => self.click_prochot_reset(),
-            ThermalSave => self.click_prochot_save(),
             CoolBoost => {
                 let prev = self.coolboost_enabled;
                 let next = !prev;
@@ -1642,9 +1645,7 @@ impl ModeSettingsView {
                     && !self.gpu_power_cap.state.disabled
             }
             Thermal => {
-                !self.embedded
-                    && self.tuning_settings_expanded
-                    && self.thermal_limit_supported
+                self.thermal_limit_supported
                     && self.thermal_limit_editor.ui_state().details_expanded
                     && self.thermal_limit_editor.can_set()
             }
@@ -1719,14 +1720,16 @@ impl ModeSettingsView {
                         .push(HwViewAction::SetAdapterPowerLimitPreset(idx));
                 }
             }
-            // Frequency is a profile field saved by the footer. PROCHOT has its own Save.
+            // Frequency and PROCHOT are per-mode profile fields saved by the footer.
             PCore | ECore => {
                 let core = usize::from(id == ECore);
                 self.frequency_caps[core] = self.frequency_cap_for(core, value);
                 self.refresh_frequency_rows();
                 self.unsaved_draft = true;
             }
-            Thermal => {}
+            Thermal => {
+                self.unsaved_draft = true;
+            }
         }
     }
 
@@ -1816,31 +1819,59 @@ impl ModeSettingsView {
     }
 
     fn sync_tab_motions(&mut self, bounds: DipRect, ctx: &HwViewContext) {
-        if !self.windows_power_mode_supported {
-            return;
-        }
         let l = self.layout(bounds);
-        self.last_windows_choices.set(Some(l.windows_choices));
-        let dis = !(self.hardware_tuning_enabled && ctx.can_write_hardware)
-            || !self.apply_windows_power_mode;
-        let selected = windows_mode_index(self.windows_power_mode);
-        let states = [0usize, 1, 2].map(|idx| InteractionState {
-            hovered: !dis && self.hover == Some(TuningHit::WindowsChoice(idx)),
-            pressed: !dis && self.pressed == Some(TuningHit::WindowsChoice(idx)),
-            disabled: dis,
-            keyboard_focused: false,
-        });
-        SegmentedTabs::sync_motion_states(
-            &mut self.motion,
-            l.windows_choices,
-            SpacingTokens::SEGMENTED_TAB_GAP,
-            NODE_TUNING_WINDOWS_TABS,
-            selected,
-            &states,
-            ctx.theme.button_main,
-            &ctx.theme,
-            Instant::now(),
-        );
+        let now = Instant::now();
+        if self.windows_power_mode_supported {
+            self.last_windows_choices.set(Some(l.windows_choices));
+            let dis = !(self.hardware_tuning_enabled && ctx.can_write_hardware)
+                || !self.apply_windows_power_mode;
+            let selected = windows_mode_index(self.windows_power_mode);
+            let states = [0usize, 1, 2].map(|idx| InteractionState {
+                hovered: !dis && self.hover == Some(TuningHit::WindowsChoice(idx)),
+                pressed: !dis && self.pressed == Some(TuningHit::WindowsChoice(idx)),
+                disabled: dis,
+                keyboard_focused: false,
+            });
+            SegmentedTabs::sync_motion_states(
+                &mut self.motion,
+                l.windows_choices,
+                SpacingTokens::SEGMENTED_TAB_GAP,
+                NODE_TUNING_WINDOWS_TABS,
+                selected,
+                &states,
+                ctx.theme.button_main,
+                &ctx.theme,
+                now,
+            );
+        }
+        if let Some(game) = &self.game
+            && let Some(mode) = game.edit.tuning.overrides.fans
+        {
+            let dis = !self.hardware_tuning_enabled || !ctx.can_write_hardware;
+            let states = [0usize, 1, 2].map(|idx| InteractionState {
+                hovered: !dis && self.hover == Some(TuningHit::FanChoice(idx)),
+                pressed: !dis && self.pressed == Some(TuningHit::FanChoice(idx)),
+                disabled: dis,
+                keyboard_focused: false,
+            });
+            let fan_tabs_rect = DipRect::new(
+                l.settings.x + SpacingTokens::CARD_PADDING,
+                l.settings.y + 48.0,
+                (l.settings.width - SpacingTokens::CARD_PADDING * 2.0).max(0.0),
+                38.0,
+            );
+            SegmentedTabs::sync_motion_states(
+                &mut self.motion,
+                fan_tabs_rect,
+                SpacingTokens::SEGMENTED_TAB_GAP,
+                NODE_GAME_FAN_TABS,
+                mode as usize,
+                &states,
+                ctx.theme.button_main,
+                &ctx.theme,
+                now,
+            );
+        }
     }
 
     fn animate_hover_change(
@@ -2187,8 +2218,7 @@ impl HwViewSurface for ModeSettingsView {
         let popup_open = self.mode_dropdown.popup_open || self.boost_open;
         let base_enabled = self.hardware_tuning_enabled && ctx.can_write_hardware;
         let enabled = base_enabled && !popup_open;
-        let thermal = !self.embedded && self.tuning_settings_expanded && self.thermal_limit_supported;
-        let thermal_details = thermal && prochot_ui.details_expanded;
+        let thermal = self.thermal_limit_supported;
         let screen = |rect| super::common::dip_rect_to_screen_px(rect, origin_px, ctx.dpi);
         let body = |rect: DipRect, visible: bool| {
             screen(
@@ -2200,12 +2230,6 @@ impl HwViewSurface for ModeSettingsView {
         let track = |id| body(l.visible_track(id), self.slider_enabled(id));
         let settings_body = |rect: DipRect, visible| {
             body(rect.intersect(l.settings).unwrap_or(DipRect::ZERO), visible)
-        };
-        let thermal_button = |rect: DipRect| {
-            body(
-                rect.intersect(l.thermal_clip).unwrap_or(DipRect::ZERO),
-                thermal_details,
-            )
         };
         let footer = self.footer_surface(ctx).action_rects(l.viewport.footer);
 
@@ -2668,6 +2692,47 @@ impl HwViewSurface for ModeSettingsView {
                     );
                 }
             }
+            if thermal {
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1031,
+                    "Tuning.CpuThermalLimitToggle",
+                    ctx.tr(StringKey::CPU_Thermal_Limit_Title),
+                    UiaControlKind::CheckBox,
+                    body(switch_rect(l.thermal), true),
+                    enabled && self.thermal_limit_editor.can_set(),
+                    None,
+                    Some(prochot_ui.toggle_checked),
+                    None,
+                    None,
+                );
+                if prochot_ui.details_expanded {
+                    let th = &self.thermal_slider;
+                    push_uia_node(
+                        store,
+                        root_id,
+                        &mut children,
+                        1032,
+                        "Tuning.SliderThermal",
+                        ctx.tr(StringKey::CPU_Thermal_Limit_Title),
+                        UiaControlKind::Slider,
+                        track(TuningSlider::Thermal),
+                        enabled && self.slider_enabled(TuningSlider::Thermal),
+                        Some(format!("{} °C", prochot_ui.draft_target_c)),
+                        None,
+                        Some(UiaRangeState {
+                            value: f64::from(prochot_ui.draft_target_c),
+                            min: th.min,
+                            max: th.max,
+                            small_change: 1.0,
+                            large_change: 5.0,
+                        }),
+                        None,
+                    );
+                }
+            }
             push_close_button_uia(store, root_id, &mut children, id, ctx, origin_px);
             finish_uia_root(store, root_id, id, &self.title(ctx), origin_px, children);
             return;
@@ -2695,43 +2760,37 @@ impl HwViewSurface for ModeSettingsView {
             "Tuning.CpuThermalLimitToggle",
             ctx.tr(StringKey::CPU_Thermal_Limit_Title),
             UiaControlKind::CheckBox,
-            settings_body(switch_rect(l.thermal), thermal),
+            body(switch_rect(l.thermal), thermal),
             enabled && thermal && self.thermal_limit_editor.can_set(),
             None,
             Some(prochot_ui.toggle_checked),
             None,
             None,
         );
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1013,
-            "Tuning.SaveCpuThermalLimit",
-            ctx.tr(StringKey::CPU_Thermal_Limit_Save),
-            UiaControlKind::Button,
-            thermal_button(l.thermal_save),
-            enabled && thermal_details && prochot_ui.save_enabled,
-            None,
-            None,
-            None,
-            None,
-        );
-        push_uia_node(
-            store,
-            root_id,
-            &mut children,
-            1014,
-            "Tuning.ResetCpuThermalLimit",
-            ctx.tr(StringKey::CPU_Thermal_Limit_Reset),
-            UiaControlKind::Button,
-            thermal_button(l.thermal_reset),
-            enabled && thermal_details && prochot_ui.reset_enabled,
-            None,
-            None,
-            None,
-            None,
-        );
+        if thermal && prochot_ui.details_expanded {
+            let th = &self.thermal_slider;
+            push_uia_node(
+                store,
+                root_id,
+                &mut children,
+                1032,
+                "Tuning.SliderThermal",
+                ctx.tr(StringKey::CPU_Thermal_Limit_Title),
+                UiaControlKind::Slider,
+                track(TuningSlider::Thermal),
+                enabled && self.slider_enabled(TuningSlider::Thermal),
+                Some(format!("{} °C", prochot_ui.draft_target_c)),
+                None,
+                Some(UiaRangeState {
+                    value: f64::from(prochot_ui.draft_target_c),
+                    min: th.min,
+                    max: th.max,
+                    small_change: 1.0,
+                    large_change: 5.0,
+                }),
+                None,
+            );
+        }
         if self.cpu_policy_supported {
             push_uia_node(
                 store,
@@ -2903,6 +2962,7 @@ impl HwViewSurface for ModeSettingsView {
             "ModePl1Value" => TuningSlider::Pl1,
             "ModePl2Value" => TuningSlider::Pl2,
             "Tuning.SliderTau" => TuningSlider::Tau,
+            "Tuning.SliderThermal" => TuningSlider::Thermal,
             "Tuning.RowGpuPowerCap" => TuningSlider::Gpu,
             "Tuning.RowPCoreMaxFrequency" => TuningSlider::PCore,
             "Tuning.RowECoreMaxFrequency" => TuningSlider::ECore,
@@ -3149,7 +3209,13 @@ impl HwViewSurface for ModeSettingsView {
 
         if self.cpu_limits_supported {
             if drew_cpu_section {
-                draw_separator(canvas, cpu_card.x + pad, l.limits.y - 8.0, cpu_rw, theme)?;
+                draw_separator(
+                    canvas,
+                    cpu_card.x + pad,
+                    l.limits.y - SpacingTokens::CARD_SEPARATOR_OFFSET,
+                    cpu_rw,
+                    theme,
+                )?;
             }
             let cpu_sw = SettingSwitchRow {
                 title: ctx
@@ -3250,9 +3316,161 @@ impl HwViewSurface for ModeSettingsView {
             drew_cpu_section = true;
         }
 
+        if self.thermal_limit_supported {
+            if drew_cpu_section {
+                draw_separator(
+                    canvas,
+                    cpu_card.x + pad,
+                    l.thermal.y - SpacingTokens::CARD_SEPARATOR_OFFSET,
+                    cpu_rw,
+                    theme,
+                )?;
+            }
+            let row = l.thermal;
+            let prochot_ui = self.thermal_limit_editor.ui_state();
+            let sw_w = SpacingTokens::SWITCH_WIDTH;
+            let badge_fmt = TextFormatKey::new(
+                TypographyTokens::FONT_FAMILY,
+                TypographyTokens::FONT_SIZE_CAPTION,
+                TextWeight::SemiBold,
+                loc,
+            )
+            .with_tabular(true)
+            .with_ellipsis(true)
+            .with_align(TextAlign::Center, VerticalAlign::Center);
+            let cur_text = self.tj_max_label(ctx);
+            let cur_w = canvas
+                .text_cache_mut()
+                .measure_text(&cur_text, &badge_fmt, 160.0, 20.0, None)?
+                .width
+                .ceil()
+                .clamp(48.0, 148.0)
+                + 12.0;
+            let sw_left = row.right() - sw_w;
+            let cur_pill =
+                DipRect::new(sw_left - 8.0 - cur_w, row.center_y() - 10.0, cur_w, 20.0);
+            let locked_chip = if !self.thermal_limit_editor.can_set() {
+                let locked_text = ctx.tr(StringKey::Diag_Locked);
+                let lw = canvas
+                    .text_cache_mut()
+                    .measure_text(locked_text, &badge_fmt, 120.0, 20.0, None)?
+                    .width
+                    .ceil()
+                    .clamp(46.0, 96.0)
+                    + 12.0;
+                Some(DipRect::new(
+                    cur_pill.x - 6.0 - lw,
+                    row.center_y() - 10.0,
+                    lw,
+                    20.0,
+                ))
+            } else {
+                None
+            };
+            let title_right = locked_chip.map_or(cur_pill.x, |r| r.x) - 8.0;
+            let thermal_disabled = !enabled || !self.thermal_limit_editor.can_set();
+            let title_fg = if thermal_disabled {
+                theme.text_muted
+            } else {
+                theme.text_primary
+            };
+            SettingSwitchRow::draw_leading_icon_and_title(
+                canvas,
+                row,
+                Some("Lucide.Thermometer"),
+                ctx.tr(StringKey::CPU_Thermal_Limit_Title),
+                title_right,
+                title_fg,
+                theme,
+                loc,
+                true,
+            )?;
+            if let Some(chip) = locked_chip {
+                canvas.fill_rounded_rect(chip, RadiiTokens::TELEMETRY_PILL, theme.elevated_card_bg)?;
+                canvas.draw_text(
+                    ctx.tr(StringKey::Diag_Locked),
+                    chip,
+                    &badge_fmt,
+                    theme.text_muted,
+                    None,
+                )?;
+            }
+            canvas.fill_rounded_rect(cur_pill, RadiiTokens::TELEMETRY_PILL, theme.elevated_card_bg)?;
+            canvas.draw_text(&cur_text, cur_pill, &badge_fmt, theme.text_primary, None)?;
+            let sw = RectangularSwitch {
+                checked: prochot_ui.toggle_checked,
+                on_text: None,
+                off_text: None,
+                state: state_for(
+                    TuningHit::Thermal,
+                    !enabled || !self.thermal_limit_editor.can_set(),
+                ),
+                automation_id: "Tuning.CpuThermalLimitToggle".to_string(),
+            };
+            sw.draw_with_motion(
+                canvas,
+                switch_rect(row),
+                theme,
+                loc,
+                &self.motion,
+                NODE_TUNING_THERMAL_SW,
+            )?;
+
+            if !l.thermal_clip.is_empty() {
+                let thermal_p = self.reveal_for(
+                    NODE_PROCHOT_REVEAL,
+                    self.thermal_limit_editor.ui_state().details_expanded,
+                    true,
+                );
+                let tx = CollapsibleSection::push_body_transition(
+                    canvas,
+                    l.thermal_clip,
+                    thermal_p,
+                );
+                let thermal_track = l.track(TuningSlider::Thermal);
+                let th_hdr = slider_header(thermal_track);
+                let hdr_val_fmt = TextFormatKey::new(
+                    TypographyTokens::FONT_FAMILY,
+                    TypographyTokens::FONT_SIZE_BODY,
+                    TextWeight::SemiBold,
+                    loc,
+                )
+                .with_tabular(true)
+                .with_align(TextAlign::Trailing, VerticalAlign::Center);
+                let hdr_fg = if !enabled || !self.thermal_limit_editor.can_set() {
+                    theme.text_muted
+                } else {
+                    theme.text_primary
+                };
+                canvas.draw_text(
+                    &format!("{} °C", prochot_ui.draft_target_c),
+                    th_hdr,
+                    &hdr_val_fmt,
+                    hdr_fg,
+                    None,
+                )?;
+                let mut p_slider = self.thermal_slider.clone();
+                p_slider.automation_id = "Tuning.SliderThermal".to_string();
+                p_slider.set_value_from_code(prochot_ui.draft_target_c as f64);
+                p_slider.state = state_for(
+                    TuningHit::Slider(TuningSlider::Thermal),
+                    !enabled || !self.thermal_limit_editor.can_set(),
+                );
+                p_slider.draw(canvas, DipRect::ZERO, thermal_track, theme, loc)?;
+                CollapsibleSection::pop_body_transition(canvas, tx);
+            }
+            drew_cpu_section = true;
+        }
+
         if self.cpu_policy_supported {
             if drew_cpu_section {
-                draw_separator(canvas, cpu_card.x + pad, l.policy.y - 8.0, cpu_rw, theme)?;
+                draw_separator(
+                    canvas,
+                    cpu_card.x + pad,
+                    l.policy.y - SpacingTokens::CARD_SEPARATOR_OFFSET,
+                    cpu_rw,
+                    theme,
+                )?;
             }
             let policy_blocked = self.intel_epo_blocking;
             let freq_sw = SettingSwitchRow {
@@ -3466,176 +3684,6 @@ impl HwViewSurface for ModeSettingsView {
                         )?;
                     }
                 }
-                if self.thermal_limit_supported {
-                    let row = l.thermal;
-                    draw_separator(canvas, global_card.x + pad, row.y - 6.0, grw, theme)?;
-                    let prochot_ui = self.thermal_limit_editor.ui_state();
-                    let sw_w = SpacingTokens::SWITCH_WIDTH;
-                    let badge_fmt = TextFormatKey::new(
-                        TypographyTokens::FONT_FAMILY,
-                        TypographyTokens::FONT_SIZE_CAPTION,
-                        TextWeight::SemiBold,
-                        loc,
-                    )
-                    .with_tabular(true)
-                    .with_ellipsis(true)
-                    .with_align(TextAlign::Center, VerticalAlign::Center);
-                    let cur_text = self.tj_max_label(ctx);
-                    let cur_w = canvas
-                        .text_cache_mut()
-                        .measure_text(&cur_text, &badge_fmt, 160.0, 20.0, None)?
-                        .width
-                        .ceil()
-                        .clamp(48.0, 148.0)
-                        + 12.0;
-                    let sw_left = row.right() - sw_w;
-                    let cur_pill =
-                        DipRect::new(sw_left - 8.0 - cur_w, row.center_y() - 10.0, cur_w, 20.0);
-                    let locked_chip = if !self.thermal_limit_editor.can_set() {
-                        let locked_text = ctx.tr(StringKey::Diag_Locked);
-                        let lw = canvas
-                            .text_cache_mut()
-                            .measure_text(locked_text, &badge_fmt, 120.0, 20.0, None)?
-                            .width
-                            .ceil()
-                            .clamp(46.0, 96.0)
-                            + 12.0;
-                        Some(DipRect::new(
-                            cur_pill.x - 6.0 - lw,
-                            row.center_y() - 10.0,
-                            lw,
-                            20.0,
-                        ))
-                    } else {
-                        None
-                    };
-                    let title_right = locked_chip.map_or(cur_pill.x, |r| r.x) - 8.0;
-                    ThemedIcon::stroke("Lucide.Thermometer").draw(
-                        canvas,
-                        DipRect::new(row.x, row.center_y() - 7.5, 15.0, 15.0),
-                        theme.text_muted,
-                    )?;
-                    let title_fmt = TextFormatKey::new(
-                        TypographyTokens::FONT_FAMILY,
-                        TypographyTokens::FONT_SIZE_BODY,
-                        TextWeight::Medium,
-                        loc,
-                    )
-                    .with_align(TextAlign::Leading, VerticalAlign::Center)
-                    .with_ellipsis(true);
-                    canvas.draw_text(
-                        ctx.tr(StringKey::CPU_Thermal_Limit_Title),
-                        DipRect::new(
-                            row.x + 22.0,
-                            row.y,
-                            (title_right - row.x - 22.0).max(0.0),
-                            row.height,
-                        ),
-                        &title_fmt,
-                        theme.text_primary,
-                        None,
-                    )?;
-                    if let Some(chip) = locked_chip {
-                        canvas.fill_rounded_rect(chip, RadiiTokens::TELEMETRY_PILL, theme.elevated_card_bg)?;
-                        canvas.draw_text(
-                            ctx.tr(StringKey::Diag_Locked),
-                            chip,
-                            &badge_fmt,
-                            theme.text_muted,
-                            None,
-                        )?;
-                    }
-                    canvas.fill_rounded_rect(cur_pill, RadiiTokens::TELEMETRY_PILL, theme.elevated_card_bg)?;
-                    canvas.draw_text(
-                        &cur_text,
-                        cur_pill,
-                        &badge_fmt,
-                        theme.text_primary,
-                        None,
-                    )?;
-                    let sw = RectangularSwitch {
-                        checked: prochot_ui.toggle_checked,
-                        on_text: None,
-                        off_text: None,
-                        state: state_for(
-                            TuningHit::Thermal,
-                            !enabled || !self.thermal_limit_editor.can_set(),
-                        ),
-                        automation_id: "Tuning.CpuThermalLimitToggle".to_string(),
-                    };
-                    sw.draw_with_motion(
-                        canvas,
-                        switch_rect(row),
-                        theme,
-                        loc,
-                        &self.motion,
-                        NODE_TUNING_THERMAL_SW,
-                    )?;
-
-                    if !l.thermal_clip.is_empty() {
-                        let thermal_p = self.reveal_for(
-                            NODE_PROCHOT_REVEAL,
-                            self.thermal_limit_editor.ui_state().details_expanded,
-                            true,
-                        );
-                        let tx = CollapsibleSection::push_body_transition(
-                            canvas,
-                            l.thermal_clip,
-                            thermal_p,
-                        );
-                        let thermal_track = l.track(TuningSlider::Thermal);
-                        let th_hdr = slider_header(thermal_track);
-                        let hdr_val_fmt = TextFormatKey::new(
-                            TypographyTokens::FONT_FAMILY,
-                            TypographyTokens::FONT_SIZE_BODY,
-                            TextWeight::SemiBold,
-                            loc,
-                        )
-                        .with_tabular(true)
-                        .with_align(TextAlign::Trailing, VerticalAlign::Center);
-                        let hdr_fg = if !enabled || !self.thermal_limit_editor.can_set() {
-                            theme.text_muted
-                        } else {
-                            theme.text_primary
-                        };
-                        canvas.draw_text(
-                            &format!("{} °C", prochot_ui.draft_target_c),
-                            th_hdr,
-                            &hdr_val_fmt,
-                            hdr_fg,
-                            None,
-                        )?;
-                        let mut p_slider = self.thermal_slider.clone();
-                        p_slider.automation_id = "Tuning.SliderThermal".to_string();
-                        p_slider.set_value_from_code(prochot_ui.draft_target_c as f64);
-                        p_slider.state = state_for(
-                            TuningHit::Slider(TuningSlider::Thermal),
-                            !enabled || !self.thermal_limit_editor.can_set(),
-                        );
-                        p_slider.draw(canvas, DipRect::ZERO, thermal_track, theme, loc)?;
-                        let mut reset_btn =
-                            Button::new(ctx.tr(StringKey::Reset), ButtonVariant::Standard);
-                        reset_btn.automation_id = "Tuning.ThermalReset".to_string();
-                        reset_btn.state = state_for(
-                            TuningHit::ThermalReset,
-                            !enabled || !prochot_ui.reset_enabled,
-                        );
-                        reset_btn.draw(canvas, l.thermal_reset, theme, loc)?;
-                        let mut save_btn = Button::new(
-                            ctx.tr(StringKey::Save),
-                            if prochot_ui.save_enabled {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Standard
-                            },
-                        );
-                        save_btn.automation_id = "Tuning.ThermalSave".to_string();
-                        save_btn.state =
-                            state_for(TuningHit::ThermalSave, !enabled || !prochot_ui.save_enabled);
-                        save_btn.draw(canvas, l.thermal_save, theme, loc)?;
-                        CollapsibleSection::pop_body_transition(canvas, tx);
-                    }
-                }
                 if !self.adapter_preset_watts.is_empty() {
                     draw_separator(
                         canvas,
@@ -3656,13 +3704,18 @@ impl HwViewSurface for ModeSettingsView {
                     );
                     ThemedIcon::stroke("Lucide.Zap").draw(
                         canvas,
-                        DipRect::new(adapter_hdr.x, adapter_hdr.center_y() - 7.5, 15.0, 15.0),
-                        theme.text_muted,
+                        DipRect::new(
+                            adapter_hdr.x,
+                            adapter_hdr.center_y() - SettingSwitchRow::ICON_SIZE * 0.5,
+                            SettingSwitchRow::ICON_SIZE,
+                            SettingSwitchRow::ICON_SIZE,
+                        ),
+                        theme.icon_foreground,
                     )?;
                     let icon_hdr = DipRect::new(
-                        adapter_hdr.x + 22.0,
+                        adapter_hdr.x + SettingSwitchRow::ICON_STEP,
                         adapter_hdr.y,
-                        (adapter_hdr.width - 22.0).max(0.0),
+                        (adapter_hdr.width - SettingSwitchRow::ICON_STEP).max(0.0),
                         adapter_hdr.height,
                     );
                     draw_index_slider(
@@ -3722,25 +3775,54 @@ impl HwViewSurface for ModeSettingsView {
         }
 
         canvas.pop_clip();
-        if let Some(popup) = self.popup(&l) {
-            let hover = if let Some(TuningHit::Item(i)) = self.hover {
+        let active_popup = self.popup(&l);
+        let is_open = active_popup.is_some();
+        let draw_boost = if is_open {
+            self.boost_open
+        } else {
+            self.last_popup_boost
+        };
+        let popup_node = if draw_boost {
+            NODE_BOOST_POPUP
+        } else {
+            NODE_MODE_POPUP
+        };
+        let popup_progress = self.motion.popup_progress(popup_node, is_open);
+        let popup_geom = active_popup.or_else(|| {
+            if popup_progress <= 0.001 {
+                return None;
+            }
+            let (anchor, count) = if draw_boost && self.cpu_boost_supported && self.apply_cpu_boost
+            {
+                (
+                    combo_rect(l.boost_mode, Self::BOOST_WIDTH),
+                    super::common::CPU_BOOST_MODE_KEYS.len(),
+                )
+            } else if !draw_boost {
+                (
+                    combo_rect(l.mode, self.mode_dropdown.min_dropdown_width),
+                    self.available_modes.len(),
+                )
+            } else {
+                return None;
+            };
+            Some(DropdownPopup::new(anchor, l.viewport.rect, count))
+        });
+        if let Some(popup) = popup_geom {
+            let hover = if is_open
+                && let Some(TuningHit::Item(i)) = self.hover
+            {
                 Some(i)
             } else {
                 None
             };
-            let node = if self.boost_open {
-                NODE_BOOST_POPUP
-            } else {
-                NODE_MODE_POPUP
-            };
-            let progress = self.motion.popup_progress(node, true);
-            let popup_dd = if self.boost_open {
+            let popup_dd = if draw_boost {
                 boost_dropdown.as_ref().or(mode_dd.as_ref())
             } else {
                 mode_dd.as_ref()
             };
             if let Some(dd) = popup_dd {
-                popup.draw_animated(canvas, ctx, dd, hover, progress)?;
+                popup.draw_animated(canvas, ctx, dd, hover, popup_progress)?;
             }
         }
         let tip_p = self.tooltip_motion.progress(&self.motion);
@@ -3899,24 +3981,21 @@ mod tests {
             [HwViewAction::SetIntelEpoOwnership(true)]
         );
         click(&mut v, bounds, l.track(TuningSlider::Thermal));
+        assert!(v.unsaved_draft);
         assert!(v.drain_actions().is_empty());
-        click(&mut v, bounds, l.thermal_save);
+        v.click_save();
+        assert!(matches!(
+            v.drain_actions().as_slice(),
+            [HwViewAction::SaveTuningProfile {
+                apply_cpu_thermal_limit: true,
+                cpu_thermal_limit_celsius: Some(88),
+                ..
+            }]
+        ));
+        v.click_reset();
         assert_eq!(
             v.drain_actions(),
-            [HwViewAction::CommitCpuThermalLimit {
-                enabled: true,
-                target_celsius: Some(88),
-                reset: false
-            }]
-        );
-        click(&mut v, bounds, l.thermal_reset);
-        assert_eq!(
-            v.drain_actions(),
-            [HwViewAction::CommitCpuThermalLimit {
-                enabled: false,
-                target_celsius: None,
-                reset: true
-            }]
+            [HwViewAction::ResetTuningProfile(v.selected_mode)]
         );
     }
     #[test]
@@ -4218,26 +4297,29 @@ mod tests {
             minimum_celsius: 70,
             requires_reset: false,
         });
-        assert!(!view.thermal_limit_editor.ui_state().save_enabled);
+        assert!(!view.unsaved_draft);
         view.set_prochot_draft_celsius(88);
-        assert!(view.thermal_limit_editor.ui_state().save_enabled);
-        view.click_prochot_save();
+        assert!(view.unsaved_draft);
+        view.click_save();
         assert!(view.drain_actions().iter().any(|a| matches!(
             a,
-            HwViewAction::CommitCpuThermalLimit {
-                enabled: true,
-                target_celsius: Some(88),
-                reset: false
+            HwViewAction::SaveTuningProfile {
+                apply_cpu_thermal_limit: true,
+                cpu_thermal_limit_celsius: Some(88),
+                ..
             }
         )));
 
         view.set_prochot_enabled(false);
+        assert!(view.unsaved_draft);
+        assert!(view.drain_actions().is_empty());
+        view.click_save();
         assert!(view.drain_actions().iter().any(|a| matches!(
             a,
-            HwViewAction::CommitCpuThermalLimit {
-                enabled: false,
-                target_celsius: None,
-                reset: false
+            HwViewAction::SaveTuningProfile {
+                apply_cpu_thermal_limit: false,
+                cpu_thermal_limit_celsius: None,
+                ..
             }
         )));
     }
@@ -4310,6 +4392,74 @@ mod tests {
     }
 
     #[test]
+    fn prochot_toggle_and_slider_are_exposed_in_uia_for_mode_and_game_tuning() {
+        let ctx = HwViewContext {
+            can_write_hardware: true,
+            ..Default::default()
+        };
+        let status = CpuThermalLimitStatus {
+            can_write: true,
+            enabled: true,
+            tj_max_celsius: Some(105),
+            factory_celsius: Some(97),
+            target_celsius: Some(88),
+            minimum_celsius: 70,
+            requires_reset: false,
+        };
+
+        // Mode tuning exposes toggle (1012) and slider (1032).
+        let mut mode_view = ModeSettingsView::new();
+        mode_view.hardware_tuning_enabled = true;
+        mode_view.set_thermal_limit_status(status, Some(88));
+        let mut mode_store = UiaTreeStore::new(Default::default(), 1);
+        mode_view.register_uia(&mut mode_store, &ctx, PxRect::new(0, 0, 540, 1200));
+        assert_eq!(
+            mode_store.get(1012).map(|n| n.automation_id.as_str()),
+            Some("Tuning.CpuThermalLimitToggle")
+        );
+        assert_eq!(
+            mode_store.get(1032).map(|n| n.automation_id.as_str()),
+            Some("Tuning.SliderThermal")
+        );
+        assert_eq!(
+            mode_store.get(1032).and_then(|n| n.value.as_deref()),
+            Some("88 °C")
+        );
+
+        // Quick Game Tuning exposes toggle (1031) and slider (1032) and accepts UIA range updates.
+        let tuning = crate::game_tuning::GameTuning {
+            enabled: true,
+            mode: PowerMode::Performance,
+            overrides: crate::game_tuning::Overrides {
+                thermal_limit: true,
+                thermal_limit_celsius: Some(88),
+                ..Default::default()
+            },
+        };
+        let edit = crate::game_tuning::GameEdit {
+            game_id: "demo".into(),
+            generation: 1,
+            tuning,
+        };
+        let mut game_view =
+            ModeSettingsView::for_game(edit, tuning, [Default::default(); 5], "Demo".into());
+        game_view.hardware_tuning_enabled = true;
+        game_view.set_thermal_limit_status(status, Some(88));
+        let mut game_store = UiaTreeStore::new(Default::default(), 1);
+        game_view.register_uia(&mut game_store, &ctx, PxRect::new(0, 0, 460, 1200));
+        assert_eq!(
+            game_store.get(1031).map(|n| n.automation_id.as_str()),
+            Some("Tuning.CpuThermalLimitToggle")
+        );
+        assert_eq!(
+            game_store.get(1032).map(|n| n.automation_id.as_str()),
+            Some("Tuning.SliderThermal")
+        );
+        assert!(game_view.handle_uia_range_value("Tuning.SliderThermal", 86.0, &ctx));
+        assert_eq!(game_view.thermal_limit_editor.ui_state().draft_target_c, 86);
+    }
+
+    #[test]
     fn expanding_tuning_uses_painted_switches_and_clips_unrevealed_sliders() {
         let ctx = HwViewContext::default();
         let mut v = ModeSettingsView::new();
@@ -4375,6 +4525,61 @@ mod tests {
         assert!(view.apply_cpu_limits);
         assert!(view.next_deadline().is_none());
         assert_eq!(view.cpu_card_height_for(true), view.cpu_card_height());
+    }
+
+    #[test]
+    fn cpu_card_height_is_content_driven_without_double_section_gap() {
+        let mut view = ModeSettingsView::new();
+        view.cpu_boost_supported = true;
+        view.cpu_limits_supported = true;
+        view.thermal_limit_supported = true;
+        view.cpu_policy_supported = true;
+        view.hybrid_cpu = true;
+        view.apply_cpu_boost = false;
+        view.apply_cpu_limits = false;
+        view.apply_cpu_policy = false;
+        view.set_reduced_motion(true);
+
+        let pad = SpacingTokens::CARD_PADDING;
+        let hdr = SpacingTokens::SETTING_HEADER_HEIGHT;
+        let gap = SpacingTokens::CARD_SECTION_GAP;
+        let expected_collapsed = pad + 4.0 * hdr + 3.0 * gap + pad;
+        assert_eq!(view.cpu_card_height(), expected_collapsed);
+
+        let bounds = DipRect::new(0.0, 0.0, 960.0, 720.0);
+        let l = view.layout(bounds);
+        assert_eq!(l.cpu.height, expected_collapsed);
+        assert_eq!(l.boost.y - l.cpu.y, pad);
+        assert_eq!(l.limits.y - l.boost.bottom(), gap);
+        assert_eq!(l.thermal.y - l.limits.bottom(), gap);
+        assert_eq!(l.policy.y - l.thermal.bottom(), gap);
+        assert_eq!(l.cpu.bottom() - l.policy.bottom(), pad);
+
+        // Hiding PROCHOT removes both the row and its inter-section gap cleanly.
+        view.thermal_limit_supported = false;
+        let expected_three = pad + 3.0 * hdr + 2.0 * gap + pad;
+        assert_eq!(view.cpu_card_height(), expected_three);
+        let l3 = view.layout(bounds);
+        assert_eq!(l3.policy.y - l3.limits.bottom(), gap);
+        assert_eq!(l3.cpu.bottom() - l3.policy.bottom(), pad);
+
+        // Expanding limits + thermal derives height directly from body heights.
+        view.thermal_limit_supported = true;
+        view.apply_cpu_limits = true;
+        view.thermal_limit_editor
+            .apply_status(CpuThermalLimitStatus {
+                can_write: true,
+                enabled: true,
+                tj_max_celsius: Some(105),
+                factory_celsius: Some(97),
+                target_celsius: Some(90),
+                minimum_celsius: 70,
+                requires_reset: false,
+            });
+        let expected_expanded = expected_collapsed + 180.0 + 66.0;
+        assert_eq!(view.cpu_card_height(), expected_expanded);
+        let lx = view.layout(bounds);
+        assert_eq!(lx.cpu.bottom() - lx.policy.bottom(), pad);
     }
 
     #[test]

@@ -125,7 +125,9 @@ pub struct QuickGamingView {
     cpu_frequency_baselines: [FrequencyBaseline; 2],
     hybrid_cpu: bool,
     factory_tau: [Option<u32>; 5],
+    factory_pl: [(Option<i32>, Option<i32>); 5],
     gpu_range: Option<(u32, u32)>,
+    prochot_status: Option<(crate::tuning_view_state::CpuThermalLimitStatus, i32)>,
     available_modes: Vec<preysense_contracts::PowerMode>,
     reduced_motion: bool,
     pub status_text: Option<String>,
@@ -178,7 +180,9 @@ impl QuickGamingView {
             cpu_frequency_baselines: [FrequencyBaseline::default(); 2],
             hybrid_cpu: true,
             factory_tau: [None; 5],
+            factory_pl: [(None, None); 5],
             gpu_range: None,
+            prochot_status: None,
             available_modes: preysense_contracts::PowerMode::ALL.to_vec(),
             reduced_motion: false,
             status_text: None,
@@ -311,15 +315,26 @@ impl QuickGamingView {
         self.grid.scroll_row = prev_scroll.min(max_row);
     }
 
+    pub fn set_factory_pl(&mut self, defaults: [(Option<i32>, Option<i32>); 5]) {
+        self.factory_pl = defaults;
+        if let Some(tuning) = self.tuning.as_mut() {
+            tuning.set_factory_pl_by_mode(defaults);
+        }
+    }
+
     pub fn set_tuning_context(
         &mut self,
         factory_tau: [Option<u32>; 5],
         gpu_range: Option<(u32, u32)>,
+        prochot_status: Option<(crate::tuning_view_state::CpuThermalLimitStatus, i32)>,
     ) {
         self.factory_tau = factory_tau;
         self.gpu_range = gpu_range;
+        if prochot_status.is_some() {
+            self.prochot_status = prochot_status;
+        }
         if let Some(tuning) = self.tuning.as_mut() {
-            tuning.hydrate_game_tuning_context(factory_tau, gpu_range);
+            tuning.hydrate_game_tuning_context(factory_tau, gpu_range, self.prochot_status);
         }
     }
 
@@ -365,7 +380,8 @@ impl QuickGamingView {
         let [p_core, e_core] = self.cpu_frequency_baselines;
         tuning.hybrid_cpu = self.hybrid_cpu;
         tuning.set_cpu_frequency_baselines(p_core, e_core);
-        tuning.hydrate_game_tuning_context(self.factory_tau, self.gpu_range);
+        tuning.set_factory_pl_by_mode(self.factory_pl);
+        tuning.hydrate_game_tuning_context(self.factory_tau, self.gpu_range, self.prochot_status);
         tuning.set_available_modes(self.available_modes.clone());
         tuning.set_motion_allowed(animations_allowed_for(self.reduced_motion));
         self.tuning = Some(Box::new(tuning));
@@ -1184,6 +1200,7 @@ mod tests {
         view.set_tuning_context(
             [Some(28), Some(32), Some(56), Some(64), Some(96)],
             Some((5, 140)),
+            None,
         );
         let saved = GameTuning {
             enabled: true,

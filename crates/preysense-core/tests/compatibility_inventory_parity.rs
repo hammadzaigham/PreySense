@@ -187,11 +187,14 @@ struct Register {
     ignore_write: bool,
 }
 
-impl PhysicalMemoryByteAccess for Register {
+impl preysense_core::diagnostics::PhysicalMemoryByteAccess for Register {
     fn read_physical_byte(&self, address: u64) -> Option<u8> {
         assert_eq!(Some(address), self.address);
         self.value
     }
+}
+
+impl PhysicalMemoryByteAccess for Register {
     fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
         assert_eq!(Some(address), self.address);
         self.writes.push(value);

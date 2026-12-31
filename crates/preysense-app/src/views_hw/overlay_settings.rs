@@ -742,6 +742,7 @@ pub struct OverlaySettingsView {
     pub show_fps: bool,
     pub slots: Vec<OverlayMetricSlot>,
     popup: Option<Dropdown>,
+    last_popup: Option<Dropdown>,
     hover: Option<Target>,
     pressed: Option<Target>,
     drag_start: f64,
@@ -1002,7 +1003,11 @@ impl OverlaySettingsView {
     }
 
     fn dismiss(&mut self) {
-        self.popup = None;
+        if let Some(d) = self.popup.take() {
+            self.last_popup = Some(d);
+            self.popup_motion
+                .trigger_popup_open(d.motion_node_id(), false, Instant::now());
+        }
         self.popup_scroll_y = 0.0;
         self.theme_dropdown.popup_open = false;
         self.hover = None;
@@ -1155,7 +1160,14 @@ impl OverlaySettingsView {
                 }
             }
             Target::Combo(d) => {
+                if let Some(prev) = self.popup
+                    && prev != d
+                {
+                    self.popup_motion
+                        .trigger_popup_open(prev.motion_node_id(), false, Instant::now());
+                }
                 self.popup = Some(d);
+                self.last_popup = Some(d);
                 self.popup_scroll_y = 0.0;
                 self.theme_dropdown.popup_open = d == Dropdown::Theme;
                 self.popup_motion
@@ -1388,6 +1400,7 @@ impl OverlaySettingsView {
                 })
                 .collect(),
             popup: None,
+            last_popup: None,
             hover: None,
             pressed: None,
             drag_start: 0.0,
@@ -2593,14 +2606,23 @@ impl OverlaySettingsView {
         canvas.pop_clip();
         result?;
         layout.viewport.draw_scrollbar(canvas, theme)?;
-        if let Some(dropdown) = self.popup {
-            let hovered = match self.hover {
-                Some(Target::Item(index)) => Some(index),
-                _ => None,
+        let draw_popup = self.popup.or_else(|| {
+            let prev = self.last_popup?;
+            (self.popup_motion.popup_progress(prev.motion_node_id(), false) > 0.001).then_some(prev)
+        });
+        if let Some(dropdown) = draw_popup {
+            let is_open = self.popup == Some(dropdown);
+            let hovered = if is_open {
+                match self.hover {
+                    Some(Target::Item(index)) => Some(index),
+                    _ => None,
+                }
+            } else {
+                None
             };
             let progress = self
                 .popup_motion
-                .popup_progress(dropdown.motion_node_id(), true);
+                .popup_progress(dropdown.motion_node_id(), is_open);
             layout.popup(self, bounds, dropdown).draw_animated(
                 canvas,
                 ctx,

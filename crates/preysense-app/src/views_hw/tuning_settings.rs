@@ -348,7 +348,7 @@ impl TuningSettingsView {
     }
 
     fn show_tuning_card(&self) -> bool {
-        self.intel_epo_supported || self.thermal_limit_supported || self.supports_coolboost
+        self.intel_epo_supported || self.supports_coolboost
     }
 
     fn show_fan_card(&self) -> bool {
@@ -363,23 +363,13 @@ impl TuningSettingsView {
         }
     }
 
-    fn prochot_section_height(&self, _animated: bool) -> f32 {
-        if !self.thermal_limit_supported {
-            return 0.0;
-        }
-        98.0
-    }
-
-    fn tuning_card_height(&self, animated: bool) -> f32 {
+    fn tuning_card_height(&self, _animated: bool) -> f32 {
         if !self.show_tuning_card() {
             return 0.0;
         }
         let mut body = 0.0;
         if self.intel_epo_supported {
             body += self.epo_row_height();
-        }
-        if self.thermal_limit_supported {
-            body += self.prochot_section_height(animated);
         }
         if self.supports_coolboost {
             body += 38.0;
@@ -425,26 +415,10 @@ impl TuningSettingsView {
         } else {
             DipRect::ZERO
         };
-        let prochot_y = cur_y;
-        let thermal = if self.thermal_limit_supported {
-            card_row(tuning_card, prochot_y + 6.0, 24.0)
-        } else {
-            DipRect::ZERO
-        };
-        let thermal_track = DipRect::new(
-            thermal.x,
-            tuning_card.y + prochot_y + 30.0,
-            thermal.width,
-            28.0,
-        );
-        let btn_w = 72.0_f32;
-        let btn_h = 26.0_f32;
-        let btn_y = thermal_track.bottom() + 8.0;
-        let thermal_save = DipRect::new(thermal.right() - btn_w, btn_y, btn_w, btn_h);
-        let thermal_reset = DipRect::new(thermal_save.x - 6.0 - btn_w, btn_y, btn_w, btn_h);
-        if self.thermal_limit_supported {
-            cur_y += self.prochot_section_height(animated);
-        }
+        let thermal = DipRect::ZERO;
+        let thermal_track = DipRect::ZERO;
+        let thermal_save = DipRect::ZERO;
+        let thermal_reset = DipRect::ZERO;
         let coolboost = if self.supports_coolboost {
             card_row(tuning_card, cur_y + 6.0, 26.0)
         } else {
@@ -551,17 +525,6 @@ impl TuningSettingsView {
         }
         if self.intel_epo_supported && switch_rect(l.epo).contains(pt) {
             return Some(SettingsHit::Epo);
-        }
-        if self.thermal_editable(ctx) {
-            if self.thermal_reset_enabled() && l.thermal_reset.contains(pt) {
-                return Some(SettingsHit::ThermalReset);
-            }
-            if self.thermal_save_enabled() && l.thermal_save.contains(pt) {
-                return Some(SettingsHit::ThermalSave);
-            }
-            if l.thermal_track.contains(pt) {
-                return Some(SettingsHit::ThermalSlider);
-            }
         }
         if self.supports_coolboost && switch_rect(l.coolboost).contains(pt) {
             return Some(SettingsHit::CoolBoost);
@@ -902,7 +865,7 @@ impl HwViewSurface for TuningSettingsView {
                 None,
             );
         }
-        if self.thermal_limit_supported {
+        if false && self.thermal_limit_supported {
             let ui = self.thermal_limit_editor.ui_state();
             let editable = self.thermal_editable(ctx);
             push_uia_node(
@@ -1125,7 +1088,7 @@ impl HwViewSurface for TuningSettingsView {
                 }
             }
 
-            if self.thermal_limit_supported {
+            if false && self.thermal_limit_supported {
                 let ui = self.thermal_limit_editor.ui_state();
                 let save_on = self.thermal_save_enabled();
                 let reset_on = self.thermal_reset_enabled();
@@ -1447,7 +1410,7 @@ mod tests {
     }
 
     #[test]
-    fn thermal_limit_slider_only_supports_below_and_above_stock_with_reset_label() {
+    fn thermal_limit_removed_from_global_tuning_settings() {
         let mut view = TuningSettingsView::new();
         let ctx = HwViewContext::default();
         view.set_thermal_limit_status(
@@ -1462,79 +1425,9 @@ mod tests {
             },
             Some(97),
         );
-        assert_eq!(view.thermal_reset_label(&ctx), "Reset");
-        assert_eq!(
-            view.thermal_factory_pill_label(&ctx).as_deref(),
-            Some("Factory 97 °C")
-        );
-        assert_eq!(view.tj_max_label(&ctx), "Tj-Max 105 °C");
-        assert!(!view.thermal_save_enabled());
-        assert!(!view.thermal_reset_enabled());
-
-        // Tuning ABOVE stock (102 °C) enables both Save and Reset (97 °C).
-        view.thermal_limit_editor.set_target_draft(102);
-        view.thermal_slider.set_value_from_code(102.0);
-        assert!(view.thermal_save_enabled());
-        assert!(view.thermal_reset_enabled());
-
+        // PROCHOT now lives per-mode in ModeSettingsView, never in global Tuning Settings.
+        assert!(!view.show_tuning_card());
         let bounds = DipRect::new(0.0, 0.0, 460.0, view.measure_height_dip(&ctx));
-        let l = view.layout(bounds, false);
-        assert!(view.handle_pointer_down(
-            DipPoint::new(l.thermal_save.center_x(), l.thermal_save.center_y()),
-            MouseButton::Left,
-            bounds,
-            &ctx
-        ));
-        assert!(view.handle_pointer_up(
-            DipPoint::new(l.thermal_save.center_x(), l.thermal_save.center_y()),
-            MouseButton::Left,
-            bounds,
-            &ctx
-        ));
-        assert_eq!(
-            view.drain_actions(),
-            [HwViewAction::CommitCpuThermalLimit {
-                enabled: true,
-                target_celsius: Some(102),
-                reset: false,
-            }]
-        );
-        view.set_thermal_limit_status(
-            CpuThermalLimitStatus {
-                can_write: true,
-                enabled: true,
-                tj_max_celsius: Some(105),
-                factory_celsius: Some(97),
-                target_celsius: Some(102),
-                minimum_celsius: 70,
-                requires_reset: true,
-            },
-            Some(102),
-        );
-
-        // Clicking Reset (97 °C) emits a reset back to stock default.
-        assert!(view.handle_pointer_down(
-            DipPoint::new(l.thermal_reset.center_x(), l.thermal_reset.center_y()),
-            MouseButton::Left,
-            bounds,
-            &ctx
-        ));
-        assert!(view.handle_pointer_up(
-            DipPoint::new(l.thermal_reset.center_x(), l.thermal_reset.center_y()),
-            MouseButton::Left,
-            bounds,
-            &ctx
-        ));
-        assert_eq!(
-            view.drain_actions(),
-            [HwViewAction::CommitCpuThermalLimit {
-                enabled: false,
-                target_celsius: None,
-                reset: true,
-            }]
-        );
-
-        // UIA exposes slider, reset, and save — never the removed toggle.
         let mut store = UiaTreeStore::new(Default::default(), 1);
         view.register_uia(
             &mut store,
@@ -1547,24 +1440,9 @@ mod tests {
             },
         );
         assert!(store.get(1104).is_none());
-        assert_eq!(
-            store.get(1110).map(|n| n.automation_id.as_str()),
-            Some(view.thermal_slider.automation_id.as_str())
-        );
-        assert_eq!(
-            store.get(1111).map(|n| n.name.as_str()),
-            Some("Reset")
-        );
-        assert_eq!(
-            store.get(1112).map(|n| n.automation_id.as_str()),
-            Some("TuningSettings.ThermalSave")
-        );
-        let bounds = DipRect::new(0.0, 0.0, 460.0, view.measure_height_dip(&ctx));
-        let final_layout = view.layout(bounds, false);
-        assert!(
-            final_layout.epo.y < final_layout.thermal.y,
-            "CPU Thermal Limit should sit beneath Intel EPO Override"
-        );
+        assert!(store.get(1110).is_none());
+        assert!(store.get(1111).is_none());
+        assert!(store.get(1112).is_none());
     }
 
     #[test]

@@ -1060,11 +1060,13 @@ struct DriverPhysMemBridge<'a> {
     driver: &'a DriverBackend,
 }
 
-impl CorePhysMemAccess for DriverPhysMemBridge<'_> {
+impl crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess for DriverPhysMemBridge<'_> {
     fn read_physical_byte(&self, address: u64) -> Option<u8> {
         DriverPhysMemAccess::read_physical_byte(self.driver, address)
     }
+}
 
+impl CorePhysMemAccess for DriverPhysMemBridge<'_> {
     fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
         DriverPhysMemAccess::write_physical_byte(self.driver, address, value)
     }
@@ -1089,11 +1091,13 @@ struct DriverPhysMemSlot<'a> {
     writes: usize,
 }
 
-impl CorePhysMemAccess for DriverPhysMemSlot<'_> {
+impl crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess for DriverPhysMemSlot<'_> {
     fn read_physical_byte(&self, address: u64) -> Option<u8> {
         DriverPhysMemAccess::read_physical_byte(self.driver, address)
     }
+}
 
+impl CorePhysMemAccess for DriverPhysMemSlot<'_> {
     fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
         let ok = DriverPhysMemAccess::write_physical_byte(self.driver, address, value);
         if ok {
@@ -1449,6 +1453,8 @@ struct SessionBaselines {
     limit_writes: game_limits::LimitWrites,
     static_cpu_limits: Option<(i32, i32)>,
     cpu_prochot_msr_1a2: Option<u64>,
+    /// `(mode, verified_dedicated_factory_celsius)` owning the active app PROCHOT override.
+    cpu_prochot_owner: Option<(PowerMode, Option<u8>)>,
     persisted_prochot_baseline: Option<PersistedProchotBaseline>,
     cool_boost_probe_cached: Option<bool>,
     fan_variant_source: FanVariantSource,
@@ -1457,6 +1463,7 @@ struct SessionBaselines {
     cached_gpu_cap_state: Option<GpuPowerCapState>,
     cached_gpu_cap_error: Option<String>,
     cached_gpu_cap_range_watts: Option<(i32, i32)>,
+    cached_gpu_default_power_limit_watts: Option<i32>,
     cached_vbios_version: Option<String>,
     direct_ec_boost_applied: bool,
     last_fan_mode: Option<FanControlMode>,
@@ -2746,6 +2753,7 @@ impl ProductionHardwareBackend {
     /// Drops runtime-owned GPU caches after a worker changed the adapter topology.
     pub fn note_gpu_topology_changed(&mut self) {
         self.invalidate_gpu_cap_qualification();
+        self.baselines.cached_gpu_default_power_limit_watts = None;
         self.baselines.cached_vbios_version = None;
         self.baselines.last_valid_gpu = None;
         self.release_gpu_resources_for_sleep();
@@ -5241,6 +5249,11 @@ impl ProductionHardwareBackend {
         self.baselines.cached_gpu_cap_range_watts
     }
 
+    /// Returns the last passively observed NVML default power limit (vBIOS baseline TGP) in watts.
+    pub fn cached_gpu_default_power_limit_watts(&self) -> Option<i32> {
+        self.baselines.cached_gpu_default_power_limit_watts
+    }
+
     /// Probes and caches the GPU power-cap state and VBIOS `(min, max)` range in watts.
     /// Only qualify during a natural D0. A sleeping adapter can still use its cached range.
     pub fn probe_gpu_power_cap_range_watts(&mut self) -> Option<(i32, i32)> {
@@ -5293,14 +5306,29 @@ impl ProductionHardwareBackend {
                         self.baselines.cached_gpu_cap_range_watts = Some(range);
                     }
                     self.baselines.cached_gpu_cap_state = Some(state);
-                    // Capture vBIOS once while the GPU is already awake (zero extra wake).
+                    // Capture vBIOS and default power baseline once while the GPU is already awake (zero extra wake).
                     if self.baselines.cached_vbios_version.is_none()
-                        && let Some(nvml) = &self.subsystems.nvml
-                        && let Some(lease) =
-                            nvml.acquire_if_awake(&self.subsystems.power_gate, false)
-                        && let Some(vbios) = lease.get_vbios_version(0)
+                        || self.baselines.cached_gpu_default_power_limit_watts.is_none()
                     {
-                        self.baselines.cached_vbios_version = Some(vbios);
+                        if allow_wake {
+                            self.subsystems.power_gate.invalidate_cache();
+                        }
+                        if let Some(nvml) = &self.subsystems.nvml
+                            && let Some(lease) =
+                                nvml.acquire_if_awake(&self.subsystems.power_gate, false)
+                        {
+                            if self.baselines.cached_vbios_version.is_none()
+                                && let Some(vbios) = lease.get_vbios_version(0)
+                            {
+                                self.baselines.cached_vbios_version = Some(vbios);
+                            }
+                            if self.baselines.cached_gpu_default_power_limit_watts.is_none()
+                                && let Some(default_w) = lease.get_default_power_limit_watts(0)
+                            {
+                                self.baselines.cached_gpu_default_power_limit_watts =
+                                    Some(default_w);
+                            }
+                        }
                     }
                     if let Some(range) = self.baselines.cached_gpu_cap_range_watts {
                         return Some(range);
@@ -5322,6 +5350,11 @@ impl ProductionHardwareBackend {
                 && let Some(vbios) = lease.get_vbios_version(0)
             {
                 self.baselines.cached_vbios_version = Some(vbios);
+            }
+            if self.baselines.cached_gpu_default_power_limit_watts.is_none()
+                && let Some(default_w) = lease.get_default_power_limit_watts(0)
+            {
+                self.baselines.cached_gpu_default_power_limit_watts = Some(default_w);
             }
             if let Some(r) = lease.get_power_limit_range_watts(0)
                 && r.min_watts.is_finite()
@@ -5861,6 +5894,9 @@ impl ProductionHardwareBackend {
                     vbios_version = Some(v);
                 }
                 default_power_limit_watts = sample.default_limit_watts;
+                if let Some(w) = sample.default_limit_watts {
+                    self.baselines.cached_gpu_default_power_limit_watts = Some(w);
+                }
                 enforced_power_limit_watts = sample
                     .power_limit_watts
                     .filter(|w| w.is_finite() && *w > 0.0)
@@ -6122,6 +6158,7 @@ impl ProductionHardwareBackend {
             supported_tau_range: input.software_tau_range.clone(),
             factory_mode_limits: input.factory_mode_limits.clone(),
             factory_mode_limit_source: input.factory_mode_limit_source.clone(),
+            dtt_apat_diagnostics: input.dtt_apat_diagnostics.clone(),
             is_adapter_power_limit_available,
             configured_adapter_limit_watts: input.configured_adapter_limit_watts,
             is_mode_gpu_power_tuning_available,
@@ -7664,6 +7701,9 @@ impl ProductionHardwareBackend {
             if let Some(v) = sample.vbios_version.take().filter(|s| !s.trim().is_empty()) {
                 self.baselines.cached_vbios_version = Some(v);
             }
+            if let Some(w) = sample.default_limit_watts {
+                self.baselines.cached_gpu_default_power_limit_watts = Some(w);
+            }
             apply_nvml_gpu_sample(&mut out, &sample, now_ns);
         }
 
@@ -8980,6 +9020,13 @@ impl HardwareRuntime {
             .cached_gpu_power_cap_range_watts()
     }
 
+    /// Returns the last passively observed NVML default power limit (vBIOS baseline TGP) in watts.
+    pub fn cached_gpu_default_power_limit_watts(&self) -> Option<i32> {
+        self.coordinator
+            .backend()
+            .cached_gpu_default_power_limit_watts()
+    }
+
     /// Passively probes and caches the GPU power-limit range `(min, max)` in watts if the
     /// dGPU is already confirmed awake in D0. Never wakes a sleeping dGPU.
     pub fn probe_gpu_power_cap_range_watts(&mut self) -> Option<(i32, i32)> {
@@ -9026,6 +9073,205 @@ impl HardwareRuntime {
     }
 
     /// Restores previously owned MSR/MMIO CPU power limits when `ApplyCpuLimits` is turned off.
+    /// Discards any saved pre-override CPU power limit baseline without writing hardware
+    /// (used when a firmware mode switch has already reloaded the new mode's factory limits).
+    /// Discards any saved pre-override CPU thermal limit baseline without writing hardware
+    /// (used when a firmware mode switch has already reloaded a mode-specific policy).
+    pub fn discard_cpu_prochot_baseline(&mut self) {
+        let b = self.coordinator.backend_mut();
+        b.baselines.cpu_prochot_msr_1a2 = None;
+        b.baselines.cpu_prochot_owner = None;
+    }
+
+    /// Returns whether an in-session CPU thermal limit baseline is currently owned.
+    pub fn has_cpu_prochot_baseline(&self) -> bool {
+        self.coordinator
+            .backend()
+            .baselines
+            .cpu_prochot_msr_1a2
+            .is_some()
+            || self.coordinator.backend().baselines.cpu_prochot_owner.is_some()
+    }
+
+    /// Bounded post-mode-switch settle: waits until the EC reports `target` and
+    /// `MCHBAR+0x59A0` / `MSR 0x1A2` stabilize across two consecutive 40 ms samples
+    /// (capped at 500 ms total, returning immediately once firmware finishes applying).
+    pub fn settle_after_power_mode_switch(&mut self, target: PowerMode) {
+        let _ = self.settle_after_power_mode_switch_cancellable(target, || false);
+    }
+
+    /// Cancellable variant of [`Self::settle_after_power_mode_switch`]. Returns `false`
+    /// immediately if `is_cancelled()` becomes true (e.g. a newer mode switch superseded it).
+    pub fn settle_after_power_mode_switch_cancellable(
+        &mut self,
+        target: PowerMode,
+        is_cancelled: impl Fn() -> bool,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let step = std::time::Duration::from_millis(40);
+        let mut prev_pair: Option<(Option<u32>, Option<u64>)> = None;
+        while std::time::Instant::now() < deadline {
+            if is_cancelled() {
+                return false;
+            }
+            let mode_ok = self.coordinator.backend_mut().read_power_mode().ok() == Some(target);
+            let backend = self.coordinator.backend_mut();
+            let pair = if let Some(driver) = backend.active_driver() {
+                let mchbar = backend.resolve_mchbar_base(driver.as_ref());
+                let mm1 = mchbar.and_then(|base| driver.read_physical_dword(base + 0x59A0));
+                let m1a2 = driver.read_msr(MSR_TEMPERATURE_TARGET);
+                (mm1, m1a2)
+            } else {
+                (None, None)
+            };
+            if mode_ok && (pair == (None, None) || prev_pair == Some(pair)) {
+                return true;
+            }
+            if mode_ok {
+                prev_pair = Some(pair);
+            }
+            std::thread::sleep(step);
+        }
+        !is_cancelled()
+    }
+
+    /// Reads the live integer `MMIO` PL1 (`MCHBAR + 0x59A0`) in watts, if accessible.
+    pub fn read_mmio_pl1_watts(&mut self) -> Option<i32> {
+        let backend = self.coordinator.backend_mut();
+        let driver = backend.active_driver()?;
+        let mchbar = backend.resolve_mchbar_base(driver.as_ref())?;
+        let raw = driver.read_physical_dword(mchbar + 0x59A0)?;
+        Some(((raw & 0x7FFF) as i32) / 8)
+    }
+
+    /// Unified mode/game PROCHOT transition owning `cpu_prochot_owner` and
+    /// `cpu_prochot_msr_1a2`. Never captures a previous mode's transient register value
+    /// when a dedicated mode factory policy (`mode_factory_celsius`) is known.
+    pub fn apply_prochot_for_mode(
+        &mut self,
+        request_id: RequestId,
+        mode: PowerMode,
+        target_override: Option<u8>,
+        mode_factory_celsius: Option<u8>,
+        persisted: Option<&PersistedProchotBaseline>,
+    ) -> CommandResult<serde_json::Value> {
+        let generation = self.coordinator.state().generation;
+        if let Some(target_c) = target_override {
+            let synthetic_factory = mode_factory_celsius.and_then(|fc| {
+                let backend = self.coordinator.backend_mut();
+                let key = backend.cpu_thermal_limit_hardware_key()?;
+                let driver = backend.active_driver()?;
+                let masks = backend.config.resolved_tcc_masks();
+                let raw = driver.read_msr(MSR_TEMPERATURE_TARGET)?;
+                let snap = CpuProchotReadback::try_decode(raw, masks)?;
+                let off = snap.tj_max_celsius - i32::from(fc);
+                (off >= 0).then_some(PersistedProchotBaseline {
+                    hardware_key: key,
+                    tj_max_celsius: snap.tj_max_celsius,
+                    offset_celsius: off,
+                })
+            });
+            let eff_baseline = synthetic_factory.as_ref().or(persisted);
+            let res = self.coordinator.backend_mut().set_cpu_thermal_limit_inner(
+                request_id,
+                generation,
+                true,
+                Some(target_c),
+                eff_baseline,
+                synthetic_factory.is_none(),
+            );
+            if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                self.coordinator.backend_mut().baselines.cpu_prochot_owner =
+                    Some((mode, mode_factory_celsius));
+                if synthetic_factory.is_some() {
+                    self.coordinator.backend_mut().baselines.cpu_prochot_msr_1a2 = None;
+                }
+            }
+            return res;
+        }
+        // No override requested for `mode`.
+        if let Some(factory_c) = mode_factory_celsius {
+            let res = self.coordinator.backend_mut().set_cpu_thermal_limit_inner(
+                request_id,
+                generation,
+                true,
+                Some(factory_c),
+                persisted,
+                false,
+            );
+            if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                let b = self.coordinator.backend_mut();
+                b.baselines.cpu_prochot_msr_1a2 = None;
+                b.baselines.cpu_prochot_owner = None;
+            }
+            return res;
+        }
+        // Destination mode has no dedicated factory policy (e.g., Eco):
+        // if an app override was active on a mode with a known verified factory value,
+        // restore THAT owner's factory value so neither the custom override nor an
+        // unrelated mode's register value leaks onto Eco.
+        let owner = self.coordinator.backend().baselines.cpu_prochot_owner;
+        if let Some((_, Some(owner_fc))) = owner {
+            let res = self.coordinator.backend_mut().set_cpu_thermal_limit_inner(
+                request_id,
+                generation,
+                true,
+                Some(owner_fc),
+                persisted,
+                false,
+            );
+            if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+                let b = self.coordinator.backend_mut();
+                b.baselines.cpu_prochot_msr_1a2 = None;
+                b.baselines.cpu_prochot_owner = None;
+            }
+            return res;
+        }
+        if matches!(owner, Some((m, None)) if m == mode) {
+            return self.restore_cpu_prochot_baseline(request_id);
+        }
+        // No app override applies here: discard any stale foreign baseline and leave firmware alone.
+        self.discard_cpu_prochot_baseline();
+        CommandResult::no_op(request_id, generation, None)
+    }
+
+    /// Restores the in-session pre-override `MSR_TEMPERATURE_TARGET (0x1A2)` baseline
+    /// when returning to a mode without a dedicated factory policy (such as `Eco`).
+    pub fn restore_cpu_prochot_baseline(
+        &mut self,
+        request_id: RequestId,
+    ) -> CommandResult<serde_json::Value> {
+        let generation = self.coordinator.state().generation;
+        if self
+            .coordinator
+            .backend()
+            .baselines
+            .cpu_prochot_msr_1a2
+            .is_none()
+        {
+            self.coordinator.backend_mut().baselines.cpu_prochot_owner = None;
+            return CommandResult::no_op(request_id, generation, None);
+        }
+        let res = self.coordinator.backend_mut().set_cpu_thermal_limit_inner(
+            request_id,
+            generation,
+            false,
+            None,
+            None,
+            false,
+        );
+        if matches!(res.outcome, CommandOutcome::Applied | CommandOutcome::NoOp) {
+            let b = self.coordinator.backend_mut();
+            b.baselines.cpu_prochot_msr_1a2 = None;
+            b.baselines.cpu_prochot_owner = None;
+        }
+        res
+    }
+
+    pub fn discard_cpu_power_limits_baseline(&mut self) {
+        self.coordinator.backend_mut().baselines.cpu_limits = None;
+    }
+
     pub fn restore_cpu_power_limits(
         &mut self,
         request_id: RequestId,
@@ -9192,6 +9438,7 @@ pub struct RuntimeDiagnosticsInput {
     pub factory_mode_limits: Vec<crate::diagnostics::FactoryModePowerLimit>,
     pub factory_mode_tau_seconds: Vec<(String, Option<i32>)>,
     pub factory_mode_limit_source: Option<String>,
+    pub dtt_apat_diagnostics: Option<crate::diagnostics::DttApatDiagnostics>,
     pub configured_adapter_limit_watts: Option<i32>,
     pub factory_gpu_power_limit_watts: Option<i32>,
     pub configured_gpu_power_limit_watts: Option<i32>,

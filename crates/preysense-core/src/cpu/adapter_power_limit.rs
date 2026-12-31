@@ -154,8 +154,9 @@ pub struct ZpcActpProbeResult {
 }
 
 /// Mockable physical-byte + EC XRAM access trait for ACTP testing.
-pub trait PhysicalMemoryByteAccess {
-    fn read_physical_byte(&self, address: u64) -> Option<u8>;
+pub trait PhysicalMemoryByteAccess:
+    crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess
+{
     fn write_physical_byte(&mut self, address: u64, value: u8) -> bool;
     fn read_ite_chip_id(&self) -> Option<u16>;
     fn read_ite_xram_byte(&self, xram_addr: u16) -> Option<u8>;
@@ -889,14 +890,8 @@ impl AdapterPowerLimitService {
 
         let had_supported_inlet = inlet.is_some_and(|i| i.supported);
         let read_live_inlet = |mem: &dyn PhysicalMemoryByteAccess| -> Option<(PowerInletKind, bool)> {
-            struct MemBridge<'a>(&'a dyn PhysicalMemoryByteAccess);
-            impl crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess for MemBridge<'_> {
-                fn read_physical_byte(&self, address: u64) -> Option<u8> {
-                    self.0.read_physical_byte(address)
-                }
-            }
             let live = crate::diagnostics::ec_telemetry::try_read_power_inlet_telemetry(
-                &MemBridge(mem),
+                mem,
                 profile.model_id,
             )
             .ok()?;
@@ -1181,6 +1176,7 @@ fn matches_identity_gate(model_id: &str, identity: Option<&FanReferenceIdentity>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess as _;
     use std::collections::HashMap;
 
     struct FakeMem {
@@ -1189,10 +1185,13 @@ mod tests {
         chip_id: Option<u16>,
     }
 
-    impl PhysicalMemoryByteAccess for FakeMem {
+    impl crate::diagnostics::ec_telemetry::PhysicalMemoryByteAccess for FakeMem {
         fn read_physical_byte(&self, address: u64) -> Option<u8> {
             self.phys.get(&address).copied()
         }
+    }
+
+    impl PhysicalMemoryByteAccess for FakeMem {
         fn write_physical_byte(&mut self, address: u64, value: u8) -> bool {
             self.phys.insert(address, value);
             true

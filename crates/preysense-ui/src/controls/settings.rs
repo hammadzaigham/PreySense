@@ -977,6 +977,52 @@ impl RectangularSwitch {
 }
 
 /// Settings row with optional icon, title, optional warning icon, and `RectangularSwitch`.
+/// Content-driven vertical stacker for sibling sections inside a single card.
+/// Keeps card height, section header offsets, and inter-section gaps in one pass.
+#[derive(Debug, Clone, Copy)]
+pub struct CardSectionStack {
+    cursor_y: f32,
+    count: usize,
+}
+
+impl Default for CardSectionStack {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CardSectionStack {
+    pub const fn new() -> Self {
+        Self {
+            cursor_y: SpacingTokens::CARD_PADDING,
+            count: 0,
+        }
+    }
+
+    /// Reserves a visible section with `header_height + revealed_body_height` and
+    /// returns its header Y offset from the card top. Inserts
+    /// [`SpacingTokens::CARD_SECTION_GAP`] strictly between visible sibling sections.
+    pub fn push(&mut self, header_height: f32, revealed_body_height: f32) -> f32 {
+        if self.count > 0 {
+            self.cursor_y += SpacingTokens::CARD_SECTION_GAP;
+        }
+        let top = self.cursor_y;
+        self.cursor_y += header_height.max(0.0) + revealed_body_height.max(0.0);
+        self.count += 1;
+        top
+    }
+
+    /// Total content-driven height including symmetric top/bottom card padding,
+    /// or `0.0` when no sections are visible.
+    pub fn total_height(self) -> f32 {
+        if self.count == 0 {
+            0.0
+        } else {
+            self.cursor_y + SpacingTokens::CARD_PADDING
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SettingSwitchRow {
     pub title: String,
@@ -986,6 +1032,52 @@ pub struct SettingSwitchRow {
 }
 
 impl SettingSwitchRow {
+    pub const ICON_SIZE: f32 = 14.0;
+    pub const ICON_STEP: f32 = 20.0;
+
+    /// Draws a section row's leading icon (always `theme.icon_foreground` so an
+    /// off override toggle never makes a supported feature icon look disabled)
+    /// and aligned title text up to `title_right`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_leading_icon_and_title(
+        canvas: &mut Canvas<'_>,
+        row_rect: DipRect,
+        icon_key: Option<&'static str>,
+        title: &str,
+        title_right: f32,
+        fg: Rgba,
+        theme: &ThemeTokens,
+        locale: &str,
+        ellipsis: bool,
+    ) -> Result<(), RenderError> {
+        let mut x = row_rect.x;
+        if let Some(icon_key) = icon_key {
+            let half = Self::ICON_SIZE * 0.5;
+            let ir = DipRect::new(x, row_rect.center_y() - half, Self::ICON_SIZE, Self::ICON_SIZE);
+            ThemedIcon::stroke(icon_key).draw(canvas, ir, theme.icon_foreground)?;
+            x += Self::ICON_STEP;
+        }
+        let label_rect = DipRect::new(
+            x,
+            row_rect.y,
+            (title_right - x).max(0.0),
+            row_rect.height,
+        );
+        let fmt = TextFormatSpec::new(
+            TypographyTokens::FONT_FAMILY,
+            TypographyTokens::FONT_SIZE_BODY,
+            TextWeight::Medium,
+            locale,
+        )
+        .with_align(TextAlign::Leading, VerticalAlign::Center);
+        let fmt = if ellipsis {
+            fmt.with_ellipsis(true)
+        } else {
+            fmt.with_wrap(true)
+        };
+        canvas.draw_text_spec(title, label_rect, fmt, fg, None)
+    }
+
     pub fn animate_interaction(
         &self,
         motion: &mut MotionEngine,
@@ -1029,12 +1121,6 @@ impl SettingSwitchRow {
         locale: &str,
         motion_ctx: Option<(&MotionEngine, u64)>,
     ) -> Result<(), RenderError> {
-        let mut x = row_rect.x;
-        if let Some(icon_key) = self.icon_key {
-            let ir = DipRect::new(x, row_rect.center_y() - 7.0, 14.0, 14.0);
-            ThemedIcon::stroke(icon_key).draw(canvas, ir, theme.icon_foreground)?;
-            x += 20.0;
-        }
         let sw_w = if self.switch.has_option_labels() {
             let fmt = TextFormatSpec::new(
                 TypographyTokens::FONT_FAMILY,
@@ -1063,26 +1149,23 @@ impl SettingSwitchRow {
         } else {
             0.0
         };
-        let label_rect = DipRect::new(
-            x,
-            row_rect.y,
-            (row_rect.right() - x - sw_w - warn_space - 12.0).max(0.0),
-            row_rect.height,
-        );
         let fg = if self.switch.state.disabled {
             theme.text_muted
         } else {
             theme.text_primary
         };
-        let fmt = TextFormatSpec::new(
-            TypographyTokens::FONT_FAMILY,
-            TypographyTokens::FONT_SIZE_BODY,
-            TextWeight::Medium,
+        let title_right = row_rect.right() - sw_w - warn_space - 12.0;
+        Self::draw_leading_icon_and_title(
+            canvas,
+            row_rect,
+            self.icon_key,
+            &self.title,
+            title_right,
+            fg,
+            theme,
             locale,
-        )
-        .with_align(TextAlign::Leading, VerticalAlign::Center)
-        .with_wrap(true);
-        canvas.draw_text_spec(&self.title, label_rect, fmt, fg, None)?;
+            false,
+        )?;
         if self.warning_tooltip.is_some() {
             let wr = DipRect::new(
                 row_rect.right() - sw_w - 22.0,
@@ -1657,7 +1740,7 @@ impl SettingSliderRow {
         let rounded = self.draft_value.round() as i64;
         if self.unit.is_empty() {
             format!("{rounded}")
-        } else if self.unit == "%" || self.unit == "°C" || self.unit == "°F" {
+        } else if self.unit == "%" {
             format!("{rounded}{}", self.unit)
         } else {
             format!("{rounded} {}", self.unit)
@@ -1872,7 +1955,7 @@ impl SettingSliderRow {
                 let rounded = self.draft_value.round() as i64;
                 if self.unit.is_empty() {
                     let _ = write!(val_buf, "{rounded}");
-                } else if matches!(self.unit.as_str(), "%" | "°C" | "°F") {
+                } else if self.unit == "%" {
                     let _ = write!(val_buf, "{rounded}{}", self.unit);
                 } else {
                     let _ = write!(val_buf, "{rounded} {}", self.unit);

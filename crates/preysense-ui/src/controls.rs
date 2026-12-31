@@ -1,4 +1,4 @@
-﻿//! Shared `DESIGN.md` control library reused across all 23 PreySense windows.
+//! Shared `DESIGN.md` control library reused across all 23 PreySense windows.
 
 pub mod color_picker;
 pub mod fan_curve;
@@ -33,8 +33,8 @@ pub use primitives::{
     TooltipMotionState, WindowFooterSurface, WindowTitleBar, draw_focus_ring,
 };
 pub use settings::{
-    CpuFrequencySliderRow, CpuPowerLimitSliderRow, DropdownPopup, DropdownPopupState,
-    RectangularSwitch, SettingActionRow,
+    CardSectionStack, CpuFrequencySliderRow, CpuPowerLimitSliderRow, DropdownPopup,
+    DropdownPopupState, RectangularSwitch, SettingActionRow,
     SettingDropdownRow, SettingProgressIndicator, SettingSliderRow, SettingSwitchRow,
     SettingValueRow, draw_dropdown_trigger,
 };

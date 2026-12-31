@@ -1135,6 +1135,25 @@
             }
           ]
         },
+        "ApplyCpuThermalLimit": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuThermalLimitCelsius": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 125
+            },
+            {
+              "const": "disabled"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "ApplyCpuBoost": {
           "type": "boolean",
           "default": false
@@ -2132,6 +2151,18 @@
           ],
           "minimum": 0,
           "maximum": 449
+        },
+        "ApplyCpuThermalLimit": {
+          "type": "boolean",
+          "default": false
+        },
+        "CpuThermalLimitCelsius": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 50,
+          "maximum": 125
         },
         "ApplyGpuLimits": {
           "type": "boolean",

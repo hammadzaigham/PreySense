@@ -38,6 +38,14 @@ impl ModeSettingsView {
         }
     }
 
+    pub(crate) fn sync_game_mode(&mut self, mode: PowerMode) {
+        if let Some(game) = self.game.as_mut() {
+            game.edit.tuning.mode = mode;
+            game.saved.mode = mode;
+            self.load_game_values();
+        }
+    }
+
     pub(crate) fn revert_game_tuning(&mut self, previous: GameTuning) {
         if let Some(game) = self.game.as_mut() {
             game.edit.tuning = previous;
@@ -45,10 +53,19 @@ impl ModeSettingsView {
         }
     }
 
+    pub(crate) fn set_factory_pl_by_mode(&mut self, defaults: [(Option<i32>, Option<i32>); 5]) {
+        self.factory_pl_by_mode = defaults;
+        let idx = power_mode_to_index(self.selected_mode);
+        let (pl1, pl2) = defaults[idx];
+        self.factory_pl1_readout_watts = pl1;
+        self.factory_pl2_readout_watts = pl2;
+    }
+
     pub(crate) fn hydrate_game_tuning_context(
         &mut self,
         factory_tau: [Option<u32>; 5],
         gpu_range: Option<(u32, u32)>,
+        prochot_status: Option<(CpuThermalLimitStatus, i32)>,
     ) {
         let Some(game) = self.game.as_ref() else {
             return;
@@ -69,6 +86,18 @@ impl ModeSettingsView {
                 current,
             );
         }
+        if let Some((mut status, eff_c)) = prochot_status {
+            let eff_enabled = o.thermal_limit;
+            let eff_target = o
+                .thermal_limit_celsius
+                .filter(|_| o.thermal_limit)
+                .or(mode.thermal_limit_celsius.filter(|_| mode.thermal_limit))
+                .map(|c| c as i32)
+                .or(status.factory_celsius);
+            status.enabled = eff_enabled;
+            status.target_celsius = eff_target;
+            self.set_thermal_limit_status(status, Some(eff_c));
+        }
     }
 
     fn load_game_values(&mut self) {
@@ -78,6 +107,11 @@ impl ModeSettingsView {
         self.selected_mode = t.mode;
         let idx = power_mode_to_index(t.mode);
         self.mode_dropdown.selected_index = self.selector_index(t.mode);
+        let (f_pl1, f_pl2) = self.factory_pl_by_mode[idx];
+        if f_pl1.is_some() || f_pl2.is_some() {
+            self.factory_pl1_readout_watts = f_pl1;
+            self.factory_pl2_readout_watts = f_pl2;
+        }
         let o = t.overrides;
         let mode = game.modes[idx];
         self.apply_windows_power_mode = o.windows.is_some();
@@ -109,6 +143,17 @@ impl ModeSettingsView {
         self.set_pl1_manual(o.pl1.or(mode.pl1.filter(|_| mode.limits)));
         self.set_pl2_manual(o.pl2.or(mode.pl2.filter(|_| mode.limits)));
         self.set_tau_seconds(o.tau.or(mode.tau.filter(|_| mode.limits)));
+        if self.thermal_limit_supported {
+            let target = o
+                .thermal_limit_celsius
+                .filter(|_| o.thermal_limit)
+                .or(mode.thermal_limit_celsius.filter(|_| mode.thermal_limit))
+                .map(|c| c as i32)
+                .or(self.thermal_limit_prochot_celsius)
+                .unwrap_or(self.thermal_limit_editor.ui_state().draft_target_c);
+            let _ = self.thermal_limit_editor.set_toggle(o.thermal_limit);
+            self.thermal_limit_editor.set_target_draft(target);
+        }
         self.cpu_boost_mode = o.boost_mode.or(mode.boost_mode.filter(|_| mode.boost));
         self.refresh_frequency_rows();
         self.gpu_power_cap.set_value_from_code(f64::from(
@@ -142,6 +187,7 @@ impl ModeSettingsView {
             ),
             (NODE_BOOST_REVEAL, before.boost, after.boost),
             (NODE_LIMITS_REVEAL, before.limits, after.limits),
+            (NODE_PROCHOT_REVEAL, before.thermal_limit, after.thermal_limit),
             (NODE_POLICY_REVEAL, before.frequency, after.frequency),
             (NODE_GPU_REVEAL, before.gpu, after.gpu),
         ] {
@@ -162,6 +208,7 @@ impl ModeSettingsView {
             TuningSlider::Pl1 => t.overrides.pl1 = Some(v),
             TuningSlider::Pl2 => t.overrides.pl2 = Some(v),
             TuningSlider::Tau => t.overrides.tau = tau,
+            TuningSlider::Thermal => t.overrides.thermal_limit_celsius = Some(v),
             TuningSlider::PCore => t.overrides.p_core = p_core,
             TuningSlider::ECore => t.overrides.e_core = e_core,
             TuningSlider::Gpu => t.overrides.gpu_watts = Some(v),
@@ -173,8 +220,14 @@ impl ModeSettingsView {
 
     pub(super) fn game_action(&mut self, hit: TuningHit) {
         use TuningHit::*;
+        let now = Instant::now();
         match hit {
-            Profile => self.game_change(|t| t.enabled = !t.enabled),
+            Profile => {
+                let prev = self.game.as_ref().is_some_and(|g| g.edit.tuning.enabled);
+                self.game_change(|t| t.enabled = !t.enabled);
+                self.motion
+                    .trigger_switch_progress(NODE_GAME_PROFILE_SW, prev, !prev, now);
+            }
             Windows => {
                 let current = match self.windows_power_mode {
                     WindowsPowerModeChoice::BestPowerEfficiency => {
@@ -201,22 +254,43 @@ impl ModeSettingsView {
                 .copied();
                 self.game_change(|t| t.overrides.windows = choice);
             }
-            FanOverride => self.game_change(|t| {
-                let o = &mut t.overrides;
-                o.fans = o.fans.is_none().then_some(FanControlMode::Auto);
-            }),
-            FanChoice(i) => self.game_change(|t| {
-                t.overrides.fans = [
-                    FanControlMode::Auto,
-                    FanControlMode::Max,
-                    FanControlMode::Custom,
-                ]
-                .get(i)
-                .copied();
-            }),
+            FanOverride => {
+                let prev = self
+                    .game
+                    .as_ref()
+                    .is_some_and(|g| g.edit.tuning.overrides.fans.is_some());
+                self.game_change(|t| {
+                    let o = &mut t.overrides;
+                    o.fans = o.fans.is_none().then_some(FanControlMode::Auto);
+                });
+                self.motion
+                    .trigger_switch_progress(NODE_GAME_FAN_SW, prev, !prev, now);
+            }
+            FanChoice(i) => {
+                self.game_change(|t| {
+                    t.overrides.fans = [
+                        FanControlMode::Auto,
+                        FanControlMode::Max,
+                        FanControlMode::Custom,
+                    ]
+                    .get(i)
+                    .copied();
+                });
+            }
             Boost => self.game_change(|t| t.overrides.boost = !t.overrides.boost),
             Policy => self.game_change(|t| t.overrides.frequency = !t.overrides.frequency),
             Limits => self.game_change(|t| t.overrides.limits = !t.overrides.limits),
+            Thermal => {
+                if self.thermal_limit_supported && self.thermal_limit_editor.can_set() {
+                    let fallback = self.thermal_limit_editor.ui_state().draft_target_c as u32;
+                    self.game_change(|t| {
+                        t.overrides.thermal_limit = !t.overrides.thermal_limit;
+                        if t.overrides.thermal_limit && t.overrides.thermal_limit_celsius.is_none() {
+                            t.overrides.thermal_limit_celsius = Some(fallback);
+                        }
+                    });
+                }
+            }
             Gpu => self.game_change(|t| t.overrides.gpu = !t.overrides.gpu),
             Item(i) => {
                 let boost = self.boost_open;
@@ -306,7 +380,7 @@ impl ModeSettingsView {
                 automation_id: "QuickGaming.ProfileEnabled".into(),
             },
         }
-        .draw(canvas, row, theme, loc)
+        .draw_with_motion(canvas, row, theme, loc, &self.motion, NODE_GAME_PROFILE_SW)
     }
 
     pub(super) fn draw_game_fans(
@@ -338,7 +412,14 @@ impl ModeSettingsView {
                 automation_id: "QuickGaming.FanOverride".into(),
             },
         }
-        .draw(canvas, card_row(card, 12.0, 24.0), theme, loc)?;
+        .draw_with_motion(
+            canvas,
+            card_row(card, 12.0, 24.0),
+            theme,
+            loc,
+            &self.motion,
+            NODE_GAME_FAN_SW,
+        )?;
         if let Some(mode) = fans {
             let mut tabs = SegmentedTabs::new(
                 [StringKey::Auto, StringKey::Max, StringKey::Custom]
@@ -347,7 +428,14 @@ impl ModeSettingsView {
             );
             tabs.selected_index = mode as usize;
             tabs.states = (0..3).map(|i| state(TuningHit::FanChoice(i))).collect();
-            tabs.draw(canvas, card_row(card, 48.0, 38.0), theme, loc)?;
+            tabs.draw_with_motion(
+                canvas,
+                card_row(card, 48.0, 38.0),
+                theme,
+                loc,
+                &self.motion,
+                NODE_GAME_FAN_TABS,
+            )?;
         }
         Ok(())
     }

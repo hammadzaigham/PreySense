@@ -365,28 +365,14 @@ fn restore(
             }
         });
         rt.set_persisted_cpu_thermal_limit_baseline(baseline.clone());
-        if thermal.enabled
-            && let Some(target) = thermal.target_celsius.and_then(|v| u8::try_from(v).ok())
-        {
+        // PROCHOT is now per-mode and per-game (applied in `finish_session_restore`
+        // via `apply_saved_mode_tuning` / `reapply_game_after_resume`). Never apply
+        // the legacy global `enabled`/`target_celsius` here; only clear stale flags
+        // or complete a one-shot v4.0.2 disabled recovery when a baseline exists.
+        if thermal.enabled {
             if thermal.restore_pending {
-                // Clear stale v4.0.2 restore_pending flags without reverting an enabled limit.
                 prochot_clear_pending = true;
             }
-            let next = id.get().wrapping_add(1);
-            id.set(next);
-            let res = rt.reapply_cpu_thermal_limit_with_baseline(
-                RequestId(next),
-                rt.coordinator().state().generation,
-                target,
-                baseline.as_ref(),
-            );
-            record_command_result(
-                "CPU thermal limit",
-                res.outcome,
-                res.detail.as_deref(),
-                &mut failures,
-                &mut skipped,
-            );
         } else if thermal.restore_pending {
             if let Some(baseline) = baseline.as_ref() {
                 let next = id.get().wrapping_add(1);

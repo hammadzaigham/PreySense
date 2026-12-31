@@ -96,7 +96,7 @@ mod tests {
             unit: TemperatureUnit::Celsius,
             update_available: true,
         });
-        assert_eq!(model.cpu_temp_text, "54°C");
+        assert_eq!(model.cpu_temp_text, "54 °C");
         assert_eq!(model.gpu_temp_text, "—");
         assert_eq!(model.gpu_rpm_text, "—");
         assert_eq!(model.battery_percent_text, "· 80%");

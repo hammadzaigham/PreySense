@@ -11,7 +11,6 @@
 use std::path::Path;
 use std::time::Instant;
 
-use preysense_contracts::RuntimeCapabilityState;
 use preysense_core::diagnostics::{
     EramPowerReadingStatus, HardwareDiagnosticsReport, format_diagnostics_markdown,
 };
@@ -38,8 +37,8 @@ use super::common::{
     title_bar_close_record,
 };
 
-/// Canonical 7 collapsible expander sections matching `DiagnosticsWindow.xaml`.
-pub const DIAGNOSTICS_SECTIONS: [(DiagnosticsSection, &str, &str, StringKey); 7] = [
+/// Canonical 8 collapsible expander sections matching `DiagnosticsWindow.xaml`.
+pub const DIAGNOSTICS_SECTIONS: [(DiagnosticsSection, &str, &str, StringKey); 8] = [
     (
         DiagnosticsSection::SystemInformation,
         "Diagnostics.ExpSystem",
@@ -51,6 +50,12 @@ pub const DIAGNOSTICS_SECTIONS: [(DiagnosticsSection, &str, &str, StringKey); 7]
         "Diagnostics.ExpCpuPower",
         "Lucide.Cpu",
         StringKey::Diag_Section_CpuPower,
+    ),
+    (
+        DiagnosticsSection::FactoryModeLimits,
+        "Diagnostics.ExpFactoryLimits",
+        "Lucide.SlidersHorizontal",
+        StringKey::Diag_FactoryModeLimits,
     ),
     (
         DiagnosticsSection::GpuAndDisplay,
@@ -121,6 +126,8 @@ struct PowerLimitTableRow {
     pl1: String,
     pl2: String,
     tau: Option<String>,
+    gpu: Option<String>,
+    prochot: Option<String>,
     is_active: bool,
 }
 
@@ -183,7 +190,6 @@ struct SectionContent {
     rows: Vec<(String, String)>,
     factory_limits_table: Vec<PowerLimitTableRow>,
     factory_limits_note: Option<String>,
-    capabilities: Vec<(String, RuntimeCapabilityState, Option<String>)>,
 }
 
 impl DiagnosticsWindowView {
@@ -306,18 +312,26 @@ impl DiagnosticsWindowView {
         let na = ctx.tr(StringKey::Diag_Unavailable).to_string();
         match section {
             DiagnosticsSection::SystemInformation => {
-                let mut rows = vec![
+                let rows = vec![
                     (
                         ctx.tr(StringKey::Manufacturer_and_Model).to_string(),
                         format!("{} {}", r.manufacturer, r.model),
                     ),
                     (
-                        ctx.tr(StringKey::BIOS_Version).to_string(),
-                        r.bios_version.clone(),
+                        ctx.tr(StringKey::CPU_Model).to_string(),
+                        r.cpu_model.clone(),
+                    ),
+                    (
+                        ctx.tr(StringKey::GPU_Models).to_string(),
+                        r.gpu_models.join(", "),
                     ),
                     (
                         ctx.tr(StringKey::Diag_Label_Motherboard).to_string(),
                         r.motherboard.clone(),
+                    ),
+                    (
+                        ctx.tr(StringKey::BIOS_Version).to_string(),
+                        r.bios_version.clone(),
                     ),
                     (
                         ctx.tr(StringKey::Diag_Label_EcFirmware).to_string(),
@@ -329,44 +343,12 @@ impl DiagnosticsWindowView {
                     ),
                     ("PreySense".to_string(), r.preysense_version.clone()),
                     (
-                        ctx.tr(StringKey::CPU_Model).to_string(),
-                        r.cpu_model.clone(),
-                    ),
-                    (
-                        ctx.tr(StringKey::GPU_Models).to_string(),
-                        r.gpu_models.join(", "),
-                    ),
-                    (
-                        ctx.tr(StringKey::Diag_ModeAndPower).to_string(),
-                        format!("{} / {}", r.active_performance_mode, r.power_source),
+                        ctx.tr(StringKey::Diag_ActivePerformanceMode).to_string(),
+                        r.active_performance_mode.clone(),
                     ),
                 ];
-                let capabilities = r
-                    .capabilities
-                    .iter()
-                    .map(|c| {
-                        let label = display_capability_label(&c.key);
-                        let state = c.status.to_runtime_state();
-                        let detail_opt = c
-                            .details
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned);
-                        if state != RuntimeCapabilityState::Available
-                            && let Some(ref detail) = detail_opt
-                        {
-                            let pretty = format_capability_detail_display(detail);
-                            if !pretty.is_empty() {
-                                rows.push((label.clone(), pretty));
-                            }
-                        }
-                        (label, state, detail_opt)
-                    })
-                    .collect();
                 SectionContent {
                     rows,
-                    capabilities,
                     ..Default::default()
                 }
             }
@@ -383,53 +365,72 @@ impl DiagnosticsWindowView {
                     (Some(v), _) if v.is_finite() && v > 0.0 => format!("{v:.0} W"),
                     _ => na.clone(),
                 };
-                let cpu_limits_table = vec![
-                    PowerLimitTableRow {
+                let has_tau = c.configured_tau_seconds.is_some()
+                    || c.msr_tau_seconds.is_some()
+                    || c.mmio_tau_seconds.is_some();
+                let fmt_tau_i32 = |t: Option<i32>| {
+                    t.map(|s| format!("{s} s"))
+                        .unwrap_or_else(|| EM_DASH.to_string())
+                };
+                let fmt_tau_f64 = |t: Option<f64>| {
+                    t.filter(|v| v.is_finite() && *v > 0.0)
+                        .map(|s| format!("{s:.0} s"))
+                        .unwrap_or_else(|| na.clone())
+                };
+                let mut cpu_limits_table = Vec::with_capacity(4);
+                if c.configured_pl1_watts.is_some()
+                    || c.configured_pl2_watts.is_some()
+                    || c.configured_tau_seconds.is_some()
+                {
+                    cpu_limits_table.push(PowerLimitTableRow {
                         label: ctx.tr(StringKey::Diag_Configured).to_string(),
                         pl1: fmt_cfg_i32_w(c.configured_pl1_watts),
                         pl2: fmt_cfg_i32_w(c.configured_pl2_watts),
-                        tau: None,
+                        tau: has_tau.then(|| fmt_tau_i32(c.configured_tau_seconds)),
+                        gpu: None,
+                        prochot: None,
                         is_active: false,
-                    },
-                    PowerLimitTableRow {
-                        label: ctx.tr(StringKey::Diag_Ec_Requested).to_string(),
-                        pl1: fmt_ec_w(c.ec_requested_pl1_watts, c.ec_requested_pl1_status),
-                        pl2: fmt_ec_w(c.ec_requested_pl2_watts, c.ec_requested_pl2_status),
-                        tau: None,
-                        is_active: false,
-                    },
-                    PowerLimitTableRow {
-                        label: "MSR".to_string(),
-                        pl1: fmt_i32_w(c.msr_pl1_watts),
-                        pl2: fmt_i32_w(c.msr_pl2_watts),
-                        tau: None,
-                        is_active: false,
-                    },
-                    PowerLimitTableRow {
-                        label: "MMIO".to_string(),
-                        pl1: fmt_i32_w(c.mmio_pl1_watts),
-                        pl2: fmt_i32_w(c.mmio_pl2_watts),
-                        tau: None,
-                        is_active: false,
-                    },
-                ];
-                let mut rows = vec![
-                    (
+                    });
+                }
+                cpu_limits_table.push(PowerLimitTableRow {
+                    label: ctx.tr(StringKey::Diag_Ec_Requested).to_string(),
+                    pl1: fmt_ec_w(c.ec_requested_pl1_watts, c.ec_requested_pl1_status),
+                    pl2: fmt_ec_w(c.ec_requested_pl2_watts, c.ec_requested_pl2_status),
+                    tau: has_tau.then(|| EM_DASH.to_string()),
+                    gpu: None,
+                    prochot: None,
+                    is_active: false,
+                });
+                cpu_limits_table.push(PowerLimitTableRow {
+                    label: "MSR".to_string(),
+                    pl1: fmt_i32_w(c.msr_pl1_watts),
+                    pl2: fmt_i32_w(c.msr_pl2_watts),
+                    tau: has_tau.then(|| fmt_tau_f64(c.msr_tau_seconds)),
+                    gpu: None,
+                    prochot: None,
+                    is_active: false,
+                });
+                cpu_limits_table.push(PowerLimitTableRow {
+                    label: "MMIO".to_string(),
+                    pl1: fmt_i32_w(c.mmio_pl1_watts),
+                    pl2: fmt_i32_w(c.mmio_pl2_watts),
+                    tau: has_tau.then(|| fmt_tau_f64(c.mmio_tau_seconds)),
+                    gpu: None,
+                    prochot: None,
+                    is_active: false,
+                });
+                let mut rows = Vec::new();
+                if let Some(boost) = c
+                    .cpu_boost_policy
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    rows.push((
                         ctx.tr(StringKey::Diag_Cpu_Boost_Policy).to_string(),
-                        c.cpu_boost_policy
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_string)
-                            .unwrap_or_else(|| EM_DASH.to_string()),
-                    ),
-                    (
-                        ctx.tr(StringKey::Diag_ConfiguredTau).to_string(),
-                        c.configured_tau_seconds
-                            .map(|s| format!("{s} s"))
-                            .unwrap_or_else(|| EM_DASH.to_string()),
-                    ),
-                ];
+                        boost.to_string(),
+                    ));
+                }
                 let msr_lock = lock_text(c.msr_locked, ctx);
                 let mmio_lock = lock_text(c.mmio_locked, ctx);
                 let msr_status = c
@@ -500,16 +501,31 @@ impl DiagnosticsWindowView {
                 {
                     rows.push(("Intel EPO".to_string(), format_intel_epo_display(s)));
                 }
-                if !c.available_interfaces.trim().is_empty() {
-                    rows.push((
-                        "Interfaces".to_string(),
-                        format_interfaces_display(&c.available_interfaces),
-                    ));
+                SectionContent {
+                    cpu_limits_table,
+                    rows,
+                    factory_limits_table: Vec::new(),
+                    factory_limits_note: None,
                 }
+            }
+            DiagnosticsSection::FactoryModeLimits => {
+                let c = &r.cpu_power;
+                let fmt_i32_w = |w: Option<i32>| {
+                    w.map(|v| format!("{v} W"))
+                        .unwrap_or_else(|| EM_DASH.to_string())
+                };
                 let has_factory_tau = c
                     .factory_mode_tau_seconds
                     .iter()
                     .any(|(_, tau)| tau.is_some());
+                let has_factory_gpu = c
+                    .factory_mode_limits
+                    .iter()
+                    .any(|mode| mode.gpu_watts.is_some());
+                let has_factory_prochot = c
+                    .factory_mode_limits
+                    .iter()
+                    .any(|mode| mode.prochot_celsius.is_some());
                 let factory_limits_table: Vec<PowerLimitTableRow> = c
                     .factory_mode_limits
                     .iter()
@@ -520,13 +536,21 @@ impl DiagnosticsWindowView {
                                 .find(|(m, _)| m.eq_ignore_ascii_case(&mode.mode))
                                 .and_then(|(_, t)| *t)
                                 .map(|s| format!("{s} s"))
-                                .unwrap_or_else(|| na.clone())
+                                .unwrap_or_else(|| EM_DASH.to_string())
+                        });
+                        let gpu = has_factory_gpu.then(|| fmt_i32_w(mode.gpu_watts));
+                        let prochot = has_factory_prochot.then(|| {
+                            mode.prochot_celsius
+                                .map(|c| format!("{c} °C"))
+                                .unwrap_or_else(|| EM_DASH.to_string())
                         });
                         PowerLimitTableRow {
                             label: mode.mode.clone(),
                             pl1: fmt_i32_w(mode.pl1_watts),
                             pl2: fmt_i32_w(mode.pl2_watts),
                             tau,
+                            gpu,
+                            prochot,
                             is_active: mode.mode.eq_ignore_ascii_case(&r.active_performance_mode),
                         }
                     })
@@ -535,11 +559,10 @@ impl DiagnosticsWindowView {
                     .is_empty()
                     .then(|| ctx.tr(StringKey::Diag_FactoryNotCaptured).to_string());
                 SectionContent {
-                    cpu_limits_table,
-                    rows,
+                    cpu_limits_table: Vec::new(),
+                    rows: Vec::new(),
                     factory_limits_table,
                     factory_limits_note,
-                    capabilities: Vec::new(),
                 }
             }
             DiagnosticsSection::GpuAndDisplay => {
@@ -562,12 +585,6 @@ impl DiagnosticsWindowView {
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
-                let gpu_limit_text = match (g.configured_gpu_power_limit_watts, gpu_range) {
-                    (Some(w), Some(range)) => format!("{w} W ({range})"),
-                    (Some(w), None) => format!("{w} W"),
-                    (None, Some(range)) => range.to_string(),
-                    (None, None) => EM_DASH.to_string(),
-                };
                 let mut rows = vec![
                     (
                         ctx.tr(StringKey::Diag_Label_CurrentGpuMode).to_string(),
@@ -585,7 +602,12 @@ impl DiagnosticsWindowView {
                     ));
                 }
                 rows.push(("MUX".to_string(), mux_text));
-                rows.push(("GPU Power Limit".to_string(), gpu_limit_text));
+                if let Some(range) = gpu_range {
+                    rows.push(("GPU Power Limit Range".to_string(), range.to_string()));
+                }
+                if let Some(w) = g.configured_gpu_power_limit_watts {
+                    rows.push(("Configured GPU Power Limit".to_string(), format!("{w} W")));
+                }
                 if let Some(w) = g.vbios_default_power_limit_watts {
                     rows.push((
                         ctx.tr(StringKey::Diag_GpuVbiosDefault).to_string(),
@@ -602,17 +624,6 @@ impl DiagnosticsWindowView {
                         vbios.to_string(),
                     ));
                 }
-                rows.push((
-                    ctx.tr(StringKey::Diag_Label_DisplayPanel).to_string(),
-                    g.display_panel.clone().unwrap_or_else(|| na.clone()),
-                ));
-                if let Some(rates) = g
-                    .supported_refresh_rates
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    rows.push(("Supported Refresh Rates".to_string(), rates.to_string()));
-                }
                 if let Some(state) = g
                     .dgpu_power_state
                     .as_deref()
@@ -622,6 +633,27 @@ impl DiagnosticsWindowView {
                         "dGPU Power State".to_string(),
                         format_gpu_power_state_display(state),
                     ));
+                }
+                rows.push((
+                    ctx.tr(StringKey::Diag_Label_DisplayPanel).to_string(),
+                    g.display_panel.clone().unwrap_or_else(|| na.clone()),
+                ));
+                if let Some(cur) = g
+                    .current_refresh_rate
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    rows.push((
+                        ctx.tr(StringKey::Diag_CurrentRefresh).to_string(),
+                        cur.to_string(),
+                    ));
+                }
+                if let Some(rates) = g
+                    .supported_refresh_rates
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    rows.push(("Supported Refresh Rates".to_string(), rates.to_string()));
                 }
                 if let Some(v) = g.nvapi_hotspot_celsius {
                     rows.push(("NVAPI Hotspot Temp".to_string(), format!("{v} °C")));
@@ -688,6 +720,20 @@ impl DiagnosticsWindowView {
                             .unwrap_or_else(|| na.clone()),
                     ),
                 ));
+                if f.verified_cpu_temperature_c.is_some() || f.verified_gpu_temperature_c.is_some() {
+                    rows.push((
+                        ctx.tr(StringKey::Diag_Label_VerifiedTemps).to_string(),
+                        format!(
+                            "CPU {} / GPU {}",
+                            f.verified_cpu_temperature_c
+                                .map(|v| format!("{v} °C"))
+                                .unwrap_or_else(|| na.clone()),
+                            f.verified_gpu_temperature_c
+                                .map(|v| format!("{v} °C"))
+                                .unwrap_or_else(|| na.clone()),
+                        ),
+                    ));
+                }
                 if let Some(native) = f
                     .native_fan_control_status
                     .as_deref()
@@ -701,7 +747,12 @@ impl DiagnosticsWindowView {
                 if let Some(cb) = f
                     .cool_boost_status
                     .as_deref()
-                    .filter(|s| !s.trim().is_empty())
+                    .map(str::trim)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && !s.eq_ignore_ascii_case("unsupported")
+                            && !s.eq_ignore_ascii_case("not supported")
+                    })
                 {
                     rows.push(("CoolBoost".to_string(), cb.to_string()));
                 }
@@ -745,12 +796,12 @@ impl DiagnosticsWindowView {
                         format!("{w} W"),
                     ));
                 }
-                rows.push((
-                    ctx.tr(StringKey::Battery_Charge_Limit).to_string(),
-                    b.battery_charge_limit_percent
-                        .map(|p| format!("{p}%"))
-                        .unwrap_or_else(|| na.clone()),
-                ));
+                if let Some(p) = b.battery_charge_limit_percent {
+                    rows.push((
+                        ctx.tr(StringKey::Battery_Charge_Limit).to_string(),
+                        format!("{p}%"),
+                    ));
+                }
                 if b.design_capacity_mwh.is_some() || b.full_charge_capacity_mwh.is_some() {
                     let fmt_wh = |mwh: Option<i32>| {
                         mwh.map(|v| format!("{:.1} Wh", v as f64 / 1000.0))
@@ -786,7 +837,8 @@ impl DiagnosticsWindowView {
                 if let Some(state) = b
                     .calibration_state
                     .as_deref()
-                    .filter(|s| !s.trim().is_empty())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unsupported"))
                 {
                     rows.push((
                         ctx.tr(StringKey::Battery_Calibration).to_string(),
@@ -800,59 +852,65 @@ impl DiagnosticsWindowView {
             }
             DiagnosticsSection::LightingAndEc => {
                 let l = &r.lighting_ec;
-                let mut rows = vec![
-                    (
-                        ctx.tr(StringKey::Diag_Label_EcFirmware).to_string(),
-                        l.ec_firmware_version.clone().unwrap_or_else(|| na.clone()),
-                    ),
-                    (
+                let mut rows = Vec::new();
+                if let Some(chip) = l
+                    .ec_chip_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    rows.push((
                         ctx.tr(StringKey::Diag_Label_EcChip).to_string(),
-                        l.ec_chip_id.clone().unwrap_or_else(|| na.clone()),
-                    ),
-                    (
-                        ctx.tr(StringKey::Diag_Label_BacklightTimeout).to_string(),
-                        l.backlight_timeout_seconds
-                            .map(|s| format!("{s} s"))
-                            .unwrap_or_else(|| na.clone()),
-                    ),
-                ];
-                if let Some(b) = l.configured_rgb_brightness {
-                    rows.push((
-                        ctx.tr(StringKey::Diag_Configured_Brightness).to_string(),
-                        format!("{b}%"),
-                    ));
-                }
-                if let Some(b) = l.ec_reported_brightness {
-                    rows.push((
-                        ctx.tr(StringKey::Diag_Ec_Brightness).to_string(),
-                        format!("{b}%"),
+                        chip.to_string(),
                     ));
                 }
                 if let Some(on) = l.ec_backlight_enabled {
                     rows.push((
-                        "EC Backlight".to_string(),
+                        "Backlight State".to_string(),
                         if on { "Enabled" } else { "Disabled" }.to_string(),
                     ));
                 }
-                if let Some(s) = l.ec_timeout_seconds {
-                    rows.push(("EC Timeout".to_string(), format!("{s} s")));
+                match (l.configured_rgb_brightness, l.ec_reported_brightness) {
+                    (Some(cfg_b), Some(ec_b)) if cfg_b == ec_b => {
+                        rows.push(("Brightness".to_string(), format!("{cfg_b}%")));
+                    }
+                    (Some(cfg_b), Some(ec_b)) => {
+                        rows.push(("Brightness".to_string(), format!("{cfg_b}% (EC: {ec_b}%)")));
+                    }
+                    (Some(cfg_b), None) => {
+                        rows.push(("Brightness".to_string(), format!("{cfg_b}%")));
+                    }
+                    (None, Some(ec_b)) => {
+                        rows.push(("Brightness".to_string(), format!("EC: {ec_b}%")));
+                    }
+                    (None, None) => {}
                 }
-                if let Some(owner) = l
-                    .backlight_timeout_owner
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    rows.push(("Timeout Owner".to_string(), owner.to_string()));
-                }
-                if let Some(transports) = l
-                    .supported_transports
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    rows.push((
-                        "Transports".to_string(),
-                        format_lighting_transports_display(transports),
-                    ));
+                match (l.backlight_timeout_seconds, l.ec_timeout_seconds) {
+                    (Some(cfg_t), Some(ec_t)) if cfg_t == ec_t => {
+                        rows.push((
+                            ctx.tr(StringKey::Diag_Label_BacklightTimeout).to_string(),
+                            format!("{cfg_t} s"),
+                        ));
+                    }
+                    (Some(cfg_t), Some(ec_t)) => {
+                        rows.push((
+                            ctx.tr(StringKey::Diag_Label_BacklightTimeout).to_string(),
+                            format!("{cfg_t} s (EC: {ec_t} s)"),
+                        ));
+                    }
+                    (Some(cfg_t), None) => {
+                        rows.push((
+                            ctx.tr(StringKey::Diag_Label_BacklightTimeout).to_string(),
+                            format!("{cfg_t} s"),
+                        ));
+                    }
+                    (None, Some(ec_t)) => {
+                        rows.push((
+                            ctx.tr(StringKey::Diag_Label_BacklightTimeout).to_string(),
+                            format!("EC: {ec_t} s"),
+                        ));
+                    }
+                    (None, None) => {}
                 }
                 if !l.lighting_devices.is_empty() {
                     let formatted = l
@@ -863,6 +921,13 @@ impl DiagnosticsWindowView {
                         .join("\n");
                     rows.push(("Lighting Devices".to_string(), formatted));
                 }
+                if let Some(owner) = l
+                    .backlight_timeout_owner
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    rows.push(("Timeout Control Backend".to_string(), owner.to_string()));
+                }
                 SectionContent {
                     rows,
                     ..Default::default()
@@ -870,18 +935,11 @@ impl DiagnosticsWindowView {
             }
             DiagnosticsSection::InitializationFailures => {
                 let mut rows = Vec::new();
-                if r.failures.is_empty() && r.runtime_warnings.is_empty() {
-                    rows.push((
-                        ctx.tr(StringKey::No_Failures_Reported).to_string(),
-                        String::new(),
-                    ));
-                } else {
-                    for f in &r.failures {
-                        rows.push(("Error".to_string(), f.clone()));
-                    }
-                    for w in &r.runtime_warnings {
-                        rows.push(("Warning".to_string(), w.clone()));
-                    }
+                for f in &r.failures {
+                    rows.push(("Error".to_string(), f.clone()));
+                }
+                for w in &r.runtime_warnings {
+                    rows.push(("Warning".to_string(), w.clone()));
                 }
                 SectionContent {
                     rows,
@@ -929,6 +987,13 @@ impl DiagnosticsWindowView {
             let node_id = DIAG_EXPANDER_NODE_BASE + idx as u64;
             let expanded = self.expansion.is_expanded(section);
             let content = self.section_content(section, ctx);
+            if self.snapshot.report.is_some()
+                && content.rows.is_empty()
+                && content.cpu_limits_table.is_empty()
+                && content.factory_limits_table.is_empty()
+            {
+                continue;
+            }
             let body_rows: Vec<(String, String, f32)> = content
                 .rows
                 .into_iter()
@@ -937,11 +1002,7 @@ impl DiagnosticsWindowView {
                     (k, v, rh)
                 })
                 .collect();
-            let transports_summary = (!content.capabilities.is_empty()).then(|| {
-                let summary = format_transports_summary(&content.capabilities, ctx);
-                let h = wrapped_value_row_height(&summary, val_col_w);
-                (summary, h)
-            });
+            let transports_summary: Option<(String, f32)> = None;
             let mut full_body_h = SECTION_BODY_TOP_GAP;
             if !content.cpu_limits_table.is_empty() {
                 full_body_h += TABLE_HEADER_HEIGHT
@@ -952,12 +1013,10 @@ impl DiagnosticsWindowView {
                 full_body_h += *rh;
             }
             if !content.factory_limits_table.is_empty() {
-                full_body_h += 8.0
-                    + 20.0
-                    + TABLE_HEADER_HEIGHT
+                full_body_h += TABLE_HEADER_HEIGHT
                     + content.factory_limits_table.len() as f32 * TABLE_ROW_HEIGHT;
             } else if content.factory_limits_note.is_some() {
-                full_body_h += 8.0 + 20.0 + 20.0;
+                full_body_h += 20.0;
             }
             if let Some((_, th)) = &transports_summary {
                 full_body_h += *th;
@@ -1133,6 +1192,7 @@ fn wrapped_value_row_height(text: &str, width_dip: f32) -> f32 {
     (lines as f32 * VALUE_LINE_HEIGHT + VALUE_ROW_PADDING_V).max(VALUE_ROW_MIN_HEIGHT)
 }
 
+#[cfg(test)]
 fn format_capability_word(word: &str) -> String {
     match word.to_ascii_lowercase().as_str() {
         "ec" => "EC".to_string(),
@@ -1158,6 +1218,7 @@ fn format_capability_word(word: &str) -> String {
     }
 }
 
+#[cfg(test)]
 fn display_capability_label(key: &str) -> String {
     match key.trim() {
         "transport_wmi" => "WMI".to_string(),
@@ -1184,6 +1245,7 @@ fn display_capability_label(key: &str) -> String {
     }
 }
 
+#[cfg(test)]
 fn short_transport_label(name: &str) -> String {
     match name.trim() {
         "Embedded Controller" | "embedded_controller" | "transport_ec" => "EC".to_string(),
@@ -1208,6 +1270,7 @@ fn short_transport_label(name: &str) -> String {
     }
 }
 
+#[cfg(test)]
 fn format_capability_detail_display(detail: &str) -> String {
     let trimmed = detail.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -1278,6 +1341,7 @@ fn format_intel_epo_display(status: &str) -> String {
     trimmed.to_string()
 }
 
+#[cfg(test)]
 fn format_interfaces_display(interfaces: &str) -> String {
     interfaces
         .split(',')
@@ -1287,6 +1351,7 @@ fn format_interfaces_display(interfaces: &str) -> String {
         .join(" · ")
 }
 
+#[cfg(test)]
 fn format_lighting_transports_display(transports: &str) -> String {
     let items: Vec<&str> = transports
         .split(',')
@@ -1345,46 +1410,6 @@ fn format_lighting_device_display(entry: &str) -> String {
     } else {
         format!("{name} · {}", parts.join(" · "))
     }
-}
-
-fn format_transports_summary(
-    capabilities: &[(String, RuntimeCapabilityState, Option<String>)],
-    ctx: &ViewContext,
-) -> String {
-    let all_ok = capabilities
-        .iter()
-        .all(|(_, s, _)| *s == RuntimeCapabilityState::Available);
-    capabilities
-        .iter()
-        .filter_map(|(n, s, detail)| {
-            let short = short_transport_label(n);
-            if short.is_empty() {
-                return None;
-            }
-            if all_ok {
-                return Some(short);
-            }
-            let asleep = detail
-                .as_deref()
-                .is_some_and(|d| d.to_ascii_lowercase().contains("asleep"));
-            Some(match s {
-                RuntimeCapabilityState::Available => short,
-                RuntimeCapabilityState::TemporarilyInaccessible if asleep => {
-                    format!("{short} ({})", ctx.tr(StringKey::Diag_GpuAsleep))
-                }
-                RuntimeCapabilityState::TemporarilyInaccessible => {
-                    format!("{short} ({})", ctx.tr(StringKey::Diag_Unavailable))
-                }
-                RuntimeCapabilityState::Unavailable if asleep => {
-                    format!("{short} ({})", ctx.tr(StringKey::Diag_GpuAsleep))
-                }
-                RuntimeCapabilityState::Unavailable => {
-                    format!("{short} ({})", ctx.tr(StringKey::Diag_Unsupported))
-                }
-            })
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
 }
 
 fn lock_text(v: Option<bool>, ctx: &ViewContext) -> &'static str {
@@ -1571,6 +1596,7 @@ impl NativeView for DiagnosticsWindowView {
                         exp.header_rect.x,
                         y,
                         exp.header_rect.width,
+                        ctx.tr(StringKey::Diag_Source),
                         &exp.cpu_limits_table,
                         ctx,
                     )?;
@@ -1602,47 +1628,16 @@ impl NativeView for DiagnosticsWindowView {
                     y += *rh;
                 }
                 if !exp.factory_limits_table.is_empty() {
-                    y += 8.0;
-                    let sub_fmt = TextFormatKey::new(
-                        TypographyTokens::FONT_FAMILY,
-                        TypographyTokens::FONT_SIZE_CONTROL,
-                        TextWeight::SemiBold,
-                        ctx.locale.code(),
-                    )
-                    .with_align(TextAlign::Leading, VerticalAlign::Center);
-                    canvas.draw_text(
-                        ctx.tr(StringKey::Diag_FactoryModeLimits),
-                        DipRect::new(exp.header_rect.x, y, exp.header_rect.width, 20.0),
-                        &sub_fmt,
-                        ctx.theme.text_primary,
-                        None,
-                    )?;
-                    y += 20.0;
                     let _ = draw_power_limit_table(
                         canvas,
                         exp.header_rect.x,
                         y,
                         exp.header_rect.width,
+                        ctx.tr(StringKey::Mode),
                         &exp.factory_limits_table,
                         ctx,
                     )?;
                 } else if let Some(note) = exp.factory_limits_note.as_deref() {
-                    y += 8.0;
-                    let sub_fmt = TextFormatKey::new(
-                        TypographyTokens::FONT_FAMILY,
-                        TypographyTokens::FONT_SIZE_CONTROL,
-                        TextWeight::SemiBold,
-                        ctx.locale.code(),
-                    )
-                    .with_align(TextAlign::Leading, VerticalAlign::Center);
-                    canvas.draw_text(
-                        ctx.tr(StringKey::Diag_FactoryModeLimits),
-                        DipRect::new(exp.header_rect.x, y, exp.header_rect.width, 20.0),
-                        &sub_fmt,
-                        ctx.theme.text_primary,
-                        None,
-                    )?;
-                    y += 20.0;
                     canvas.draw_text(
                         note,
                         DipRect::new(exp.header_rect.x, y, exp.header_rect.width, 20.0),
@@ -2003,13 +1998,39 @@ fn draw_power_limit_table(
     x: f32,
     start_y: f32,
     width: f32,
+    label_header: &str,
     rows: &[PowerLimitTableRow],
     ctx: &ViewContext,
 ) -> Result<f32, RenderError> {
     let has_tau = rows.iter().any(|r| r.tau.is_some());
-    let pl_col_w = 88.0_f32;
-    let tau_col_w = if has_tau { 64.0_f32 } else { 0.0_f32 };
-    let label_col_w = (width - pl_col_w * 2.0 - tau_col_w - 16.0).max(80.0);
+    let has_gpu = rows.iter().any(|r| r.gpu.is_some());
+    let has_prochot = rows.iter().any(|r| r.prochot.is_some());
+    let pl_col_w = if has_prochot {
+        64.0_f32
+    } else if has_gpu {
+        72.0_f32
+    } else {
+        88.0_f32
+    };
+    let tau_col_w = if has_tau {
+        if has_prochot {
+            50.0_f32
+        } else if has_gpu {
+            56.0_f32
+        } else {
+            64.0_f32
+        }
+    } else {
+        0.0_f32
+    };
+    let gpu_col_w = if has_gpu {
+        if has_prochot { 64.0_f32 } else { 72.0_f32 }
+    } else {
+        0.0_f32
+    };
+    let prochot_col_w = if has_prochot { 72.0_f32 } else { 0.0_f32 };
+    let label_col_w =
+        (width - pl_col_w * 2.0 - tau_col_w - gpu_col_w - prochot_col_w - 16.0).max(80.0);
     let hdr_rect = DipRect::new(x, start_y, width, TABLE_HEADER_HEIGHT);
     canvas.fill_rounded_rect(hdr_rect, 4.0, ctx.theme.button_main)?;
     let hdr_l = TextFormatKey::new(
@@ -2027,7 +2048,7 @@ fn draw_power_limit_table(
     )
     .with_align(TextAlign::Trailing, VerticalAlign::Center);
     canvas.draw_text(
-        ctx.tr(StringKey::Diag_Source),
+        label_header,
         DipRect::new(x + 8.0, start_y, label_col_w, TABLE_HEADER_HEIGHT),
         &hdr_l,
         ctx.theme.text_secondary,
@@ -2064,6 +2085,34 @@ fn draw_power_limit_table(
                 x + 8.0 + label_col_w + pl_col_w * 2.0,
                 start_y,
                 tau_col_w,
+                TABLE_HEADER_HEIGHT,
+            ),
+            &hdr_r,
+            ctx.theme.text_secondary,
+            None,
+        )?;
+    }
+    if has_gpu {
+        canvas.draw_text(
+            "GPU",
+            DipRect::new(
+                x + 8.0 + label_col_w + pl_col_w * 2.0 + tau_col_w,
+                start_y,
+                gpu_col_w,
+                TABLE_HEADER_HEIGHT,
+            ),
+            &hdr_r,
+            ctx.theme.text_secondary,
+            None,
+        )?;
+    }
+    if has_prochot {
+        canvas.draw_text(
+            "PROCHOT",
+            DipRect::new(
+                x + 8.0 + label_col_w + pl_col_w * 2.0 + tau_col_w + gpu_col_w,
+                start_y,
+                prochot_col_w,
                 TABLE_HEADER_HEIGHT,
             ),
             &hdr_r,
@@ -2138,13 +2187,39 @@ fn draw_power_limit_table(
         )?;
         if has_tau {
             canvas.draw_text(
-                row.tau
-                    .as_deref()
-                    .unwrap_or_else(|| ctx.tr(StringKey::Diag_Unavailable)),
+                row.tau.as_deref().unwrap_or(EM_DASH),
                 DipRect::new(
                     x + 8.0 + label_col_w + pl_col_w * 2.0,
                     y,
                     tau_col_w,
+                    TABLE_ROW_HEIGHT,
+                ),
+                &row_r,
+                ctx.theme.text_primary,
+                None,
+            )?;
+        }
+        if has_gpu {
+            canvas.draw_text(
+                row.gpu.as_deref().unwrap_or(EM_DASH),
+                DipRect::new(
+                    x + 8.0 + label_col_w + pl_col_w * 2.0 + tau_col_w,
+                    y,
+                    gpu_col_w,
+                    TABLE_ROW_HEIGHT,
+                ),
+                &row_r,
+                ctx.theme.text_primary,
+                None,
+            )?;
+        }
+        if has_prochot {
+            canvas.draw_text(
+                row.prochot.as_deref().unwrap_or(EM_DASH),
+                DipRect::new(
+                    x + 8.0 + label_col_w + pl_col_w * 2.0 + tau_col_w + gpu_col_w,
+                    y,
+                    prochot_col_w,
                     TABLE_ROW_HEIGHT,
                 ),
                 &row_r,
@@ -2174,7 +2249,7 @@ mod tests {
         assert_eq!(ctx.spec.width_dip, 620);
         assert!(ctx.spec.show_in_taskbar);
         assert_eq!(ctx.spec.automation_id, "Diagnostics.Window");
-        assert_eq!(DIAGNOSTICS_SECTIONS.len(), 7);
+        assert_eq!(DIAGNOSTICS_SECTIONS.len(), 8);
 
         let mut view = DiagnosticsWindowView::default();
         assert!(
@@ -2443,16 +2518,34 @@ mod tests {
                         mode: "Eco".to_string(),
                         pl1_watts: Some(35),
                         pl2_watts: Some(55),
+                        gpu_watts: Some(80),
+                        tcc_offset_celsius: None,
+                        prochot_celsius: None,
+                        raw_pl1_watts: None,
+                        raw_pl2_watts: None,
+                        policy_source: None,
                     },
                     FactoryModePowerLimit {
                         mode: "Balanced".to_string(),
                         pl1_watts: Some(55),
                         pl2_watts: Some(115),
+                        gpu_watts: Some(115),
+                        tcc_offset_celsius: Some(8),
+                        prochot_celsius: Some(97),
+                        raw_pl1_watts: None,
+                        raw_pl2_watts: None,
+                        policy_source: None,
                     },
                     FactoryModePowerLimit {
                         mode: "Turbo".to_string(),
                         pl1_watts: Some(85),
                         pl2_watts: Some(150),
+                        gpu_watts: Some(140),
+                        tcc_offset_celsius: Some(0),
+                        prochot_celsius: Some(105),
+                        raw_pl1_watts: None,
+                        raw_pl2_watts: None,
+                        policy_source: None,
                     },
                 ],
                 ..Default::default()
@@ -2475,32 +2568,40 @@ mod tests {
         ctx.reduced_motion = true;
         view.expansion
             .set_expanded(DiagnosticsSection::CpuAndPowerLimits, true);
+        view.expansion
+            .set_expanded(DiagnosticsSection::FactoryModeLimits, true);
         let (_, l) = view.compute_layout(&ctx, 1200.0);
         let cpu_exp = l
             .expanders
             .iter()
             .find(|e| e.section == DiagnosticsSection::CpuAndPowerLimits)
             .expect("CPU expander");
+        let factory_exp = l
+            .expanders
+            .iter()
+            .find(|e| e.section == DiagnosticsSection::FactoryModeLimits)
+            .expect("Factory Mode Limits expander");
         assert_eq!(cpu_exp.cpu_limits_table.len(), 4);
+        assert!(cpu_exp.factory_limits_table.is_empty());
         // Out-of-range Panther Lake ERAM byte (1536) must display Unavailable, never "1536 W".
         assert_eq!(
             cpu_exp.cpu_limits_table[1].pl1,
             ctx.tr(StringKey::Diag_Unavailable)
         );
         assert_eq!(cpu_exp.cpu_limits_table[1].pl2, "115 W");
-        assert_eq!(cpu_exp.factory_limits_table.len(), 3);
-        assert!(cpu_exp.factory_limits_table[1].is_active);
-        // Card height accommodates full CPU table + rows + Factory Mode Limits table without clipping.
-        let min_required_body = TABLE_HEADER_HEIGHT
-            + 4.0 * TABLE_ROW_HEIGHT
-            + 8.0
-            + 20.0
-            + TABLE_HEADER_HEIGHT
-            + 3.0 * TABLE_ROW_HEIGHT;
+        assert_eq!(factory_exp.factory_limits_table.len(), 3);
+        assert!(factory_exp.factory_limits_table[1].is_active);
+        assert_eq!(
+            factory_exp.factory_limits_table[1].gpu.as_deref(),
+            Some("115 W")
+        );
+        assert!(factory_exp.body_rows.is_empty());
+        // Factory Mode Limits card accommodates its table cleanly without clipping.
+        let min_factory_body = TABLE_HEADER_HEIGHT + 3.0 * TABLE_ROW_HEIGHT;
         assert!(
-            cpu_exp.collapsible.body_height_dip >= min_required_body,
-            "CPU expander body height ({}) must fit all CPU + Factory table rows (>= {min_required_body})",
-            cpu_exp.collapsible.body_height_dip
+            factory_exp.collapsible.body_height_dip >= min_factory_body,
+            "Factory expander body height ({}) must fit all table rows (>= {min_factory_body})",
+            factory_exp.collapsible.body_height_dip
         );
     }
 
@@ -2654,34 +2755,53 @@ mod tests {
 
         let (_, l) = view.compute_layout(&ctx, 1400.0);
 
-        // Transports summary has no trailing separator and reserves wrapped multi-line height.
+        // System Information omits raw Transports enumeration and does not duplicate power source.
         let sys_exp = l
             .expanders
             .iter()
             .find(|e| e.section == DiagnosticsSection::SystemInformation)
             .expect("System expander");
-        let (summary, th) = sys_exp
-            .transports_summary
-            .as_ref()
-            .expect("transports summary");
-        assert!(!summary.ends_with('·'));
-        assert!(!summary.contains("Cpu Boost And Power Limits"));
-        assert!(summary.contains("EC · CPU Power · GPU Power"));
+        assert!(sys_exp.transports_summary.is_none());
         assert!(
-            *th > VALUE_ROW_MIN_HEIGHT,
-            "multi-line transports summary must grow beyond single line (got {th})"
+            sys_exp
+                .body_rows
+                .iter()
+                .all(|(k, _, _)| k != ctx.tr(StringKey::Diag_ModeAndPower))
+        );
+        assert!(
+            sys_exp
+                .body_rows
+                .iter()
+                .any(|(k, v, _)| k == ctx.tr(StringKey::Diag_ActivePerformanceMode) && !v.is_empty())
         );
 
-        // Configured PL1/PL2/Tau and CPU Boost Policy show EM_DASH when unset; merged CPU rows match.
+        // Empty optional sections (FactoryModeLimits, InitializationFailures) are hidden.
+        assert!(
+            l.expanders
+                .iter()
+                .all(|e| e.section != DiagnosticsSection::FactoryModeLimits)
+        );
+        assert!(
+            l.expanders
+                .iter()
+                .all(|e| e.section != DiagnosticsSection::InitializationFailures)
+        );
+
+        // Configured row is hidden when no explicit override exists; MSR/MMIO stay visible.
         let cpu_exp = l
             .expanders
             .iter()
             .find(|e| e.section == DiagnosticsSection::CpuAndPowerLimits)
             .expect("CPU expander");
-        assert_eq!(cpu_exp.cpu_limits_table[0].pl1, EM_DASH);
-        assert_eq!(cpu_exp.cpu_limits_table[0].pl2, EM_DASH);
+        assert_eq!(cpu_exp.cpu_limits_table.len(), 3);
+        assert!(
+            cpu_exp
+                .cpu_limits_table
+                .iter()
+                .all(|r| r.label != ctx.tr(StringKey::Diag_Configured))
+        );
         assert_eq!(
-            cpu_exp.cpu_limits_table[2].pl1,
+            cpu_exp.cpu_limits_table[1].pl1,
             ctx.tr(StringKey::Diag_Unavailable)
         );
         let cpu_row = |k: &str| {
@@ -2691,11 +2811,9 @@ mod tests {
                 .find(|(key, _, _)| key == k)
                 .map(|(_, val, _)| val.as_str())
         };
-        assert_eq!(cpu_row(ctx.tr(StringKey::Diag_Cpu_Boost_Policy)), Some(EM_DASH));
-        assert_eq!(
-            cpu_row(ctx.tr(StringKey::Diag_ConfiguredTau)),
-            Some(EM_DASH)
-        );
+        assert!(cpu_row(ctx.tr(StringKey::Diag_Cpu_Boost_Policy)).is_none());
+        assert!(cpu_row(ctx.tr(StringKey::Diag_ConfiguredTau)).is_none());
+        assert!(cpu_row("Interfaces").is_none());
         assert_eq!(cpu_row("MSR / MMIO"), Some("Unlocked · Available"));
         assert!(cpu_row("MSR Status").is_none());
         assert!(cpu_row("MMIO Status").is_none());
@@ -2721,6 +2839,11 @@ mod tests {
                 r.gpu_display.bios_mux_capability = "Unsupported".to_string();
                 r.gpu_display.configured_gpu_power_limit_watts = None;
                 r.gpu_display.gpu_power_range = None;
+                r.lighting_ec.ec_firmware_version = Some("1.08".to_string());
+                r.lighting_ec.configured_rgb_brightness = Some(80);
+                r.lighting_ec.ec_reported_brightness = Some(80);
+                r.lighting_ec.backlight_timeout_seconds = Some(30);
+                r.lighting_ec.ec_timeout_seconds = Some(60);
                 r
             }),
             ..Default::default()
@@ -2731,6 +2854,9 @@ mod tests {
         diff_view
             .expansion
             .set_expanded(DiagnosticsSection::GpuAndDisplay, true);
+        diff_view
+            .expansion
+            .set_expanded(DiagnosticsSection::LightingAndEc, true);
         let (_, dl) = diff_view.compute_layout(&ctx, 1400.0);
         let dcpu = dl
             .expanders
@@ -2756,15 +2882,40 @@ mod tests {
                 .map(|(_, v, _)| v.as_str()),
             Some("DDS Supported · BIOS Unsupported")
         );
-        assert_eq!(
+        assert!(
             dgpu.body_rows
                 .iter()
-                .find(|(k, _, _)| k == "GPU Power Limit")
+                .all(|(k, _, _)| k != "GPU Power Limit Range" && k != "Configured GPU Power Limit")
+        );
+        let dlight = dl
+            .expanders
+            .iter()
+            .find(|e| e.section == DiagnosticsSection::LightingAndEc)
+            .unwrap();
+        assert!(
+            dlight
+                .body_rows
+                .iter()
+                .all(|(k, _, _)| k != ctx.tr(StringKey::Diag_Label_EcFirmware))
+        );
+        assert_eq!(
+            dlight
+                .body_rows
+                .iter()
+                .find(|(k, _, _)| k == "Brightness")
                 .map(|(_, v, _)| v.as_str()),
-            Some(EM_DASH)
+            Some("80%")
+        );
+        assert_eq!(
+            dlight
+                .body_rows
+                .iter()
+                .find(|(k, _, _)| k == ctx.tr(StringKey::Diag_Label_BacklightTimeout))
+                .map(|(_, v, _)| v.as_str()),
+            Some("30 s (EC: 60 s)")
         );
 
-        // GPU & Display: merged MUX, GPU Power Limit, and single-line Supported Refresh Rates (no extra blank gap).
+        // GPU & Display: separate GPU Power Limit Range and Configured GPU Power Limit, plus Current Refresh Rate.
         let gpu_exp = l
             .expanders
             .iter()
@@ -2788,9 +2939,17 @@ mod tests {
             gpu_exp
                 .body_rows
                 .iter()
-                .find(|(k, _, _)| k == "GPU Power Limit")
+                .find(|(k, _, _)| k == "GPU Power Limit Range")
                 .map(|(_, v, _)| v.as_str()),
-            Some("115 W (50-115 W)")
+            Some("50-115 W")
+        );
+        assert_eq!(
+            gpu_exp
+                .body_rows
+                .iter()
+                .find(|(k, _, _)| k == "Configured GPU Power Limit")
+                .map(|(_, v, _)| v.as_str()),
+            Some("115 W")
         );
         let rates_h = gpu_exp
             .body_rows
@@ -2799,11 +2958,13 @@ mod tests {
             .map(|(_, _, rh)| *rh)
             .expect("Supported Refresh Rates row");
         assert_eq!(rates_h, VALUE_ROW_MIN_HEIGHT);
-        assert!(
+        assert_eq!(
             gpu_exp
                 .body_rows
                 .iter()
-                .all(|(k, _, _)| k != ctx.tr(StringKey::Diag_CurrentRefresh))
+                .find(|(k, _, _)| k == ctx.tr(StringKey::Diag_CurrentRefresh))
+                .map(|(_, v, _)| v.as_str()),
+            Some("240 Hz")
         );
         let fans_exp = l
             .expanders

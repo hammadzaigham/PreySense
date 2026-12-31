@@ -35,8 +35,8 @@ pub fn format_temperature_diff(celsius_diff: f64, unit: TemperatureUnit) -> Stri
         rounded = 0.0;
     }
     let suffix = match unit {
-        TemperatureUnit::Celsius => "°C",
-        TemperatureUnit::Fahrenheit => "°F",
+        TemperatureUnit::Celsius => " °C",
+        TemperatureUnit::Fahrenheit => " °F",
     };
     if (rounded.fract()).abs() < f64::EPSILON {
         format!("{rounded:.0}{suffix}")
@@ -76,7 +76,7 @@ mod tests {
         );
         assert_eq!(
             format_temperature(Some(-0.0), TemperatureUnit::Celsius, true),
-            "0°C"
+            "0 °C"
         );
         assert_eq!(
             format_temperature_diff(f64::NAN, TemperatureUnit::Celsius),
@@ -84,15 +84,15 @@ mod tests {
         );
         assert_eq!(
             format_temperature_diff(-0.01, TemperatureUnit::Celsius),
-            "0°C"
+            "0 °C"
         );
         assert_eq!(
             format_temperature(Some(100.0), TemperatureUnit::Fahrenheit, true),
-            "212°F"
+            "212 °F"
         );
         assert_eq!(
             format_temperature_diff(10.0, TemperatureUnit::Fahrenheit),
-            "18°F"
+            "18 °F"
         );
         assert_eq!(format_live_power_watts(Some(45.0)), "45.0 W");
         assert_eq!(

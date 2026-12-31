@@ -297,10 +297,9 @@ impl SettingsWindowView {
             None
         };
 
-        // Card 3: Navigation rows (42 DIP tall, full-row clickable, 1 DIP separators)
-        let nav_row_h = 42.0_f32;
-        let nav_pad_v = 4.0_f32;
-        let links_h = nav_pad_v * 2.0 + nav_row_h * 3.0 + 2.0;
+        // Card 3: Navigation rows (34 DIP rows, 6 DIP symmetric outer & inter-row padding around hover pills)
+        let nav_pad = SpacingTokens::STANDARD_ROW_MARGIN_V;
+        let links_h = nav_pad * 2.0 + row_h * 3.0 + row_gap * 2.0;
         let links_rel = DipRect::new(pad_x, y, card_w, links_h);
         y += links_h;
 
@@ -335,27 +334,25 @@ impl SettingsWindowView {
         };
 
         let links_card = shift(links_rel);
-        let nav_pad_v = 4.0_f32;
-        let nav_row_h = 42.0_f32;
-        let nav_pad_x = 6.0_f32;
-        let nav_w = card_w - nav_pad_x * 2.0;
+        let nav_pad = SpacingTokens::STANDARD_ROW_MARGIN_V;
+        let nav_w = card_w - nav_pad * 2.0;
         let personalization_row = DipRect::new(
-            links_card.x + nav_pad_x,
-            links_card.y + nav_pad_v,
+            links_card.x + nav_pad,
+            links_card.y + nav_pad,
             nav_w,
-            nav_row_h,
+            row_h,
         );
         let hotkeys_row = DipRect::new(
-            links_card.x + nav_pad_x,
-            personalization_row.bottom() + 1.0,
+            links_card.x + nav_pad,
+            personalization_row.bottom() + row_gap,
             nav_w,
-            nav_row_h,
+            row_h,
         );
         let diagnostics_row = DipRect::new(
-            links_card.x + nav_pad_x,
-            hotkeys_row.bottom() + 1.0,
+            links_card.x + nav_pad,
+            hotkeys_row.bottom() + row_gap,
             nav_w,
-            nav_row_h,
+            row_h,
         );
 
         let footer = WindowFooterSurface {
@@ -650,11 +647,18 @@ impl NativeView for SettingsWindowView {
             } else {
                 ctx.theme.text_muted
             };
-            let icon_rect = DipRect::new(rect.x + 12.0, rect.center_y() - 8.0, 16.0, 16.0);
+            let cp = SpacingTokens::CARD_PADDING;
+            let row_gap = SpacingTokens::STANDARD_ROW_MARGIN_V;
+            let icon_rect = DipRect::new(l.links_card.x + cp, rect.center_y() - 8.0, 16.0, 16.0);
             ThemedIcon::stroke(icon_key).draw(canvas, icon_rect, icon_color)?;
-            let chevron_rect = DipRect::new(rect.right() - 26.0, rect.center_y() - 7.0, 14.0, 14.0);
+            let chevron_rect = DipRect::new(
+                l.links_card.right() - cp - 14.0,
+                rect.center_y() - 7.0,
+                14.0,
+                14.0,
+            );
             ThemedIcon::stroke("Lucide.ChevronRight").draw(canvas, chevron_rect, chevron_color)?;
-            let text_x = icon_rect.right() + 10.0;
+            let text_x = icon_rect.right() + 8.0;
             let text_w = (chevron_rect.x - text_x - 8.0).max(0.0);
             canvas.draw_text(
                 ctx.tr(title_key),
@@ -666,9 +670,9 @@ impl NativeView for SettingsWindowView {
             if idx < 2 {
                 canvas.fill_rect(
                     DipRect::new(
-                        l.links_card.x + 16.0,
-                        rect.bottom(),
-                        (l.links_card.width - 32.0).max(0.0),
+                        l.links_card.x + cp,
+                        rect.bottom() + (row_gap - 1.0) * 0.5,
+                        (l.links_card.width - cp * 2.0).max(0.0),
                         1.0,
                     ),
                     ctx.theme.separator,
@@ -1221,7 +1225,7 @@ mod tests {
             vec![ViewAction::QuitApplication]
         );
 
-        // Entire navigation row (not just the right chevron) is clickable and ~42 DIP tall.
+        // Entire navigation row (not just the right chevron) is clickable and matches STANDARD_ACTION_HEIGHT.
         view.ignore_os_reduced_motion = true;
         for (aid, target) in [
             (ids::PERSONALIZATION, WindowSurfaceId::Personalization),
@@ -1229,7 +1233,7 @@ mod tests {
             (ids::HARDWARE_DIAGNOSTICS, WindowSurfaceId::Diagnostics),
         ] {
             let r = frame.find_control(aid).unwrap().rect;
-            assert!((40.0..=44.0).contains(&r.height));
+            assert_eq!(r.height, SpacingTokens::STANDARD_ACTION_HEIGHT);
             let left_pt = DipPoint::new(r.x + 20.0, r.center_y());
             assert!(view.handle_pointer_move(left_pt, &ctx));
             let background = TrackKey::new(hash_control_id(aid), AnimatedProperty::Background);

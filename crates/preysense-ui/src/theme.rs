@@ -269,6 +269,8 @@ impl SpacingTokens {
     pub const WINDOW_FOOTER_MARGIN: Thickness = Thickness::new(14.0, 10.0, 14.0, 14.0);
     pub const MAIN_SECTION_MARGIN: f32 = 10.0;
     pub const STANDARD_ROW_MARGIN_V: f32 = 6.0;
+    pub const CARD_SECTION_GAP: f32 = 14.0;
+    pub const CARD_SEPARATOR_OFFSET: f32 = 7.0;
     pub const CONTROL_GAP: f32 = 6.0;
     pub const FOOTER_ACTION_GAP: f32 = 8.0;
     pub const SEGMENTED_TAB_GAP: f32 = 6.0;
@@ -277,6 +279,7 @@ impl SpacingTokens {
     pub const DASHBOARD_NAV_PADDING: Thickness = Thickness::xy(12.0, 8.0);
     pub const DASHBOARD_NAV_GAP: f32 = 6.0;
 
+    pub const SETTING_HEADER_HEIGHT: f32 = 24.0;
     pub const STANDARD_ACTION_HEIGHT: f32 = 34.0;
     pub const DASHBOARD_NAV_HEIGHT: f32 = 36.0;
     pub const COMPACT_SELECTION_HEIGHT: f32 = 38.0;

@@ -13,6 +13,7 @@ pub mod built_in_keyboard_watcher;
 pub mod cli_runner;
 pub mod config_sync;
 pub mod display_platform;
+pub mod dtt_apat;
 pub mod factory_limits;
 pub mod fan_window_telemetry;
 pub mod game_launch_watcher;

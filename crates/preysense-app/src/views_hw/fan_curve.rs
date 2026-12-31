@@ -2089,6 +2089,14 @@ impl FanCurveView {
             .map(|(id, _)| Slider(*id))
     }
 
+    fn close_profile_popup(&mut self) {
+        if self.profile_dropdown.popup_open {
+            self.profile_dropdown.popup_open = false;
+            self.motion
+                .trigger_popup_open(NODE_PROFILE_POPUP, false, Instant::now());
+        }
+    }
+
     fn activate(&mut self, hit: FanHit) {
         use FanHit::*;
         let now = Instant::now();
@@ -2099,7 +2107,7 @@ impl FanCurveView {
                     .trigger_popup_open(NODE_PROFILE_POPUP, true, now);
             }
             Item(i) => {
-                self.profile_dropdown.popup_open = false;
+                self.close_profile_popup();
                 if self.selected_mode != PowerMode::ALL[i] {
                     self.select_profile_index(i);
                 }
@@ -2602,7 +2610,7 @@ impl HwViewSurface for FanCurveView {
                 return false;
             }
             if !self.embedded && self.profile_dropdown.popup_open {
-                self.profile_dropdown.popup_open = false;
+                self.close_profile_popup();
                 return true;
             }
             let removed = self.editor_interactive()
@@ -2630,7 +2638,11 @@ impl HwViewSurface for FanCurveView {
                     .drag_to_x(l.track(id), pt.x, Instant::now());
             }
             None => {
-                return !self.embedded && std::mem::take(&mut self.profile_dropdown.popup_open);
+                if !self.embedded && self.profile_dropdown.popup_open {
+                    self.close_profile_popup();
+                    return true;
+                }
+                return false;
             }
             _ => {}
         }
@@ -2668,7 +2680,7 @@ impl HwViewSurface for FanCurveView {
                 }
             }
             Some(hit) if self.hover == Some(hit) => self.activate(hit),
-            _ => self.profile_dropdown.popup_open = false,
+            _ => self.close_profile_popup(),
         }
         if matches!(self.hover, Some(FanHit::Method(_))) {
             // Changing method can resize the popup and move the switch away from the pointer.
@@ -2689,7 +2701,7 @@ impl HwViewSurface for FanCurveView {
 
     fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
         if vk == 0x1B && !self.embedded && self.profile_dropdown.popup_open {
-            self.profile_dropdown.popup_open = false;
+            self.close_profile_popup();
             self.cancel_press();
             return true;
         }
@@ -2745,7 +2757,7 @@ impl HwViewSurface for FanCurveView {
         self.hover = None;
         self.graph_focused = false;
         self.last_click = None;
-        self.profile_dropdown.popup_open = false;
+        self.close_profile_popup();
         self.cpu_canvas.hover_stage = None;
         self.gpu_canvas.hover_stage = None;
     }
@@ -2762,7 +2774,8 @@ impl HwViewSurface for FanCurveView {
         }
         self.hover = None;
         self.last_click = None;
-        if !self.embedded && std::mem::take(&mut self.profile_dropdown.popup_open) {
+        if !self.embedded && self.profile_dropdown.popup_open {
+            self.close_profile_popup();
             return true;
         }
         self.viewport(bounds).wheel(pt, delta, &mut self.scroll_y)
@@ -3621,15 +3634,21 @@ impl HwViewSurface for FanCurveView {
         }
 
         canvas.pop_clip();
-        if !self.embedded && profile.popup_open {
-            let hover = if let Some(FanHit::Item(i)) = self.hover {
-                Some(i)
-            } else {
-                None
-            };
-            let progress = self.motion.popup_progress(NODE_PROFILE_POPUP, true);
-            self.popup(&l)
-                .draw_animated(canvas, ctx, &profile, hover, progress)?;
+        if !self.embedded {
+            let progress = self
+                .motion
+                .popup_progress(NODE_PROFILE_POPUP, profile.popup_open);
+            if profile.popup_open || progress > 0.001 {
+                let hover = if profile.popup_open
+                    && let Some(FanHit::Item(i)) = self.hover
+                {
+                    Some(i)
+                } else {
+                    None
+                };
+                self.popup(&l)
+                    .draw_animated(canvas, ctx, &profile, hover, progress)?;
+            }
         }
         if !self.embedded || self.curve_editor_supported() {
             viewport.draw_scrollbar(canvas, theme)?;

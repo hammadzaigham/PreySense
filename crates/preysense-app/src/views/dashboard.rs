@@ -51,14 +51,7 @@ fn format_pill_temperature(
     celsius: Option<f64>,
     unit: preysense_contracts::TemperatureUnit,
 ) -> String {
-    let raw = format_temperature(celsius, unit, false);
-    if let Some(val) = raw.strip_suffix("°C") {
-        format!("{val} °C")
-    } else if let Some(val) = raw.strip_suffix("°F") {
-        format!("{val} °F")
-    } else {
-        raw
-    }
+    format_temperature(celsius, unit, false)
 }
 
 #[derive(Debug, Clone)]

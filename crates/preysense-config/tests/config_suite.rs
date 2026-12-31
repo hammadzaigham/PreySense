@@ -842,6 +842,8 @@ fn validate_v5_document_accepts_default_and_customized_docs() {
             cpu_pl1_watts: Some(90),
             cpu_pl2_watts: Some(250),
             tau_seconds: Some(56),
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: None,
             apply_gpu_limits: false,
             gpu_power_cap_watts: None,
             apply_cpu_boost: false,

@@ -776,6 +776,26 @@ impl<A: NvmlApi> NvmlLease<'_, A> {
         })
     }
 
+    pub fn get_default_power_limit_watts(&self, gpu_index: u32) -> Option<i32> {
+        let mut access = self.manager.access()?;
+        self.check_power()?;
+        let st = access.state.as_mut()?;
+        let dev = NvmlManager::resolve_device_locked(st, gpu_index)?;
+        let default_limit_mw = match st.cached_default_limit_mw {
+            Some((cached_dev, val)) if cached_dev == dev => val,
+            _ => {
+                self.check_power()?;
+                let val = st.api.get_default_power_limit_mw(dev);
+                st.cached_default_limit_mw = Some((dev, val));
+                val
+            }
+        };
+        if self.generation != self.manager.leases().generation {
+            return None;
+        }
+        default_limit_mw.and_then(GpuPowerBaseline::from_milliwatts)
+    }
+
     pub fn get_vbios_version(&self, gpu_index: u32) -> Option<String> {
         let mut access = self.manager.access()?;
         self.check_power()?;
@@ -939,6 +959,7 @@ mod tests {
             assert_eq!(sample.memory_clock_mhz, Some(9000));
             assert_eq!(sample.power_watts, Some(85.5));
             assert_eq!(sample.default_limit_watts, Some(115));
+            assert_eq!(lease1.get_default_power_limit_watts(0), Some(115));
             assert_eq!(
                 sample.power_range_watts,
                 Some(NvmlPowerRangeWatts {

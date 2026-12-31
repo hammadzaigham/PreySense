@@ -10,7 +10,6 @@ pub(super) struct ModeWork {
     draft: Option<Overrides>,
     previous: Option<PowerMode>,
     scheduled: bool,
-    from_hotkey: bool,
 }
 
 pub(super) struct ModeReport {
@@ -22,34 +21,11 @@ pub(super) struct ModeReport {
 impl AppRuntimeCore {
     pub(super) fn stage_manual_mode(
         &mut self,
-        env: CommandEnvelope,
-        mode: PowerMode,
-        source: PowerSourceKind,
-        now_ms: u64,
-        previous: Option<PowerMode>,
-    ) {
-        self.stage_manual_mode_inner(env, mode, source, now_ms, previous, false);
-    }
-
-    pub(super) fn stage_hotkey_mode(
-        &mut self,
-        env: CommandEnvelope,
-        mode: PowerMode,
-        source: PowerSourceKind,
-        now_ms: u64,
-        previous: Option<PowerMode>,
-    ) {
-        self.stage_manual_mode_inner(env, mode, source, now_ms, previous, true);
-    }
-
-    fn stage_manual_mode_inner(
-        &mut self,
         mut env: CommandEnvelope,
         mode: PowerMode,
         source: PowerSourceKind,
         now_ms: u64,
         previous: Option<PowerMode>,
-        from_hotkey: bool,
     ) {
         env.request_id = RequestId(self.next_request_id);
         self.next_request_id = self.next_request_id.wrapping_add(1);
@@ -58,15 +34,7 @@ impl AppRuntimeCore {
         let draft = self.pending_tuning.take();
         if self.simulate_mode {
             let outcome = self.dispatch_envelope(env, now_ms);
-            self.finish_manual_mode_inner(
-                mode,
-                source,
-                outcome,
-                now_ms,
-                draft,
-                previous,
-                from_hotkey,
-            );
+            self.finish_manual_mode_inner(mode, source, outcome, now_ms, draft, previous);
             return;
         }
         self.dashboard_mode_rx = None;
@@ -78,7 +46,6 @@ impl AppRuntimeCore {
             draft,
             previous,
             scheduled,
-            from_hotkey,
         });
     }
 
@@ -90,8 +57,7 @@ impl AppRuntimeCore {
         let Some(work) = self.staged_mode.take() else {
             return;
         };
-        if (self.game_session.is_active() && !work.from_hotkey)
-            || self.suspended
+        if self.suspended
             || self.shut_down
             || (work.scheduled && self.state.mode_scheduler.in_flight_mode() != Some(work.mode))
         {
@@ -105,6 +71,10 @@ impl AppRuntimeCore {
             self.state.mode_request_id = None;
             return;
         }
+        self.cancel_game_pl1_verify();
+        let transition_gen = Arc::clone(&self.mode_transition_gen);
+        let expected_transition_gen = transition_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        let in_game_manual = self.game_session.is_active();
         self.ensure_backend_identity();
         self.sync_display_return_context();
         let routing = self.display_return_routing();
@@ -143,6 +113,15 @@ impl AppRuntimeCore {
                 supersede_key: Some("power_mode".into()),
                 command: HardwareCommand::SetPowerMode(work.mode),
             });
+            if in_game_manual
+                && matches!(result.outcome, CommandOutcome::Applied | CommandOutcome::NoOp)
+            {
+                // Settle Acer EC / Intel DTT on the hardware worker thread so
+                // subsequent game-override writes never block the UI thread.
+                let _ = rt.settle_after_power_mode_switch_cancellable(work.mode, || {
+                    transition_gen.load(Ordering::Acquire) != expected_transition_gen
+                });
+            }
             if let Some(transition) = transition {
                 transition.complete();
             }
@@ -170,10 +149,7 @@ impl AppRuntimeCore {
                 work.mode, work.source
             ));
         }
-        if self.suspended
-            || (self.game_session.is_active() && !work.from_hotkey)
-            || work.source != self.live_mode_power_source()
-        {
+        if self.suspended || work.source != self.live_mode_power_source() {
             self.state.mode_scheduler.cancel();
             self.state.mode_request_id = None;
             return;
@@ -185,7 +161,6 @@ impl AppRuntimeCore {
             now_ns() / 1_000_000,
             work.draft,
             work.previous,
-            work.from_hotkey,
         );
     }
 }

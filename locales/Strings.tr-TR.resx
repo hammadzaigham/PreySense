@@ -3229,4 +3229,7 @@ Maks. 35 MB, 32-bit altı renk</value>
   <data name="Overlay_Studio_Palette" xml:space="preserve">
     <value>Studio Paleti</value>
   </data>
+  <data name="Diag_ActivePerformanceMode" xml:space="preserve">
+    <value>Etkin Performans Modu</value>
+  </data>
 </root>

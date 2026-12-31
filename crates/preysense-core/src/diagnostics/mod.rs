@@ -137,11 +137,31 @@ impl DiagnosticProbeFailure {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DttApatDiagnostics {
+    pub ipfsvc_running: bool,
+    pub dptftcs_running: bool,
+    pub ipfsvc_version: Option<String>,
+    pub dptftcs_version: Option<String>,
+    pub datavault_revision: Option<u64>,
+    pub matched_prefix: Option<String>,
+    pub file_bytes: Option<u64>,
+    pub file_fingerprint: Option<String>,
+    pub fallback_reason: String,
+    pub matched_modes: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactoryModePowerLimit {
     pub mode: String,
     pub pl1_watts: Option<i32>,
     pub pl2_watts: Option<i32>,
+    pub gpu_watts: Option<i32>,
+    pub tcc_offset_celsius: Option<i32>,
+    pub prochot_celsius: Option<i32>,
+    pub raw_pl1_watts: Option<i32>,
+    pub raw_pl2_watts: Option<i32>,
+    pub policy_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -164,6 +184,7 @@ pub struct CpuPowerDiagnosticsSection {
     pub factory_mode_limits: Vec<FactoryModePowerLimit>,
     pub available_interfaces: String,
     pub factory_mode_limit_source: Option<String>,
+    pub dtt_apat_diagnostics: Option<DttApatDiagnostics>,
     pub msr_tau_seconds: Option<f64>,
     pub mmio_tau_seconds: Option<f64>,
     pub msr_pl1_enabled: Option<bool>,
@@ -357,6 +378,7 @@ pub struct DiagnosticHardwareContext {
     pub supported_tau_range: Option<String>,
     pub factory_mode_limits: Vec<FactoryModePowerLimit>,
     pub factory_mode_limit_source: Option<String>,
+    pub dtt_apat_diagnostics: Option<DttApatDiagnostics>,
     pub is_adapter_power_limit_available: Option<bool>,
     pub configured_adapter_limit_watts: Option<i32>,
     pub is_mode_gpu_power_tuning_available: Option<bool>,
@@ -1369,6 +1391,7 @@ fn build_cpu_power_section(
             interfaces.join(", ")
         },
         factory_mode_limit_source: ctx.factory_mode_limit_source.clone(),
+        dtt_apat_diagnostics: ctx.dtt_apat_diagnostics.clone(),
         msr_tau_seconds: msr.tau_seconds,
         mmio_tau_seconds: mmio.tau_seconds,
         msr_pl1_enabled: msr.pl1_enabled,
@@ -2225,48 +2248,147 @@ pub fn format_diagnostics_markdown(report: &HardwareDiagnosticsReport) -> String
     if !cpu.factory_mode_limits.is_empty() {
         out.push_str("#### Factory Mode Limits\n");
         let has_tau = !cpu.factory_mode_tau_seconds.is_empty();
+        let has_gpu = cpu.factory_mode_limits.iter().any(|m| m.gpu_watts.is_some());
+        let has_prochot = cpu
+            .factory_mode_limits
+            .iter()
+            .any(|m| m.prochot_celsius.is_some());
+        let source = escape_md_cell(
+            cpu.factory_mode_limit_source
+                .as_deref()
+                .unwrap_or("Unknown"),
+        );
+        let mut header = "| Mode | PL1 | PL2".to_string();
+        let mut sep = "| --- | ---: | ---:".to_string();
         if has_tau {
+            header.push_str(" | Tau");
+            sep.push_str(" | ---:");
+        }
+        if has_gpu {
+            header.push_str(" | GPU");
+            sep.push_str(" | ---:");
+        }
+        if has_prochot {
+            header.push_str(" | PROCHOT");
+            sep.push_str(" | ---:");
+        }
+        header.push_str(" |\n");
+        sep.push_str(" |\n");
+        out.push_str(&format!("Captured source: {source}.\n\n{header}{sep}"));
+        for m in &cpu.factory_mode_limits {
             out.push_str(&format!(
-                "Captured source: {}.\n\n| Mode | PL1 | PL2 | Tau |\n| --- | ---: | ---: | ---: |\n",
-                escape_md_cell(
-                    cpu.factory_mode_limit_source
-                        .as_deref()
-                        .unwrap_or("Unknown")
-                )
+                "| {} | {} | {}",
+                escape_md_cell(&m.mode),
+                fmt_watts(m.pl1_watts),
+                fmt_watts(m.pl2_watts),
             ));
-            for m in &cpu.factory_mode_limits {
+            if has_tau {
                 let tau_cell = cpu
                     .factory_mode_tau_seconds
                     .iter()
                     .find(|(mode, _)| mode.eq_ignore_ascii_case(&m.mode))
                     .and_then(|(_, t)| *t)
                     .map_or_else(|| "—".into(), |t| format!("{t} s"));
-                out.push_str(&format!(
-                    "| {} | {} | {} | {tau_cell} |\n",
-                    escape_md_cell(&m.mode),
-                    fmt_watts(m.pl1_watts),
-                    fmt_watts(m.pl2_watts)
-                ));
+                out.push_str(&format!(" | {tau_cell}"));
             }
-        } else {
-            out.push_str(&format!(
-                "Captured source: {}.\n\n| Mode | PL1 | PL2 |\n| --- | ---: | ---: |\n",
-                escape_md_cell(
-                    cpu.factory_mode_limit_source
-                        .as_deref()
-                        .unwrap_or("Unknown")
-                )
-            ));
-            for m in &cpu.factory_mode_limits {
-                out.push_str(&format!(
-                    "| {} | {} | {} |\n",
+            if has_gpu {
+                out.push_str(&format!(" | {}", fmt_watts(m.gpu_watts)));
+            }
+            if has_prochot {
+                let pc = m
+                    .prochot_celsius
+                    .map_or_else(|| "—".into(), |c| format!("{c} °C"));
+                out.push_str(&format!(" | {pc}"));
+            }
+            out.push_str(" |\n");
+        }
+        let policy_notes: Vec<String> = cpu
+            .factory_mode_limits
+            .iter()
+            .filter_map(|m| {
+                let src = m.policy_source.as_deref()?;
+                let raw_pl1 = m.raw_pl1_watts;
+                let raw_pl2 = m.raw_pl2_watts;
+                let tcc_changed = m.tcc_offset_celsius.is_some();
+                if raw_pl1 == m.pl1_watts && raw_pl2 == m.pl2_watts && !tcc_changed {
+                    return None;
+                }
+                let tcc_suffix = m
+                    .tcc_offset_celsius
+                    .map_or_else(String::new, |off| format!("; TCC offset {off} °C"));
+                Some(format!(
+                    "- **{}**: effective {} / {} via {}; raw ERM4 {} / {}{tcc_suffix}.",
                     escape_md_cell(&m.mode),
                     fmt_watts(m.pl1_watts),
-                    fmt_watts(m.pl2_watts)
-                ));
+                    fmt_watts(m.pl2_watts),
+                    escape_md_cell(src),
+                    fmt_watts(raw_pl1),
+                    fmt_watts(raw_pl2),
+                ))
+            })
+            .collect();
+        if !policy_notes.is_empty() {
+            out.push('\n');
+            for note in policy_notes {
+                out.push_str(&note);
+                out.push('\n');
             }
         }
         out.push('\n');
+    }
+    if let Some(apat) = &cpu.dtt_apat_diagnostics {
+        out.push_str("#### Intel DTT APAT Policy\n\n| Field | Value |\n| --- | --- |\n");
+        let ipf = if apat.ipfsvc_running {
+            apat.ipfsvc_version
+                .as_deref()
+                .map_or_else(|| "Running".to_owned(), |v| format!("Running ({v})"))
+        } else {
+            apat.ipfsvc_version
+                .as_deref()
+                .map_or_else(|| "Stopped/Absent".to_owned(), |v| format!("Stopped ({v})"))
+        };
+        let dptf = if apat.dptftcs_running {
+            apat.dptftcs_version
+                .as_deref()
+                .map_or_else(|| "Running".to_owned(), |v| format!("Running ({v})"))
+        } else {
+            apat.dptftcs_version
+                .as_deref()
+                .map_or_else(|| "Stopped/Absent".to_owned(), |v| format!("Stopped ({v})"))
+        };
+        out.push_str(&format!(
+            "| ipfsvc / dptftcs | {} / {} |\n",
+            escape_md_cell(&ipf),
+            escape_md_cell(&dptf)
+        ));
+        out.push_str(&format!(
+            "| DataVault Revision | {} |\n",
+            apat.datavault_revision
+                .map_or_else(|| "—".into(), |r| r.to_string())
+        ));
+        out.push_str(&format!(
+            "| Matched Board Prefix | {} |\n",
+            escape_md_cell(apat.matched_prefix.as_deref().unwrap_or("—"))
+        ));
+        if !apat.matched_modes.is_empty() {
+            out.push_str(&format!(
+                "| Matched Mode Profiles | {} |\n",
+                escape_md_cell(&apat.matched_modes.join(", "))
+            ));
+        }
+        if let Some(fp) = &apat.file_fingerprint {
+            let size_text = apat
+                .file_bytes
+                .map_or_else(String::new, |b| format!(" ({b} bytes)"));
+            out.push_str(&format!(
+                "| Policy Fingerprint | {}{size_text} |\n",
+                escape_md_cell(fp)
+            ));
+        }
+        out.push_str(&format!(
+            "| APAT Status / Fallback | {} |\n\n",
+            escape_md_cell(&apat.fallback_reason)
+        ));
     }
 
     // GPU & Display
@@ -2848,11 +2970,30 @@ pub fn format_diagnostics_json(report: &HardwareDiagnosticsReport) -> Result<Str
         .factory_mode_limits
         .iter()
         .map(|m| {
-            json!({
+            let mut obj = json!({
                 "mode": m.mode,
                 "pl1Watts": m.pl1_watts,
                 "pl2Watts": m.pl2_watts,
-            })
+                "gpuWatts": m.gpu_watts,
+            });
+            if let Some(map) = obj.as_object_mut() {
+                if let Some(tcc) = m.tcc_offset_celsius {
+                    map.insert("tccOffsetCelsius".to_owned(), json!(tcc));
+                }
+                if let Some(prochot) = m.prochot_celsius {
+                    map.insert("prochotCelsius".to_owned(), json!(prochot));
+                }
+                if let Some(raw_pl1) = m.raw_pl1_watts {
+                    map.insert("rawPl1Watts".to_owned(), json!(raw_pl1));
+                }
+                if let Some(raw_pl2) = m.raw_pl2_watts {
+                    map.insert("rawPl2Watts".to_owned(), json!(raw_pl2));
+                }
+                if let Some(ref src) = m.policy_source {
+                    map.insert("policySource".to_owned(), json!(src));
+                }
+            }
+            obj
         })
         .collect();
     let mut cpu_power = json!({
@@ -2884,6 +3025,18 @@ pub fn format_diagnostics_json(report: &HardwareDiagnosticsReport) -> Result<Str
         "factoryModeLimits": factory_limits,
         "factoryModeTauSeconds": report.cpu_power.factory_mode_tau_seconds.iter().map(|(m, t)| json!({"mode": m, "tauSeconds": t})).collect::<Vec<_>>(),
         "factoryModeLimitSource": report.cpu_power.factory_mode_limit_source,
+        "dttApatDiagnostics": report.cpu_power.dtt_apat_diagnostics.as_ref().map(|a| json!({
+            "ipfsvcRunning": a.ipfsvc_running,
+            "dptftcsRunning": a.dptftcs_running,
+            "ipfsvcVersion": a.ipfsvc_version,
+            "dptftcsVersion": a.dptftcs_version,
+            "dataVaultRevision": a.datavault_revision,
+            "matchedPrefix": a.matched_prefix,
+            "fileBytes": a.file_bytes,
+            "fileFingerprint": a.file_fingerprint,
+            "fallbackReason": a.fallback_reason,
+            "matchedModes": a.matched_modes,
+        })),
         "availableInterfaces": report.cpu_power.available_interfaces,
     });
     if let Some(obj) = cpu_power.as_object_mut() {
@@ -3834,6 +3987,12 @@ Serial Number: NX9876543210 GUID={12345678-1234-1234-1234-123456789abc}";
                 mode: "Balanced".into(),
                 pl1_watts: Some(55),
                 pl2_watts: Some(115),
+                gpu_watts: None,
+                tcc_offset_celsius: None,
+                prochot_celsius: None,
+                raw_pl1_watts: None,
+                raw_pl2_watts: None,
+                policy_source: None,
             }],
             factory_mode_tau_seconds: vec![("Balanced".into(), Some(28))],
             cool_boost_supported: Some(true),

@@ -26,7 +26,20 @@ pub(super) enum FanApply {
 enum Transition {
     Apply,
     Resume,
+    ModeSwitched,
     Restore,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PendingGamePl1Verify {
+    generation: u64,
+    game_generation: u64,
+    mode: PowerMode,
+    expected_pl1: u32,
+    pl1_watts: Option<u32>,
+    pl2_watts: Option<u32>,
+    tau_seconds: Option<u32>,
+    due: Instant,
 }
 
 impl AppRuntimeCore {
@@ -86,6 +99,21 @@ impl AppRuntimeCore {
                 });
                 win.invalidate();
             }
+        } else if previous.mode != edit.tuning.mode && edit.tuning.enabled {
+            self.persist_active_game_mode(edit.tuning.mode);
+            let saved_matches = self.store.read(|cfg| {
+                cfg.games
+                    .profiles
+                    .iter()
+                    .find(|g| g.id == edit.game_id)
+                    .is_some_and(|g| GameTuning::read(g) == edit.tuning)
+            });
+            if saved_matches {
+                self.session_edit = None;
+            } else {
+                self.game_session.mark_temporary_override();
+                self.session_edit = Some(edit);
+            }
         } else {
             self.game_session.mark_temporary_override();
             self.session_edit = Some(edit);
@@ -134,6 +162,25 @@ impl AppRuntimeCore {
     }
 
     pub(super) fn apply_session_tuning(&mut self, tuning: GameTuning, resume: bool) -> bool {
+        self.apply_session_tuning_with_transition(
+            tuning,
+            if resume {
+                Transition::Resume
+            } else {
+                Transition::Apply
+            },
+        )
+    }
+
+    pub(super) fn apply_session_tuning_after_mode_switch(&mut self, tuning: GameTuning) -> bool {
+        self.apply_session_tuning_with_transition(tuning, Transition::ModeSwitched)
+    }
+
+    fn apply_session_tuning_with_transition(
+        &mut self,
+        tuning: GameTuning,
+        transition: Transition,
+    ) -> bool {
         let Some(base) = self.game_session.captured_global_config() else {
             return false;
         };
@@ -144,22 +191,94 @@ impl AppRuntimeCore {
             .store
             .read(|cfg| Overrides::from_mode(cfg.profiles.mode(mode_config_key(tuning.mode))));
         let resolved = tuning.overrides.resolve(mode);
-        if !self.transition_game_settings(
-            tuning.mode,
-            resolved,
-            &base,
-            if resume {
-                Transition::Resume
-            } else {
-                Transition::Apply
-            },
-        ) {
+        if !self.transition_game_settings(tuning.mode, resolved, &base, transition) {
             self.log
                 .logger()
                 .warn("One or more game settings could not be applied.");
             return false;
         }
         true
+    }
+
+    pub(super) fn cancel_game_pl1_verify(&mut self) {
+        self.pending_game_pl1_verify = None;
+        self.game_pl1_verify_rx = None;
+        self.game_pl1_verify_gen.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(super) fn game_pl1_verify_deadline(&self) -> Option<Instant> {
+        if self.suspended || self.shut_down || self.game_pl1_verify_rx.is_some() {
+            return None;
+        }
+        self.pending_game_pl1_verify.map(|p| p.due)
+    }
+
+    pub(super) fn poll_game_pl1_verify(&mut self, now: Instant) {
+        if !self
+            .game_pl1_verify_deadline()
+            .is_some_and(|due| due <= now)
+        {
+            return;
+        }
+        let Some(pending) = self.pending_game_pl1_verify.take() else {
+            return;
+        };
+        if !self.game_session.accepts_commands(pending.game_generation)
+            || self.state.active_mode != pending.mode
+            || self.game_pl1_verify_gen.load(Ordering::Acquire) != pending.generation
+        {
+            return;
+        }
+        let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend else {
+            return;
+        };
+        let verify_gen = Arc::clone(&self.game_pl1_verify_gen);
+        let id = RequestId(self.next_request_id);
+        self.next_request_id = self.next_request_id.wrapping_add(1);
+        self.game_pl1_verify_rx = Some(runtime.transaction(move |rt| {
+            if verify_gen.load(Ordering::Acquire) != pending.generation {
+                return (pending.generation, None);
+            }
+            if rt.coordinator_mut().backend_mut().read_power_mode().ok() != Some(pending.mode) {
+                return (pending.generation, None);
+            }
+            let needs_reapply = rt
+                .read_mmio_pl1_watts()
+                .is_some_and(|live| live != pending.expected_pl1 as i32);
+            if !needs_reapply {
+                return (pending.generation, Some(CommandOutcome::NoOp));
+            }
+            if verify_gen.load(Ordering::Acquire) != pending.generation {
+                return (pending.generation, None);
+            }
+            let res = rt.handle_command(CommandEnvelope {
+                request_id: id,
+                expected_generation: Some(rt.coordinator().state().generation),
+                supersede_key: Some("cpu_power_limits".to_owned()),
+                command: HardwareCommand::SetCpuPowerLimits {
+                    pl1_watts: pending.pl1_watts,
+                    pl2_watts: pending.pl2_watts,
+                    tau_seconds: pending.tau_seconds,
+                },
+            });
+            (pending.generation, Some(res.outcome))
+        }));
+    }
+
+    pub(super) fn finish_game_pl1_verify(&mut self) {
+        let Some((generation, outcome)) = take_ready(&mut self.game_pl1_verify_rx) else {
+            return;
+        };
+        if self.game_pl1_verify_gen.load(Ordering::Acquire) != generation {
+            return;
+        }
+        if let Some(outcome) = outcome
+            && !matches!(outcome, CommandOutcome::Applied | CommandOutcome::NoOp)
+        {
+            self.log.logger().warn(&format!(
+                "Deferred game PL1 verification reapply finished with {outcome:?}."
+            ));
+        }
     }
 
     fn game_command_outcome(
@@ -187,6 +306,10 @@ impl AppRuntimeCore {
         transition: Transition,
     ) -> bool {
         let resume = transition == Transition::Resume;
+        let mode_swapped = transition == Transition::ModeSwitched;
+        if transition == Transition::Restore {
+            self.cancel_game_pl1_verify();
+        }
         if next.limits
             && (next.pl1.is_some() || next.pl2.is_some() || next.tau.is_some())
             && self.game_cpu_limits.is_none()
@@ -202,13 +325,23 @@ impl AppRuntimeCore {
                 }
             }
         }
-        let changed = mode != self.state.active_mode;
-        if changed && !self.game_command(HardwareCommand::SetPowerMode(mode), "power_mode") {
+        let mode_changed = mode != self.state.active_mode;
+        if mode_changed && !self.game_command(HardwareCommand::SetPowerMode(mode), "power_mode") {
             return false;
         }
+        // Wait for Acer EC / Intel DTT to finish applying the destination mode before
+        // writing CPU power limits or PROCHOT overrides so firmware doesn't clobber them.
+        // Hotkey mode switches already settle inside `manual_mode`'s hardware worker job.
+        if mode_changed
+            && !self.simulate_mode
+            && let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend
+        {
+            runtime.settle_after_power_mode_switch(mode);
+        }
         // A power mode switch can reset the EC, even if the next operation fails.
-        self.game_fans_pending |= changed || resume;
-        let changed = changed || resume;
+        let reapply = mode_changed || resume || mode_swapped;
+        self.game_fans_pending |= reapply;
+        let changed = reapply;
         let prev = self.session_applied;
         let mut ok = true;
         if !next.limits {
@@ -223,8 +356,25 @@ impl AppRuntimeCore {
             pl2: prev.pl2.is_some() && next.pl2.is_none(),
             tau: prev.tau.is_some() && next.tau.is_none(),
         };
+        let firmware_reloaded_limits =
+            (mode_changed || mode_swapped) && transition != Transition::Restore;
         let mut cpu_ok = true;
         if !dropped.is_empty()
+            && firmware_reloaded_limits
+            && !self.simulate_mode
+        {
+            // Firmware just loaded the destination mode's factory limits; do not
+            // overwrite them with the pre-game baseline captured for another mode.
+            if dropped.pl1 {
+                self.session_applied.pl1 = None;
+            }
+            if dropped.pl2 {
+                self.session_applied.pl2 = None;
+            }
+            if dropped.tau {
+                self.session_applied.tau = None;
+            }
+        } else if !dropped.is_empty()
             && let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend
         {
             let id = RequestId(self.next_request_id);
@@ -262,6 +412,7 @@ impl AppRuntimeCore {
         let pl2_watts = delta(prev.pl2, next.pl2, base.cpu_pl2_watts);
         let tau_seconds = delta(prev.tau, next.tau, base.cpu_tau_seconds);
         if cpu_ok && (pl1_watts.is_some() || pl2_watts.is_some() || tau_seconds.is_some()) {
+            self.cancel_game_pl1_verify();
             let recoverable = if self.simulate_mode {
                 (pl1_watts.is_none() || (5..=250).contains(&base.cpu_pl1_watts))
                     && (pl2_watts.is_none() || (5..=250).contains(&base.cpu_pl2_watts))
@@ -281,6 +432,26 @@ impl AppRuntimeCore {
                 None
             };
             cpu_ok = matches!(outcome, Some(CommandOutcome::Applied | CommandOutcome::NoOp));
+            // Schedule a non-blocking, cancellable post-apply check after a mode switch
+            // to catch late DTT init races without sleeping on the UI or worker thread.
+            if cpu_ok
+                && changed
+                && transition != Transition::Restore
+                && !self.simulate_mode
+                && let Some(expected_pl1) = pl1_watts
+            {
+                let generation = self.game_pl1_verify_gen.load(Ordering::Acquire);
+                self.pending_game_pl1_verify = Some(PendingGamePl1Verify {
+                    generation,
+                    game_generation: self.game_session.generation(),
+                    mode,
+                    expected_pl1,
+                    pl1_watts,
+                    pl2_watts,
+                    tau_seconds,
+                    due: Instant::now() + Duration::from_millis(120),
+                });
+            }
             if cpu_ok {
                 self.session_applied.pl1 = next.pl1;
                 self.session_applied.pl2 = next.pl2;
@@ -305,6 +476,20 @@ impl AppRuntimeCore {
             return false;
         }
         ok &= cpu_ok;
+        // Apply resolved PROCHOT (`Game > Mode > Factory`) through the shared lifecycle.
+        let thermal_target = next
+            .thermal_limit_celsius
+            .filter(|_| next.thermal_limit)
+            .and_then(|c| u8::try_from(c).ok());
+        let prev_thermal = prev
+            .thermal_limit_celsius
+            .filter(|_| prev.thermal_limit)
+            .and_then(|c| u8::try_from(c).ok());
+        if thermal_target != prev_thermal || changed || transition == Transition::Restore {
+            self.apply_prochot_override(mode, thermal_target, false);
+            self.session_applied.thermal_limit = thermal_target.is_some();
+            self.session_applied.thermal_limit_celsius = thermal_target.map(u32::from);
+        }
         let cap = next.gpu_watts.filter(|_| next.gpu);
         if cap != prev.gpu_watts || (changed && cap.is_some()) {
             let target = cap.or_else(|| {

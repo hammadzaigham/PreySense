@@ -26,6 +26,8 @@ pub struct GameConfigDraft {
     pub cpu_pl1_watts: Option<i32>,
     pub cpu_pl2_watts: Option<i32>,
     pub cpu_tau_seconds: Option<i32>,
+    pub apply_cpu_thermal_limit: bool,
+    pub cpu_thermal_limit_celsius: Option<i32>,
     pub gpu_power_limit_watts: Option<i32>,
     pub fan_mode_override: Option<FanControlMode>,
     /// Caps stay saved while this is off. `None` follows the selected mode, `Some(0)` = Unlimited.
@@ -170,6 +172,8 @@ mod tests {
             cpu_pl1_watts: Some(55),
             cpu_pl2_watts: Some(85),
             cpu_tau_seconds: Some(28),
+            apply_cpu_thermal_limit: false,
+            cpu_thermal_limit_celsius: None,
             gpu_power_limit_watts: Some(115),
             fan_mode_override: Some(FanControlMode::Custom),
             apply_cpu_processor_policy: true,

@@ -68,3 +68,23 @@ Before promoting any future fan-control actuator or firmware family to productio
 3. **Ownership & Takeover Detection:** Verify Custom ownership flags and mode mirrors (e.g., `0x0564` mask `0x30` + `0x0AF0 == 0x0F` to catch both OEM Auto and OEM Max takeover) without assuming register equivalence from chip ID or address alone.
 4. **Low-Latency Suppression:** Suppress redundant writes for unchanged targets and avoid recurring WMI `SetFanSpeed` calls during normal operation.
 5. **Partial-Write Recovery & Exact Restoration:** Enforce positive ownership tracking, recoverable partial-mutation state preservation, and exact factory restoration without overwriting unknown third-party tables.
+
+## Intel DTT `APAT` & Cross-Model Factory Calibration
+
+PreySense's Intel DTT `APAT` overlay (`crates/preysense-app/src/services/dtt_apat.rs`, `factory_limits.rs`) is strictly **read-only, optional, and additive** — it enhances `ERM4` calibration when unambiguously verified and never replaces existing fallbacks.
+
+### Fallback Chain
+1. **`ERM4 + DTT APAT`** — requires `ERM4` source, both `ipfsvc` and `dptftcs` running, non-symlink `%SystemRoot%\System32\drivers\DriverData\Intel\DTT\Backup\apat.backup` (`<= 1 MiB`), ESIF DataVault revision `1` or `2`, and a single unambiguous board prefix matching SMBIOS `BaseBoard Product`. Duplicate/conflicting mode aliases, conflicting `profile_id`s, and prefix collisions are refused rather than guessed. Generic `Default` is never substituted for modes lacking a dedicated profile (e.g., `Eco`).
+2. **Raw `ERM4`** — used verbatim whenever DTT is absent, stopped, unsupported (older DPTF, AMD platforms), malformed, stale/unmatched, or ambiguous.
+3. **`MMIO` / persisted provenance-gated baseline** — retained on non-`ERM4` platforms when model, board, BIOS, and EC provenance match.
+4. **Unavailable (`—`)** — reported honestly whenever no authoritative policy exists.
+
+### Compatibility Matrix
+
+| Scope | Status | Notes |
+| --- | --- | --- |
+| **Predator PHN16S-71** (`FTYPE_ARX`, BIOS `V1.28`, EC `1.08`, Core Ultra 9 275HX, RTX 5070 Ti) | **Live Hardware Verified** | `ERM4 + DTT APAT` (`Eco` raw `ERM4` 45/50 W, `PROCHOT` `—`; `Quiet` 55/140 W `97 °C`; `Balanced` 65/140 W `97 °C`; `Performance` 75/140 W `105 °C`; `Turbo` 85/140 W `105 °C`). |
+| Alternate board IDs, naming aliases (`QUI`/`BAL`/`PRF`/`TRB`/`QUIET`/`BALANCED`/`PERFORMANCE`/`TURBO`), reversed ordering, partial/extra/duplicate modes, prefix collisions, `profile_id` conflicts, unsupported DataVault revisions, `Default`-only tables, non-`ERM4` `MMIO`, varying `Tj-Max` | **Synthetic Regression Fixtures** | Covered by unit tests in `dtt_apat.rs` and `factory_limits.rs`. Does **not** substitute for real hardware verification. |
+| `PHN16-73`, `PH16-73`, `PH18-73`, `PHN16-72`, `PH16-72`, `PH16-71`, `PH18-71`, `PHN16S-I51`, `PT314-51s`, AMD Nitro/Predator models, legacy DPTF | **Fallback Safe / Live APAT Pending** | Real `apat.backup` dumps or physical testing are still required before claiming DTT `APAT` qualification on these models. Non-Intel platforms return immediately from `settle_after_power_mode_switch_cancellable` when Intel `MCHBAR`/`MSR 0x1A2` are absent. |
+
+> **Known unsupported structures:** DataVault revisions outside `{1, 2}`, symlinked/reparse backup files, files exceeding `1 MiB`, non-`TCPU` participant actions, and multi-revision `apat.backup` bundles where two prefixes share `BaseBoard Product`.

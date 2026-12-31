@@ -305,9 +305,9 @@ pub fn format_temperature(celsius: Option<f64>, fahrenheit: bool) -> String {
     };
     if fahrenheit {
         let f = c * 9.0 / 5.0 + 32.0;
-        format!("{f:.0}°F")
+        format!("{f:.0} °F")
     } else {
-        format!("{c:.0}°C")
+        format!("{c:.0} °C")
     }
 }
 
@@ -321,9 +321,9 @@ pub fn format_temperature_precise(
         return EM_DASH.to_owned();
     };
     let (val, unit) = if fahrenheit {
-        (c * 9.0 / 5.0 + 32.0, "°F")
+        (c * 9.0 / 5.0 + 32.0, " °F")
     } else {
-        (c, "°C")
+        (c, " °C")
     };
     let mut text = format!("{val:.1}{unit}");
     let sep = locale.decimal_separator();
@@ -367,8 +367,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_seven_locales_have_1095_keys_and_parity() {
-        assert_eq!(KEY_COUNT, 1095);
+    fn all_seven_locales_have_1096_keys_and_parity() {
+        assert_eq!(KEY_COUNT, 1096);
         assert_eq!(KEYS.len(), KEY_COUNT);
         assert_eq!(Locale::ALL.len(), SUPPORTED_LOCALES.len());
 
@@ -556,11 +556,11 @@ mod tests {
         assert_eq!(format_static_watts(None), EM_DASH);
 
         assert_eq!(format_temperature(None, false), EM_DASH);
-        assert_eq!(format_temperature(Some(72.0), false), "72°C");
-        assert_eq!(format_temperature(Some(100.0), true), "212°F");
+        assert_eq!(format_temperature(Some(72.0), false), "72 °C");
+        assert_eq!(format_temperature(Some(100.0), true), "212 °F");
         assert_eq!(
             format_temperature_precise(Locale::FrFr, Some(65.5), false),
-            "65,5°C"
+            "65,5 °C"
         );
         assert_eq!(format_percent(Some(80)), "80%");
         assert_eq!(format_percent(None), EM_DASH);

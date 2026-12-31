@@ -545,4 +545,152 @@ mod tests {
         core.shutdown();
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn mid_game_hotkey_switch_retains_explicit_game_overrides_and_inherits_new_mode() {
+        let (mut core, dir) = simulated_test_core("mid_game_hotkey_overrides");
+        core.state.active_mode = PowerMode::Balanced;
+        core.last_power_source_for_mode = PowerSourceKind::Ac;
+        core.store
+            .update(|cfg| {
+                // Balanced baseline: PL1 70 W, PROCHOT 90 C.
+                let bal = &mut cfg.profiles.mode_mut("Balanced").tuning;
+                bal.apply_cpu_limits = true;
+                bal.cpu_pl1_watts = SparseOverride::Value(70);
+                bal.apply_cpu_thermal_limit = true;
+                bal.cpu_thermal_limit_celsius = SparseOverride::Value(90);
+
+                // Quiet mode has PL2 110 W (game leaves PL2 unset so it should inherit Quiet).
+                let q = &mut cfg.profiles.mode_mut("Quiet").tuning;
+                q.apply_cpu_limits = true;
+                q.cpu_pl2_watts = SparseOverride::Value(110);
+
+                // Active game: Performance, explicit PL1 80 W + PROCHOT 88 C, PL2 inherited.
+                cfg.games.profiles.push(
+                    serde_json::from_value(serde_json::json!({
+                        "Id": "alpha",
+                        "DisplayName": "Alpha",
+                        "ExecutablePath": r"C:\Games\Alpha.exe",
+                        "Enabled": true,
+                        "PowerMode": PowerMode::Performance.to_wmi_byte(),
+                        "ApplyCpuLimits": true,
+                        "CpuPl1Watts": 80,
+                        "ApplyCpuThermalLimit": true,
+                        "CpuThermalLimitCelsius": 88
+                    }))
+                    .unwrap(),
+                );
+            })
+            .unwrap();
+        core.sync_game_watcher_lifecycle();
+        let event = ForegroundActivation {
+            process_id: 202,
+            start_time_unix_ms: 1_700_000_000_200,
+            executable_path: PathBuf::from(r"C:\Games\Alpha.exe"),
+        };
+        core.handle_foreground_activation(&event);
+        assert_eq!(core.state.active_mode, PowerMode::Performance);
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, 80);
+        assert_eq!(core.session_applied.thermal_limit_celsius, Some(88));
+
+        // 1. Hotkey switch to Quiet while game stays active:
+        // mode becomes Quiet and is persisted on the game profile, explicit PL1 80 W and
+        // PROCHOT 88 C remain active, and inherited PL2 picks up Quiet's 110 W.
+        core.handle_tray_event(TrayEvent::GlobalHotkey(HotkeyAction::Quiet));
+        assert_eq!(core.state.active_mode, PowerMode::Quiet);
+        assert_eq!(
+            core.store.read(|cfg| cfg.games.profiles[0].power_mode),
+            PowerMode::Quiet.to_wmi_byte()
+        );
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, 80);
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl2_watts, 110);
+        assert_eq!(core.session_applied.thermal_limit_celsius, Some(88));
+
+        // 2. Dashboard mode tile click to Performance during active game uses the exact same
+        // contract: mode switches, PowerMode persists on the game profile, explicit overrides
+        // stay active, and inherited fields re-resolve against Performance.
+        core.store
+            .update(|cfg| {
+                let perf = &mut cfg.profiles.mode_mut("Performance").tuning;
+                perf.apply_cpu_limits = true;
+                perf.cpu_pl2_watts = SparseOverride::Value(135);
+            })
+            .unwrap();
+        core.handle_view_action(ViewAction::SetPowerMode(PowerMode::Performance));
+        if let Some(deadline_ms) = core.state.mode_scheduler.cooldown_deadline_ms() {
+            core.poll_pending_power_mode(deadline_ms);
+        }
+        assert_eq!(core.state.active_mode, PowerMode::Performance);
+        assert_eq!(
+            core.store.read(|cfg| cfg.games.profiles[0].power_mode),
+            PowerMode::Performance.to_wmi_byte()
+        );
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, 80);
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl2_watts, 135);
+        assert_eq!(core.session_applied.thermal_limit_celsius, Some(88));
+
+        // 3. Physical chassis Mode/Turbo key event routing during active game uses the same path.
+        core.handle_tray_event(TrayEvent::ModeKeyPressed);
+        let after_key_mode = core.state.active_mode;
+        assert_ne!(after_key_mode, PowerMode::Performance);
+        assert_eq!(
+            core.store.read(|cfg| cfg.games.profiles[0].power_mode),
+            after_key_mode.to_wmi_byte()
+        );
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, 80);
+        assert_eq!(core.session_applied.thermal_limit_celsius, Some(88));
+
+        // 4. Quick Game Tuning mode selection persists PowerMode immediately while keeping
+        // explicit overrides intact and leaving session_edit clean when only mode changed.
+        let mut qg_tuning = core.current_game_tuning().unwrap();
+        qg_tuning.mode = PowerMode::Quiet;
+        let generation = core.game_session.generation();
+        core.edit_game_tuning(
+            GameEdit {
+                game_id: "alpha".into(),
+                generation,
+                tuning: qg_tuning,
+            },
+            false,
+        );
+        assert_eq!(core.state.active_mode, PowerMode::Quiet);
+        assert_eq!(
+            core.store.read(|cfg| cfg.games.profiles[0].power_mode),
+            PowerMode::Quiet.to_wmi_byte()
+        );
+        assert!(core.session_edit.is_none());
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, 80);
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl2_watts, 110);
+        assert_eq!(core.session_applied.thermal_limit_celsius, Some(88));
+
+        // Saving Quiet mode settings while the game is active must not clobber game overrides.
+        core.handle_hw_view_action(HwViewAction::SaveTuningProfile {
+            mode: PowerMode::Quiet,
+            apply_windows_power_mode: false,
+            windows_power_mode: 1,
+            apply_cpu_boost: false,
+            cpu_boost_mode: None,
+            apply_cpu_limits: true,
+            pl1_watts: Some(50),
+            pl2_watts: Some(120),
+            tau_seconds: None,
+            apply_cpu_thermal_limit: true,
+            cpu_thermal_limit_celsius: Some(95),
+            apply_cpu_processor_policy: false,
+            p_core_max_mhz: None,
+            e_core_max_mhz: None,
+            apply_gpu_limits: false,
+            gpu_power_cap_watts: None,
+        });
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, 80);
+        assert_eq!(core.backend.simulator().unwrap().cpu_pl2_watts, 120);
+        assert_eq!(core.session_applied.thermal_limit_celsius, Some(88));
+
+        // Exiting the game restores the pre-game Balanced mode and baseline.
+        core.handle_game_process_exit(event.process_id);
+        assert_eq!(core.game_session.phase(), GameSessionPhase::Idle);
+        assert_eq!(core.state.active_mode, PowerMode::Balanced);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

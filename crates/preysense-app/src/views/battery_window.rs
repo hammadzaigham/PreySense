@@ -2146,21 +2146,24 @@ impl NativeView for BatteryWindowView {
     }
 
     fn handle_pointer_move(&mut self, pt: DipPoint, ctx: &ViewContext) -> bool {
-        let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
-        if self.dragging_usb && self.snapshot.can_change_usb_charging {
-            let now = std::time::Instant::now();
-            let prev = self.usb_slider.draft_value;
-            return self.usb_slider.drag_to_x(l.usb_track_rect, pt.x, now) != prev;
-        }
-        if self.dragging_adapter && self.adapter_editable() {
-            let now = std::time::Instant::now();
-            let old = self.adapter_slider.draft_value;
-            return self
-                .adapter_slider
-                .drag_to_x(l.adapter_track_rect, pt.x, now)
-                != old;
-        }
-        if self.battery_mode_dropdown.popup_open {
+        if (self.dragging_usb && self.snapshot.can_change_usb_charging)
+            || (self.dragging_adapter && self.adapter_editable())
+            || self.battery_mode_dropdown.popup_open
+        {
+            let (_, l) = self.compute_layout(ctx, ctx.max_work_height_dip);
+            if self.dragging_usb && self.snapshot.can_change_usb_charging {
+                let now = std::time::Instant::now();
+                let prev = self.usb_slider.draft_value;
+                return self.usb_slider.drag_to_x(l.usb_track_rect, pt.x, now) != prev;
+            }
+            if self.dragging_adapter && self.adapter_editable() {
+                let now = std::time::Instant::now();
+                let old = self.adapter_slider.draft_value;
+                return self
+                    .adapter_slider
+                    .drag_to_x(l.adapter_track_rect, pt.x, now)
+                    != old;
+            }
             let popup = self.battery_popup(&l);
             let next_hov = popup.hit(pt);
             if next_hov != self.battery_popup_hovered {

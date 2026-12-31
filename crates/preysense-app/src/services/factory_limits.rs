@@ -4,10 +4,12 @@ use preysense_config::schema::{
     FACTORY_POWER_LIMIT_MAX_WATTS, FACTORY_POWER_LIMIT_MIN_WATTS, MAX_TAU_SECONDS,
     PreySenseConfigV5,
 };
+use preysense_contracts::CalibrationProvenance;
 use preysense_core::diagnostics::FactoryModePowerLimit;
 use preysense_driver::driver_abi::{CpuDriverBackend, DriverBackend};
 use preysense_driver::eram::{AcerErm4Table, AcpiTableProvider};
 use preysense_driver::msr::DriverFactoryCalibration;
+use preysense_gpu::power_gate::GpuPowerBaseline;
 
 pub(crate) fn provenance_matches(
     calibration: &preysense_config::schema::CalibrationSection,
@@ -52,17 +54,228 @@ pub struct FactoryLimits {
     pub factory_mode_limits: Vec<FactoryModePowerLimit>,
     pub factory_mode_tau_seconds: Vec<(String, Option<i32>)>,
     pub factory_mode_limit_source: Option<String>,
+    pub apat_diagnostics: Option<preysense_core::diagnostics::DttApatDiagnostics>,
+}
+
+/// Returns `true` when `factory_mode_limit_source` is backed by ERM4 (with or
+/// without an active Intel DTT `APAT` policy overlay).
+pub fn is_erm4_source(source: Option<&str>) -> bool {
+    matches!(source, Some("ERM4" | "ERM4 + DTT APAT"))
 }
 
 impl FactoryLimits {
-    fn push(&mut self, mode: &str, pl1: i32, pl2: i32, tau: i32) {
+    fn push(&mut self, mode: &str, pl1: i32, pl2: i32, tau: i32, gpu_watts: Option<i32>) {
         self.factory_mode_limits.push(FactoryModePowerLimit {
             mode: mode.to_owned(),
             pl1_watts: Some(pl1),
             pl2_watts: Some(pl2),
+            gpu_watts,
+            tcc_offset_celsius: None,
+            prochot_celsius: None,
+            raw_pl1_watts: None,
+            raw_pl2_watts: None,
+            policy_source: None,
         });
         self.factory_mode_tau_seconds
             .push((mode.to_owned(), Some(tau)));
+    }
+
+    /// Returns the mode's verified factory PROCHOT activation threshold (`TjMax - TCC offset`),
+    /// if the active OEM policy defines a dedicated TCC offset for `mode`.
+    pub fn factory_prochot_celsius(&self, mode: &str, tj_max_celsius: i32) -> Option<i32> {
+        let row = self
+            .factory_mode_limits
+            .iter()
+            .find(|m| m.mode.eq_ignore_ascii_case(mode))?;
+        row.prochot_celsius
+            .filter(|&v| v > 0 && v <= tj_max_celsius)
+            .or_else(|| {
+                row.tcc_offset_celsius
+                    .filter(|&off| off >= 0 && off < tj_max_celsius)
+                    .map(|off| tj_max_celsius - off)
+            })
+    }
+
+    /// Fills `prochot_celsius` from `tcc_offset_celsius` once `tj_max_celsius` is known.
+    pub fn hydrate_prochot_thresholds(&mut self, tj_max_celsius: i32) {
+        for row in &mut self.factory_mode_limits {
+            if let Some(off) = row
+                .tcc_offset_celsius
+                .filter(|&off| off >= 0 && off < tj_max_celsius)
+            {
+                row.prochot_celsius = Some(tj_max_celsius - off);
+            }
+        }
+    }
+
+    /// Overlays dedicated mode-specific Intel DTT `APAT` policy ceilings onto raw
+    /// `ERM4` rows while preserving the raw `ERM4` PL1/PL2 values, TCC offset, and
+    /// policy profile name for reports. Modes without a dedicated APAT entry (such
+    /// as `Eco`) retain their authoritative `ERM4` limits.
+    pub fn apply_dtt_apat(
+        &mut self,
+        apat: &crate::services::dtt_apat::DttApatTable,
+        tj_max_celsius: Option<i32>,
+    ) {
+        if !is_erm4_source(self.factory_mode_limit_source.as_deref()) {
+            return;
+        }
+        let mut applied_any = false;
+        for row in &mut self.factory_mode_limits {
+            let Some(profile) = apat.profile_for_mode(&row.mode) else {
+                continue;
+            };
+            let raw_pl1 = row.raw_pl1_watts.or(row.pl1_watts);
+            let raw_pl2 = row.raw_pl2_watts.or(row.pl2_watts);
+            let next_pl1 = profile.pl1_max_watts.or(raw_pl1);
+            let next_pl2 = match (raw_pl2, profile.pl2_watts) {
+                (Some(erm4), Some(apat_p2)) => Some(erm4.min(apat_p2)),
+                (a, b) => a.or(b),
+            };
+            row.raw_pl1_watts = raw_pl1;
+            row.raw_pl2_watts = raw_pl2;
+            row.pl1_watts = next_pl1;
+            row.pl2_watts = next_pl2;
+            row.tcc_offset_celsius = profile.tcc_offset_celsius;
+            row.prochot_celsius = tj_max_celsius
+                .zip(profile.tcc_offset_celsius)
+                .map(|(tj, off)| tj - off);
+            row.policy_source = Some(format!("DTT APAT ({})", profile.profile_name));
+            if let Some(tau) = profile.tau_seconds
+                && let Some((_, slot)) = self
+                    .factory_mode_tau_seconds
+                    .iter_mut()
+                    .find(|(m, _)| m.eq_ignore_ascii_case(&row.mode))
+            {
+                *slot = Some(tau);
+            }
+            applied_any = true;
+        }
+        if applied_any {
+            self.factory_mode_limit_source = Some("ERM4 + DTT APAT".to_owned());
+        }
+    }
+}
+
+/// Returns the persisted NVML baseline TGP if provenance matches and ERM4 GPU
+/// profiles are not explicitly marked unsupported. Never touches NVML or wakes the dGPU.
+pub fn saved_gpu_baseline_watts(
+    cfg: &PreySenseConfigV5,
+    runtime: &preysense_core::hardware_runtime::HardwareRuntimeConfig,
+) -> Option<i32> {
+    let calibration = &cfg.calibration;
+    if calibration.erm4_gpu_profiles_supported == Some(false)
+        || !provenance_matches(calibration, runtime)
+    {
+        return None;
+    }
+    GpuPowerBaseline::verified_saved_watts(
+        calibration
+            .gpu_base_power_watts
+            .and_then(|w| i32::try_from(w).ok()),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GpuBaselinePersistencePlan {
+    /// Persist verified baseline separately from per-mode calculated GPU watts.
+    SaveBaseline {
+        baseline_watts: u32,
+        provenance: CalibrationProvenance,
+        clear_stale_calibration: bool,
+    },
+    /// Clear GPU baseline metadata when calibration confirms ERM4 GPU profiles are absent.
+    MarkUnsupported,
+}
+
+fn current_provenance(
+    runtime: &preysense_core::hardware_runtime::HardwareRuntimeConfig,
+    existing: Option<&CalibrationProvenance>,
+) -> CalibrationProvenance {
+    let norm = |opt: Option<&str>| {
+        opt.map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    CalibrationProvenance {
+        model: norm(Some(runtime.product_name.as_str())),
+        board_product: norm(runtime.board_product.as_deref()),
+        bios_version: norm(runtime.bios_version.as_deref()),
+        ec_version: norm(runtime.ec_version.as_deref()),
+        measured_at_utc: existing.and_then(|p| p.measured_at_utc.clone()),
+    }
+}
+
+/// Computes whether `Calibration.GpuBasePowerWatts` / `Erm4GpuProfilesSupported` should
+/// be persisted without mutating `Calibration.FactoryDefaults` per-mode GPU watts.
+pub fn plan_gpu_baseline_persistence(
+    cfg: &PreySenseConfigV5,
+    runtime: &preysense_core::hardware_runtime::HardwareRuntimeConfig,
+    observed_baseline: Option<i32>,
+    erm4_supported: Option<bool>,
+    revalidation_pending: bool,
+) -> Option<GpuBaselinePersistencePlan> {
+    if runtime.product_name.trim().is_empty() {
+        return None;
+    }
+    let cal = &cfg.calibration;
+    if erm4_supported == Some(false) {
+        let needs_clear = cal.erm4_gpu_profiles_supported != Some(false)
+            || cal.gpu_base_power_watts.is_some();
+        return needs_clear.then_some(GpuBaselinePersistencePlan::MarkUnsupported);
+    }
+    if erm4_supported != Some(true) {
+        return None;
+    }
+    let valid_watts = GpuPowerBaseline::verified_saved_watts(observed_baseline)? as u32;
+    let matches = provenance_matches(cal, runtime);
+    let has_saved_model = cal
+        .provenance
+        .model
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let needs_save = !matches
+        || !has_saved_model
+        || cal.erm4_gpu_profiles_supported != Some(true)
+        || cal.gpu_base_power_watts.is_none()
+        || (revalidation_pending && cal.gpu_base_power_watts != Some(valid_watts));
+    if !needs_save {
+        return None;
+    }
+    Some(GpuBaselinePersistencePlan::SaveBaseline {
+        baseline_watts: valid_watts,
+        provenance: current_provenance(runtime, matches.then_some(&cal.provenance)),
+        clear_stale_calibration: !matches,
+    })
+}
+
+/// Applies a [`GpuBaselinePersistencePlan`] to `cfg.calibration`.
+pub fn apply_gpu_baseline_persistence(
+    cfg: &mut PreySenseConfigV5,
+    plan: &GpuBaselinePersistencePlan,
+) {
+    match plan {
+        GpuBaselinePersistencePlan::SaveBaseline {
+            baseline_watts,
+            provenance,
+            clear_stale_calibration,
+        } => {
+            if *clear_stale_calibration {
+                cfg.calibration.factory_defaults.clear();
+                cfg.calibration.factory_static_cpu_pl1_watts = None;
+                cfg.calibration.factory_static_cpu_pl2_watts = None;
+            }
+            cfg.calibration.provenance = provenance.clone();
+            cfg.calibration.erm4_gpu_profiles_supported = Some(true);
+            cfg.calibration.gpu_base_power_watts = Some(*baseline_watts);
+        }
+        GpuBaselinePersistencePlan::MarkUnsupported => {
+            cfg.calibration.erm4_gpu_profiles_supported = Some(false);
+            cfg.calibration.gpu_base_power_watts = None;
+            for record in cfg.calibration.factory_defaults.values_mut() {
+                record.gpu_nominal_power_watts = None;
+            }
+        }
     }
 }
 
@@ -79,6 +292,7 @@ pub fn from_config(
     }
     let mut limits = FactoryLimits::default();
     let watts = FACTORY_POWER_LIMIT_MIN_WATTS..=FACTORY_POWER_LIMIT_MAX_WATTS;
+    let gpu_supported = calibration.erm4_gpu_profiles_supported != Some(false);
     for &(name, _) in DriverFactoryCalibration::MODE_LIST {
         let Some(record) = calibration.factory_defaults.get(name) else {
             if name == "Eco" {
@@ -89,7 +303,15 @@ pub fn from_config(
         let pl1 = record.cpu_pl1_watts.filter(|w| watts.contains(w))?;
         let pl2 = record.cpu_pl2_watts.filter(|w| watts.contains(w))?;
         let tau = record.tau_seconds.filter(|&t| t <= MAX_TAU_SECONDS)?;
-        limits.push(name, pl1 as i32, pl2 as i32, tau as i32);
+        let gpu_watts = if gpu_supported {
+            record
+                .gpu_power_cap_watts
+                .or(record.gpu_nominal_power_watts)
+                .and_then(|w| i32::try_from(w).ok())
+        } else {
+            None
+        };
+        limits.push(name, pl1 as i32, pl2 as i32, tau as i32, gpu_watts);
     }
     limits.factory_mode_limit_source = calibration
         .erm4_gpu_profiles_supported
@@ -100,6 +322,28 @@ pub fn from_config(
 /// For the coordinated background worker using an already-open driver.
 /// No driver startup, static MSR prerequisite, or live mode capture.
 pub fn read_erm4(driver: &DriverBackend, acpi: &dyn AcpiTableProvider) -> Option<FactoryLimits> {
+    read_erm4_with_gpu_baseline(driver, acpi, None)
+}
+
+/// Same as [`read_erm4`], optionally computing total per-mode GPU watts when a
+/// verified GPU baseline TGP is already known (never wakes the dGPU).
+pub fn read_erm4_with_gpu_baseline(
+    driver: &DriverBackend,
+    acpi: &dyn AcpiTableProvider,
+    gpu_baseline_watts: Option<i32>,
+) -> Option<FactoryLimits> {
+    read_erm4_effective(driver, acpi, gpu_baseline_watts, None)
+}
+
+/// Reads raw `ERM4` profiles (with optional GPU baseline) and overlays the active
+/// Intel DTT `APAT` policy when DTT services are running and unambiguously match
+/// `board_product`. Falls back cleanly to raw `ERM4` otherwise.
+pub fn read_erm4_effective(
+    driver: &DriverBackend,
+    acpi: &dyn AcpiTableProvider,
+    gpu_baseline_watts: Option<i32>,
+    board_product: Option<&str>,
+) -> Option<FactoryLimits> {
     if !driver.is_initialized() {
         return None;
     }
@@ -107,7 +351,7 @@ pub fn read_erm4(driver: &DriverBackend, acpi: &dyn AcpiTableProvider) -> Option
         driver,
         acpi,
         &mut AcerErm4Table::new(),
-        None,
+        gpu_baseline_watts,
         None,
     )
     .ok()??;
@@ -121,7 +365,17 @@ pub fn read_erm4(driver: &DriverBackend, acpi: &dyn AcpiTableProvider) -> Option
             mode.cpu_pl1_watts,
             mode.cpu_pl2_watts,
             mode.tau_seconds,
+            mode.gpu_watts,
         );
+    }
+    if let Some(board) = board_product {
+        let res = crate::services::dtt_apat::read_active_apat_resolution(Some(board));
+        limits.apat_diagnostics = Some(res.diagnostics);
+        if let Some(apat) = res.table {
+            let tj_max = preysense_driver::msr::CpuProchotReadback::read(driver, None)
+                .map(|s| s.tj_max_celsius);
+            limits.apply_dtt_apat(&apat, tj_max);
+        }
     }
     Some(limits)
 }
@@ -322,10 +576,26 @@ mod tests {
             assert_eq!(row.mode, name);
             assert_eq!(row.pl1_watts, Some(pl1));
             assert_eq!(row.pl2_watts, Some(80));
+            assert_eq!(row.gpu_watts, None);
             assert_eq!(
                 limits.factory_mode_tau_seconds[index],
                 (name.to_owned(), Some(28))
             );
+        }
+        let with_gpu = read_erm4_with_gpu_baseline(&driver, &NoopAcpiTableProvider, Some(70)).unwrap();
+        for (index, (name, gpu)) in [
+            ("Eco", 70),
+            ("Quiet", 70),
+            ("Balanced", 85),
+            ("Performance", 100),
+            ("Turbo", 115),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = &with_gpu.factory_mode_limits[index];
+            assert_eq!(row.mode, name);
+            assert_eq!(row.gpu_watts, Some(gpu));
         }
         ops.lock()
             .unwrap()
@@ -338,5 +608,265 @@ mod tests {
                 .iter()
                 .all(|io| io.code == IOCTL_PHYS_READ)
         );
+    }
+
+    #[test]
+    fn gpu_baseline_persistence_handles_fresh_matching_topology_unsupported_and_provenance() {
+        let runtime = test_runtime();
+        let mut cfg = PreySenseConfigV5::default();
+
+        // Fresh config saves baseline + provenance separately without touching factory_defaults.
+        let plan = plan_gpu_baseline_persistence(&cfg, &runtime, Some(70), Some(true), false)
+            .expect("fresh config should persist verified baseline");
+        apply_gpu_baseline_persistence(&mut cfg, &plan);
+        assert_eq!(cfg.calibration.gpu_base_power_watts, Some(70));
+        assert_eq!(cfg.calibration.erm4_gpu_profiles_supported, Some(true));
+        assert!(cfg.calibration.factory_defaults.is_empty());
+        assert_eq!(saved_gpu_baseline_watts(&cfg, &runtime), Some(70));
+
+        // Subsequent launch with matching baseline does not rewrite config.
+        assert_eq!(
+            plan_gpu_baseline_persistence(&cfg, &runtime, Some(70), Some(true), false),
+            None
+        );
+
+        // Invalid baseline values are rejected.
+        assert_eq!(
+            plan_gpu_baseline_persistence(&cfg, &runtime, Some(0), Some(true), true),
+            None
+        );
+        assert_eq!(
+            plan_gpu_baseline_persistence(&cfg, &runtime, Some(1000), Some(true), true),
+            None
+        );
+
+        // Topology change triggers revalidation update when a new baseline is read.
+        let topo_plan = plan_gpu_baseline_persistence(&cfg, &runtime, Some(85), Some(true), true)
+            .expect("topology revalidation should update baseline");
+        assert!(matches!(
+            topo_plan,
+            GpuBaselinePersistencePlan::SaveBaseline {
+                clear_stale_calibration: false,
+                baseline_watts: 85,
+                ..
+            }
+        ));
+        apply_gpu_baseline_persistence(&mut cfg, &topo_plan);
+        assert_eq!(cfg.calibration.gpu_base_power_watts, Some(85));
+
+        // Provenance mismatch invalidates saved baseline and clears stale factory_defaults.
+        let mut bios_updated = test_runtime();
+        bios_updated.bios_version = Some("V1.29".into());
+        assert_eq!(saved_gpu_baseline_watts(&cfg, &bios_updated), None);
+        cfg.calibration.factory_defaults.insert(
+            "Quiet".into(),
+            FactoryModeRecord {
+                cpu_pl1_watts: Some(45),
+                cpu_pl2_watts: Some(140),
+                tau_seconds: Some(56),
+                ..Default::default()
+            },
+        );
+        cfg.calibration.factory_static_cpu_pl1_watts = Some(65);
+        cfg.calibration.factory_static_cpu_pl2_watts = Some(140);
+        let mismatch_plan =
+            plan_gpu_baseline_persistence(&cfg, &bios_updated, Some(70), Some(true), false)
+                .expect("provenance mismatch should save fresh baseline and clear stale defaults");
+        assert!(matches!(
+            mismatch_plan,
+            GpuBaselinePersistencePlan::SaveBaseline {
+                clear_stale_calibration: true,
+                baseline_watts: 70,
+                ..
+            }
+        ));
+        apply_gpu_baseline_persistence(&mut cfg, &mismatch_plan);
+        assert!(cfg.calibration.factory_defaults.is_empty());
+        assert_eq!(cfg.calibration.factory_static_cpu_pl1_watts, None);
+        assert_eq!(cfg.calibration.factory_static_cpu_pl2_watts, None);
+        assert_eq!(cfg.calibration.gpu_base_power_watts, Some(70));
+        assert_eq!(
+            cfg.calibration.provenance.bios_version.as_deref(),
+            Some("V1.29")
+        );
+
+        // Non-ERM4 fallback marks unsupported and clears GPU baseline & nominal GPU watts.
+        cfg.calibration.factory_defaults.insert(
+            "Quiet".into(),
+            FactoryModeRecord {
+                cpu_pl1_watts: Some(45),
+                cpu_pl2_watts: Some(140),
+                tau_seconds: Some(56),
+                gpu_nominal_power_watts: Some(70),
+                ..Default::default()
+            },
+        );
+        let unsupported =
+            plan_gpu_baseline_persistence(&cfg, &bios_updated, Some(70), Some(false), false)
+                .expect("MMIO fallback should clear ERM4 GPU baseline metadata");
+        apply_gpu_baseline_persistence(&mut cfg, &unsupported);
+        assert_eq!(cfg.calibration.erm4_gpu_profiles_supported, Some(false));
+        assert_eq!(cfg.calibration.gpu_base_power_watts, None);
+        assert_eq!(
+            cfg.calibration.factory_defaults["Quiet"].gpu_nominal_power_watts,
+            None
+        );
+        assert_eq!(saved_gpu_baseline_watts(&cfg, &bios_updated), None);
+    }
+
+    #[test]
+    fn apply_dtt_apat_resolves_effective_quiet_55_eco_65_50_and_preserves_raw_erm4() {
+        use crate::services::dtt_apat::{DttApatProfile, DttApatTable};
+
+        let mut limits = FactoryLimits {
+            factory_mode_limit_source: Some("ERM4".to_owned()),
+            ..Default::default()
+        };
+        limits.push("Eco", 45, 50, 56, Some(70));
+        limits.push("Quiet", 45, 140, 56, Some(70));
+        limits.push("Balanced", 65, 140, 56, Some(85));
+        limits.push("Performance", 75, 140, 56, Some(100));
+        limits.push("Turbo", 85, 140, 56, Some(115));
+
+        let mut mode_profiles = std::collections::BTreeMap::new();
+        for (mode, suffix, pl1_max) in [
+            ("Quiet", "QIT", 55),
+            ("Balanced", "BLC", 65),
+            ("Performance", "PFM", 75),
+            ("Turbo", "TUB", 85),
+        ] {
+            mode_profiles.insert(
+                mode.to_owned(),
+                DttApatProfile {
+                    profile_name: format!("FTYPE_ARX_B1_{suffix}"),
+                    pl1_min_watts: Some(if mode == "Quiet" { 25 } else { 35 }),
+                    pl1_max_watts: Some(pl1_max),
+                    pl2_watts: Some(140),
+                    tau_seconds: Some(56),
+                    tcc_offset_celsius: Some(if mode == "Turbo" || mode == "Performance" {
+                        0
+                    } else {
+                        8
+                    }),
+                },
+            );
+        }
+        let apat = DttApatTable {
+            prefix: "FTYPE_ARX_B1".to_owned(),
+            mode_profiles,
+            default_profile: Some(DttApatProfile {
+                profile_name: "FTYPE_ARX_B1_Default".to_owned(),
+                pl1_min_watts: Some(35),
+                pl1_max_watts: Some(65),
+                pl2_watts: Some(140),
+                tau_seconds: Some(56),
+                tcc_offset_celsius: Some(8),
+            }),
+        };
+
+        limits.apply_dtt_apat(&apat, Some(105));
+        assert_eq!(
+            limits.factory_mode_limit_source.as_deref(),
+            Some("ERM4 + DTT APAT")
+        );
+        assert!(is_erm4_source(limits.factory_mode_limit_source.as_deref()));
+
+        let by_mode = |name: &str| {
+            limits
+                .factory_mode_limits
+                .iter()
+                .find(|m| m.mode == name)
+                .unwrap()
+        };
+        // Quiet: effective 55 / 140, raw ERM4 45 / 140, TCC offset 8 -> PROCHOT 97 °C.
+        let quiet = by_mode("Quiet");
+        assert_eq!(
+            (quiet.pl1_watts, quiet.pl2_watts, quiet.gpu_watts),
+            (Some(55), Some(140), Some(70))
+        );
+        assert_eq!(
+            (quiet.raw_pl1_watts, quiet.raw_pl2_watts),
+            (Some(45), Some(140))
+        );
+        assert_eq!(
+            (quiet.tcc_offset_celsius, quiet.prochot_celsius),
+            (Some(8), Some(97))
+        );
+        assert_eq!(
+            quiet.policy_source.as_deref(),
+            Some("DTT APAT (FTYPE_ARX_B1_QIT)")
+        );
+
+        // Eco: no dedicated APAT entry, so generic Default must NOT overwrite ERM4 45 / 50.
+        let eco = by_mode("Eco");
+        assert_eq!(
+            (eco.pl1_watts, eco.pl2_watts, eco.gpu_watts),
+            (Some(45), Some(50), Some(70))
+        );
+        assert_eq!((eco.raw_pl1_watts, eco.raw_pl2_watts), (None, None));
+        assert_eq!(eco.policy_source, None);
+        assert_eq!(limits.factory_prochot_celsius("Eco", 105), None);
+
+        // Balanced: TCC offset 8 -> 97 °C; Performance/Turbo: TCC offset 0 -> 105 °C.
+        assert_eq!(limits.factory_prochot_celsius("Balanced", 105), Some(97));
+        assert_eq!(limits.factory_prochot_celsius("Performance", 105), Some(105));
+        let turbo = by_mode("Turbo");
+        assert_eq!(
+            (
+                turbo.pl1_watts,
+                turbo.pl2_watts,
+                turbo.gpu_watts,
+                turbo.prochot_celsius
+            ),
+            (Some(85), Some(140), Some(115), Some(105))
+        );
+    }
+
+    #[test]
+    fn non_erm4_and_partial_apat_preserve_fallback_values_across_tj_max() {
+        use crate::services::dtt_apat::{DttApatProfile, DttApatTable};
+
+        // Non-ERM4 (MMIO fallback) ignores APAT overlays completely.
+        let mut mmio = FactoryLimits {
+            factory_mode_limit_source: Some("MMIO".to_owned()),
+            ..Default::default()
+        };
+        mmio.push("Balanced", 65, 115, 28, Some(80));
+        let mut mode_profiles = std::collections::BTreeMap::new();
+        mode_profiles.insert(
+            "Balanced".to_owned(),
+            DttApatProfile {
+                profile_name: "SYN_B1_BLC".to_owned(),
+                pl1_max_watts: Some(50),
+                tau_seconds: Some(56),
+                tcc_offset_celsius: Some(10),
+                ..Default::default()
+            },
+        );
+        let apat = DttApatTable {
+            prefix: "SYN_B1".to_owned(),
+            mode_profiles,
+            default_profile: None,
+        };
+        mmio.apply_dtt_apat(&apat, Some(100));
+        assert_eq!(mmio.factory_mode_limit_source.as_deref(), Some("MMIO"));
+        assert_eq!(mmio.factory_mode_limits[0].pl1_watts, Some(65));
+        assert_eq!(mmio.factory_mode_limits[0].prochot_celsius, None);
+
+        // Partial APAT on ERM4 overlays only supplied fields and derives PROCHOT from live Tj-Max (100 °C).
+        let mut erm4 = FactoryLimits {
+            factory_mode_limit_source: Some("ERM4".to_owned()),
+            ..Default::default()
+        };
+        erm4.push("Balanced", 65, 115, 28, Some(80));
+        erm4.apply_dtt_apat(&apat, Some(100));
+        assert_eq!(erm4.factory_mode_limit_source.as_deref(), Some("ERM4 + DTT APAT"));
+        assert_eq!(erm4.factory_mode_limits[0].raw_pl1_watts, Some(65));
+        assert_eq!(erm4.factory_mode_limits[0].pl1_watts, Some(50));
+        assert_eq!(erm4.factory_mode_limits[0].pl2_watts, Some(115));
+        assert_eq!(erm4.factory_mode_limits[0].gpu_watts, Some(80));
+        assert_eq!(erm4.factory_prochot_celsius("Balanced", 100), Some(90));
+        // Invalid TCC offset >= Tj-Max never emits a non-positive activation threshold.
+        assert_eq!(erm4.factory_prochot_celsius("Balanced", 5), None);
     }
 }

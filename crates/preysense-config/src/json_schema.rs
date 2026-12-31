@@ -859,6 +859,11 @@ fn build_mode_tuning_profile_schema() -> Value {
         "TauSeconds".to_owned(),
         sparse_override_int(0, i64::from(MAX_TAU_SECONDS)),
     );
+    props.insert("ApplyCpuThermalLimit".to_owned(), bool_schema(Some(false)));
+    props.insert(
+        "CpuThermalLimitCelsius".to_owned(),
+        sparse_override_int(50, 125),
+    );
     props.insert("ApplyCpuBoost".to_owned(), bool_schema(Some(false)));
     props.insert("CpuBoostMode".to_owned(), sparse_override_int(0, 6));
     props.insert("LegacyCpuBoost".to_owned(), nullable_bool());
@@ -1296,6 +1301,14 @@ fn build_game_profile_schema() -> Value {
     props.insert(
         "TauSeconds".to_owned(),
         nullable_int_range(0, i64::from(MAX_TAU_SECONDS)),
+    );
+    props.insert(
+        "ApplyCpuThermalLimit".to_owned(),
+        bool_schema(Some(false)),
+    );
+    props.insert(
+        "CpuThermalLimitCelsius".to_owned(),
+        nullable_int_range(50, 125),
     );
     props.insert("ApplyGpuLimits".to_owned(), bool_schema(Some(false)));
     props.insert("GpuPowerCapWatts".to_owned(), nullable_int_range(5, 999));
@@ -2660,6 +2673,20 @@ fn validate_mode_tuning(obj: &Map<String, Value>, path: &str, errors: &mut Vec<S
     );
     check_opt_bool(
         obj,
+        "ApplyCpuThermalLimit",
+        &format!("{path}.ApplyCpuThermalLimit"),
+        errors,
+    );
+    check_sparse_override_int(
+        obj,
+        "CpuThermalLimitCelsius",
+        50,
+        125,
+        &format!("{path}.CpuThermalLimitCelsius"),
+        errors,
+    );
+    check_opt_bool(
+        obj,
         "ApplyCpuBoost",
         &format!("{path}.ApplyCpuBoost"),
         errors,
@@ -3565,6 +3592,7 @@ fn validate_game_profile(obj: &Map<String, Value>, path: &str, errors: &mut Vec<
         "ApplyWindowsPowerMode",
         "ApplyFanOverride",
         "ApplyCpuLimits",
+        "ApplyCpuThermalLimit",
         "ApplyGpuLimits",
         "ApplyCpuBoost",
         "ApplyCpuProcessorPolicy",
@@ -3608,6 +3636,14 @@ fn validate_game_profile(obj: &Map<String, Value>, path: &str, errors: &mut Vec<
         0,
         i64::from(MAX_TAU_SECONDS),
         &format!("{path}.TauSeconds"),
+        errors,
+    );
+    check_opt_nullable_int_range(
+        obj,
+        "CpuThermalLimitCelsius",
+        50,
+        125,
+        &format!("{path}.CpuThermalLimitCelsius"),
         errors,
     );
     check_opt_nullable_int_range(

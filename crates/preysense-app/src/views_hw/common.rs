@@ -190,6 +190,8 @@ pub enum HwViewAction {
         pl1_watts: Option<i32>,
         pl2_watts: Option<i32>,
         tau_seconds: Option<u32>,
+        apply_cpu_thermal_limit: bool,
+        cpu_thermal_limit_celsius: Option<i32>,
         apply_cpu_processor_policy: bool,
         p_core_max_mhz: Option<u32>,
         e_core_max_mhz: Option<u32>,
