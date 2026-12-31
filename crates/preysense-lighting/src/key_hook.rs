@@ -254,6 +254,13 @@ impl KeyPressDecoder {
     }
 }
 
+#[derive(Clone, Copy)]
+enum KeySource {
+    RawInput,
+    Hook,
+    ConsumedHook,
+}
+
 /// Shared bounded feed allowing an existing host Raw Input / global keyboard hook
 /// to supply scan codes to reactive lighting without installing a duplicate
 /// `WH_KEYBOARD_LL` hook.
@@ -361,11 +368,22 @@ impl SharedKeyPressFeed {
         if injected || !self.is_active() {
             return false;
         }
-        self.publish(false, scan_code, extended, vk_code, is_up)
+        self.publish(KeySource::Hook, scan_code, extended, vk_code, is_up)
     }
 
-    /// Prefer the registered Raw Input sink in every focus state. The hook is
-    /// the fallback when registration fails, never a second copy of a key.
+    /// The host swallowed this physical transition before Windows could deliver WM_INPUT.
+    pub fn push_consumed_hook_key(
+        &self,
+        scan_code: u32,
+        extended: bool,
+        vk_code: u32,
+        is_up: bool,
+    ) -> bool {
+        self.is_active()
+            && self.publish(KeySource::ConsumedHook, scan_code, extended, vk_code, is_up)
+    }
+
+    /// Prefer Raw Input for all keys passed through by the hook, regardless of focus.
     pub fn set_raw_input_registered(&self, registered: bool) {
         self.raw_input.store(registered, Ordering::Release);
         self.reset_held_keys();
@@ -376,14 +394,23 @@ impl SharedKeyPressFeed {
     }
 
     pub fn push_raw_key(&self, scan_code: u32, extended: bool, vk_code: u32, is_up: bool) -> bool {
-        self.publish(true, scan_code, extended, vk_code, is_up)
+        self.publish(KeySource::RawInput, scan_code, extended, vk_code, is_up)
     }
 
-    fn publish(&self, raw: bool, scan: u32, extended: bool, vk_code: u32, is_up: bool) -> bool {
-        if !self.has_consumer()
-            || scan == ALTGR_FAKE_CTRL_SCAN_CODE
-            || self.raw_input.load(Ordering::Acquire) != raw
-        {
+    fn publish(
+        &self,
+        source: KeySource,
+        scan: u32,
+        extended: bool,
+        vk_code: u32,
+        is_up: bool,
+    ) -> bool {
+        let accepts = || match source {
+            KeySource::RawInput => self.raw_input.load(Ordering::Acquire),
+            KeySource::Hook => !self.raw_input.load(Ordering::Acquire),
+            KeySource::ConsumedHook => true,
+        };
+        if !self.has_consumer() || scan == ALTGR_FAKE_CTRL_SCAN_CODE || !accepts() {
             return false;
         }
         // The UI and hook threads may briefly overlap at registration or
@@ -392,7 +419,7 @@ impl SharedKeyPressFeed {
             self.ring.reset_before_next.store(true, Ordering::Release);
             return false;
         }
-        let pushed = self.raw_input.load(Ordering::Acquire) == raw
+        let pushed = accepts()
             && self.ring.try_push(KeyHookEvent {
                 scan_code: (scan & 0xFFFF) as u16,
                 vk_code,

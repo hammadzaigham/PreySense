@@ -784,6 +784,25 @@ impl HookSharedState {
         post_tray_wake(self.wake_hwnd.load(Ordering::Acquire));
     }
 
+    fn process_key_with_lighting(
+        &self,
+        feed: &SharedKeyPressFeed,
+        vk: u32,
+        scan: u32,
+        flags: u32,
+        down: bool,
+    ) -> bool {
+        let consumed = self.process_key(vk, scan, flags, down);
+        let extended = flags & KBD_FLAG_EXTENDED != 0;
+        // process_key rejects injected events. Consumed shortcuts have no Raw Input copy.
+        if consumed {
+            feed.push_consumed_hook_key(scan, extended, vk, !down);
+        } else {
+            feed.push_hook_key(scan, extended, vk, !down, flags & KBD_FLAG_INJECTED != 0);
+        }
+        consumed
+    }
+
     fn process_key(&self, vk: u32, scan: u32, flags: u32, down: bool) -> bool {
         if (flags & KBD_FLAG_INJECTED) != 0 {
             return false;
@@ -923,13 +942,12 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
                 // SAFETY: `lparam` points to a valid `KBDLLHOOKSTRUCT` when `code >= 0`.
                 let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
                 let extended = (kb.flags.0 & LLKHF_EXTENDED.0) != 0;
-                let consumed = state.process_key(kb.vkCode, kb.scanCode, kb.flags.0, is_down);
-                shared_key_press_feed().push_hook_key(
-                    kb.scanCode,
-                    extended,
+                let consumed = state.process_key_with_lighting(
+                    shared_key_press_feed(),
                     kb.vkCode,
-                    is_up,
-                    kb.flags.0 & KBD_FLAG_INJECTED != 0,
+                    kb.scanCode,
+                    kb.flags.0,
+                    is_down,
                 );
                 if state.track_idle.load(Ordering::Acquire)
                     && let Some(wake) = state.backlight.get()
@@ -2181,6 +2199,101 @@ mod tests {
         assert_eq!(taskbar_events(&host), 1);
         assert_eq!(host.is_tray_icon_active(), shell_available);
         drop(host);
+    }
+
+    #[test]
+    fn predator_chord_lights_both_cells_in_reactive_frame() {
+        use preysense_lighting::{
+            EffectRegistry, KeyMap, PreySenseKeyPressSource, UnifiedLightingEngine,
+        };
+
+        let (tx, _rx) = mpsc::sync_channel(4);
+        let hook =
+            HookSharedState::new_with_deduplicator(tx, PredatorShortcutBindings::default(), None);
+        let feed = Arc::new(SharedKeyPressFeed::new());
+        feed.set_active(true);
+        feed.set_raw_input_registered(true);
+        let mut engine = UnifiedLightingEngine::new();
+        engine.set_key_source_factory(PreySenseKeyPressSource::lazy_factory(Some(Arc::clone(
+            &feed,
+        ))));
+        engine.set_effect(EffectRegistry::create("reactive").unwrap());
+        engine.settings_mut().auto_color = true;
+        engine.start();
+        engine.step_once(0.01);
+        let cells = ["Predator", "G"].map(|label| KeyMap::find(label).unwrap().cell);
+        let resting = cells.map(|cell| engine.latest_frame().get(cell));
+        for down in [true, false] {
+            hook.process_key_with_lighting(&feed, 0xff, 0x75, KBD_FLAG_EXTENDED, down);
+            hook.process_key_with_lighting(&feed, 0x47, 0x22, 0, down);
+        }
+        engine.step_once(0.01);
+        for (cell, before) in cells.into_iter().zip(resting) {
+            assert_ne!(engine.latest_frame().get(cell), before, "cell {cell}");
+        }
+    }
+
+    #[test]
+    fn consumed_predator_shortcuts_reach_typing_effects_once_with_raw_input() {
+        use preysense_lighting::{key_hook::KeyPressDecoder, layouts::KeyMap};
+        let (tx, rx) = mpsc::sync_channel(16);
+        let hook =
+            HookSharedState::new_with_deduplicator(tx, PredatorShortcutBindings::default(), None);
+        let feed = SharedKeyPressFeed::new();
+        feed.set_active(true);
+        feed.set_raw_input_registered(true);
+        feed.begin_consumer();
+        let key =
+            |vk, scan, flags, down| hook.process_key_with_lighting(&feed, vk, scan, flags, down);
+        let mut decoder = KeyPressDecoder::new();
+        let mut cells = Vec::new();
+        let predator = KeyMap::find("Predator").unwrap().cell;
+        assert!(key(0, 0x75, KBD_FLAG_EXTENDED, true));
+        feed.drain_into(&mut decoder, &mut cells);
+        assert_eq!(cells, [predator]);
+        cells.clear();
+        assert!(key(0, 0x75, KBD_FLAG_EXTENDED, false));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            TrayEvent::PredatorChord(HotkeyAction::Dashboard)
+        );
+        for (vk, scan, label, action) in [
+            (b'G', 0x22, "G", HotkeyAction::Games),
+            (b'R', 0x13, "R", HotkeyAction::Overlay),
+            (b'1', 0x02, "1", HotkeyAction::Eco),
+            (b'2', 0x03, "2", HotkeyAction::Quiet),
+            (b'3', 0x04, "3", HotkeyAction::Balanced),
+            (b'4', 0x05, "4", HotkeyAction::Performance),
+            (b'5', 0x06, "5", HotkeyAction::Turbo),
+            (b'X', 0x2d, "X", HotkeyAction::Games),
+        ] {
+            if vk == b'X' {
+                hook.bindings.lock().unwrap().games = vk.into();
+            }
+            assert!(key(0xff, 0x75, KBD_FLAG_EXTENDED, true));
+            for down in [true, true, false] {
+                assert!(key(vk.into(), scan, 0, down));
+            }
+            assert!(key(0xff, 0x75, KBD_FLAG_EXTENDED, false));
+            assert_eq!(rx.try_recv().unwrap(), TrayEvent::PredatorChord(action));
+            assert!(rx.try_recv().is_err());
+            feed.drain_into(&mut decoder, &mut cells);
+            assert_eq!(cells, [predator, KeyMap::find(label).unwrap().cell]);
+            cells.clear();
+        }
+        assert!(!key(
+            0xff,
+            0x75,
+            KBD_FLAG_EXTENDED | KBD_FLAG_INJECTED,
+            true
+        ));
+        assert!(!key(0x47, 0x22, 0, true));
+        assert!(!key(0x47, 0x22, 0, false));
+        feed.drain_into(&mut decoder, &mut cells);
+        assert!(cells.is_empty());
+        assert!(feed.push_raw_key(0x22, false, 0x47, false));
+        feed.drain_into(&mut decoder, &mut cells);
+        assert_eq!(cells, [KeyMap::find("G").unwrap().cell]);
     }
 
     #[test]

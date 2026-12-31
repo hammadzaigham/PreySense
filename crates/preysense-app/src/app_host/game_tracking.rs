@@ -275,12 +275,54 @@ mod tests {
     }
 
     #[test]
+    fn game_mode_toast_follows_activation_edits_and_exit_but_not_same_mode_saves() {
+        let (mut core, dir, event) = fixture(true);
+        let check_toast = |core: &AppRuntimeCore, mode| {
+            assert_eq!(core.state.active_mode, mode);
+            let toast = core.windows.mode_toast.as_ref().expect("mode toast");
+            toast.with_view(|v| {
+                assert!(v.state.visible);
+                assert_eq!(
+                    v.state.label,
+                    mode_toast_label_and_icon(mode, core.locale).0
+                );
+            });
+        };
+        core.handle_foreground_activation(&event);
+        check_toast(&core, PowerMode::Turbo);
+        let mut edit = GameEdit {
+            game_id: "alpha".into(),
+            generation: core.game_session.generation(),
+            tuning: core.current_game_tuning().unwrap(),
+        };
+        edit.tuning.mode = PowerMode::Performance;
+        core.handle_hw_view_action(HwViewAction::ApplyQuickTuningSession(edit.clone()));
+        check_toast(&core, PowerMode::Performance);
+        core.windows
+            .mode_toast
+            .as_ref()
+            .unwrap()
+            .with_view_mut(|v| v.hide());
+        core.handle_hw_view_action(HwViewAction::SaveQuickTuningProfile(edit));
+        core.windows
+            .mode_toast
+            .as_ref()
+            .unwrap()
+            .with_view(|v| assert!(!v.state.visible));
+        core.handle_game_process_exit(event.process_id);
+        check_toast(&core, PowerMode::Balanced);
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn failed_custom_activation_restores_mode_and_cpu_without_claiming_fans() {
         let (mut core, dir, event) = fixture(true);
         let pl1 = core.backend.simulator().unwrap().cpu_pl1_watts;
         core.backend.simulator_mut().unwrap().fail_next_ec_write = true;
         core.handle_foreground_activation(&event);
         assert_eq!(core.game_session.phase(), GameSessionPhase::Idle);
+        assert!(core.windows.mode_toast.is_none());
         assert_eq!(core.state.active_mode, PowerMode::Balanced);
         assert_eq!(core.backend.simulator().unwrap().cpu_pl1_watts, pl1);
         assert_eq!(core.session_applied, Overrides::default());

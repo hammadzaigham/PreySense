@@ -43,6 +43,14 @@ pub(super) struct PendingGamePl1Verify {
 }
 
 impl AppRuntimeCore {
+    // Notify only after the whole game action succeeds. Intermediate mode writes
+    // can be rolled back if a later override fails.
+    pub(super) fn show_game_mode_change(&mut self, previous: PowerMode) {
+        if self.state.active_mode != previous && !self.suspended && !self.shut_down {
+            self.show_mode_toast(self.state.active_mode);
+        }
+    }
+
     pub(super) fn edit_game_tuning(&mut self, edit: GameEdit, save: bool) {
         if !self.game_session.accepts_commands(edit.generation)
             || !self
@@ -58,6 +66,7 @@ impl AppRuntimeCore {
         let Some(previous) = self.current_game_tuning() else {
             return;
         };
+        let previous_mode = self.state.active_mode;
         if !self.apply_session_tuning(edit.tuning, false) {
             self.revert_game_edit(previous);
             return;
@@ -118,6 +127,7 @@ impl AppRuntimeCore {
             self.game_session.mark_temporary_override();
             self.session_edit = Some(edit);
         }
+        self.show_game_mode_change(previous_mode);
         self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
     }
 

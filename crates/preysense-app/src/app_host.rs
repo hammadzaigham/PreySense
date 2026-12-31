@@ -2645,6 +2645,7 @@ impl AppRuntimeCore {
             {
                 return;
             }
+            let previous_mode = self.state.active_mode;
             if self.game_session.is_active() {
                 let prev_pid = self.game_session.process_id();
                 if !same_profile && !self.apply_game_profile_settings(&profile) {
@@ -2755,6 +2756,7 @@ impl AppRuntimeCore {
                     }
                 }
             }
+            self.show_game_mode_change(previous_mode);
             if self
                 .windows
                 .dashboard
@@ -2771,7 +2773,13 @@ impl AppRuntimeCore {
             return;
         }
         self.game_tracking = Default::default();
+        let previous_mode = self.state.active_mode;
+        let was_active =
+            self.game_session.phase() == preysense_core::games::GameSessionPhase::Active;
         if self.restore_active_game_session() {
+            if was_active {
+                self.show_game_mode_change(previous_mode);
+            }
             self.game_restore_failures = 0;
             self.game_restore_at = None;
             if self.store.read(|cfg| cfg.games.profiles.is_empty()) {
@@ -11544,6 +11552,7 @@ impl AppRuntimeCore {
                     {
                         let previous = self.current_game_tuning();
                         let next = GameTuning::read(&profile);
+                        let previous_mode = self.state.active_mode;
                         if self.apply_session_tuning(next, false) {
                             self.game_session
                                 .update_active_profile(&config_profile_to_core(&profile));
@@ -11556,6 +11565,7 @@ impl AppRuntimeCore {
                                 });
                                 win.invalidate();
                             }
+                            self.show_game_mode_change(previous_mode);
                             self.sync_open_window_snapshots(WindowSurfaceId::Dashboard);
                         } else if let Some(prev) = previous {
                             self.revert_game_edit(prev);
