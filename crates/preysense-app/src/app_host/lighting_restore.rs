@@ -23,6 +23,7 @@ const DISCOVERY_LIMIT: Duration = Duration::from_secs(15);
 const BUSY_RECHECK: Duration = Duration::from_millis(250);
 const LOAD_RECHECK: Duration = Duration::from_millis(50);
 const VERIFY_DELAY: Duration = Duration::from_millis(500);
+const TIMEOUT_UNACKNOWLEDGED: &str = "Keyboard backlight timeout was not acknowledged";
 const RESUME_DELAYS: [Duration; 3] = [
     ModeKeyLighting::EC_MODE_TRANSITION_DELAY,
     Duration::from_millis(1500),
@@ -60,6 +61,15 @@ pub(super) struct LightingRestoreState {
     deferred_since: Option<Instant>,
 }
 
+impl LightingRestoreState {
+    // A command can finish between polling for errors and observing an idle worker.
+    fn take_restore_error(&mut self, host: &LightingHost) -> Option<String> {
+        host.take_error()
+            .filter(|error| !error.starts_with(TIMEOUT_UNACKNOWLEDGED))
+            .or(self.host_error.take())
+    }
+}
+
 #[derive(Debug, Default)]
 enum Phase {
     #[default]
@@ -70,6 +80,10 @@ enum Phase {
         retry_at: Instant,
         revision: u64,
         edits: u64,
+    },
+    CheckingStartup {
+        due: Instant,
+        until: Instant,
     },
     Recovering {
         attempt: usize,
@@ -114,6 +128,8 @@ enum RestoreScope {
     All,
     /// Follow-mode devices plus the hotkey and synced profiles firmware may overwrite.
     ModeTransition,
+    /// The delayed repaint can also restore four-zone EC hardware profiles.
+    ModeSettled,
     /// Only devices that show the shared mode palette and brightness.
     ModePalette,
 }
@@ -142,8 +158,9 @@ impl AppRuntimeCore {
             return;
         }
         if !self.lighting_restore.restored_once {
+            // Discovery may finish during the EC flash. Keep the post-write deadline
+            // even when the initial restore has not yet submitted its first frame.
             self.mode_lighting_seen = mode;
-            return;
         }
         if self.lighting_restore.startup_edits != Some(self.lighting_restore.user_edits) {
             return;
@@ -154,7 +171,7 @@ impl AppRuntimeCore {
                 self.mode_lighting_seen = Some(m);
             }
             if mode_changed {
-                self.reapply_saved_mode_lighting(true);
+                self.repaint_mode_lighting(RestoreScope::ModeTransition);
             }
             let at = now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY;
             self.mode_lighting_restore_at = Some(at);
@@ -206,11 +223,9 @@ impl AppRuntimeCore {
     }
 
     pub(super) fn log_lighting_host_error(&self, error: &str) {
-        if error.starts_with("Keyboard backlight timeout was not acknowledged") {
+        if error.starts_with(TIMEOUT_UNACKNOWLEDGED) {
             if self.log.logger().is_debug_enabled() {
-                self.log
-                    .logger()
-                    .debug(&format!("Lighting host: {error}"));
+                self.log.logger().debug(&format!("Lighting host: {error}"));
             }
             return;
         }
@@ -219,13 +234,13 @@ impl AppRuntimeCore {
             .warn(&format!("Lighting host error: {error}"));
     }
 
-    /// Records a `LightingHost` error so resume verification can retry.
+    /// Records a `LightingHost` error so startup or resume verification can retry.
     pub(super) fn observe_lighting_host_error(&mut self, error: &str) {
         if matches!(self.lighting_restore.phase, Phase::Idle) {
             return;
         }
         // Many models have no EC backlight report; that alone is not a failed restore.
-        if error.starts_with("Keyboard backlight timeout was not acknowledged") {
+        if error.starts_with(TIMEOUT_UNACKNOWLEDGED) {
             return;
         }
         self.lighting_restore.host_error = Some(error.to_owned());
@@ -249,7 +264,7 @@ impl AppRuntimeCore {
         let phase = match &self.lighting_restore.phase {
             Phase::Idle => None,
             Phase::Discovering { retry_at, .. } => Some(*retry_at),
-            Phase::Recovering { due, .. } => Some(*due),
+            Phase::CheckingStartup { due, .. } | Phase::Recovering { due, .. } => Some(*due),
         };
         let deferred = self.lighting_restore.deferred_since.map(|since| {
             if self.tray_hwnd_raw == 0 {
@@ -343,6 +358,36 @@ impl AppRuntimeCore {
                 }
                 self.run_lighting_restore(resume, &devices, now);
             }
+            Phase::CheckingStartup { due, until } => {
+                // Any delayed mode repaint already includes this keyboard.
+                if self.mode_lighting_restore_at.is_some()
+                    || self.lighting_restore.startup_edits != Some(self.lighting_restore.user_edits)
+                {
+                    return;
+                }
+                if now < due {
+                    self.lighting_restore.phase = Phase::CheckingStartup { due, until };
+                    return;
+                }
+                let Some(host) = self.lighting_host.as_ref() else {
+                    return;
+                };
+                if host.restore_work_pending() {
+                    if now < until {
+                        self.lighting_restore.phase = Phase::CheckingStartup {
+                            due: now + BUSY_RECHECK,
+                            until,
+                        };
+                    }
+                    return;
+                }
+                if self.lighting_restore.take_restore_error(host).is_some()
+                    && let Some(devices) = host.discovered_devices()
+                    && matches!(devices.as_slice(), [kb] if four_zone_ec_keyboard(kb))
+                {
+                    self.restore_lighting_devices(&devices, RestoreScope::ModeSettled);
+                }
+            }
             Phase::Recovering {
                 attempt,
                 due,
@@ -396,8 +441,7 @@ impl AppRuntimeCore {
                     );
                     return;
                 }
-                // The worker may have finished after the initial error check above.
-                let mut error = host.take_error().or(self.lighting_restore.host_error.take());
+                let mut error = self.lighting_restore.take_restore_error(host);
                 if error.is_none() && continuous && !host.is_continuous_effect_active() {
                     error = Some("software lighting effect is not running".to_owned());
                 }
@@ -507,6 +551,11 @@ impl AppRuntimeCore {
         self.lighting_restore.replay_after_load = false;
         self.lighting_restore.deferred.clear();
         self.lighting_restore.deferred_since = None;
+        // If discovery took longer than the flash, this full restore is the repaint.
+        if self.mode_lighting_restore_at.is_some_and(|at| now >= at) {
+            self.mode_lighting_restore_at = None;
+            self.lighting_restore.startup_repaint = None;
+        }
         let continuous = self.restore_lighting_devices(devices, RestoreScope::All);
         let mode = self.state.active_mode;
         self.mode_lighting_seen = Some(mode);
@@ -522,10 +571,18 @@ impl AppRuntimeCore {
                 continuous,
             };
         } else {
+            // With only the WMI keyboard present a write error is attributable to
+            // that keyboard. Check once, without replaying a successful profile.
+            if !continuous && matches!(devices, [kb] if four_zone_ec_keyboard(kb)) {
+                self.lighting_restore.phase = Phase::CheckingStartup {
+                    due: now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY,
+                    until: now + DISCOVERY_LIMIT,
+                };
+            }
             if self.log.logger().is_debug_enabled() {
                 self.log
                     .logger()
-                    .debug("ApplyStartupLighting: applied once from JSON.");
+                    .debug("ApplyStartupLighting: submitted saved profiles.");
             }
         }
     }
@@ -697,20 +754,34 @@ impl AppRuntimeCore {
             return;
         }
         let devices = host.discovered_devices().unwrap_or_default();
+        if devices.is_empty() && matches!(self.lighting_restore.phase, Phase::Discovering { .. }) {
+            return;
+        }
         self.lighting_restore.adopted_legacy = true;
         self.adopt_legacy_lighting(&devices);
     }
 
     /// Repaints follow-mode lighting after a mode transition or palette edit.
     pub(super) fn reapply_saved_mode_lighting(&mut self, transition: bool) {
+        self.repaint_mode_lighting(if transition {
+            RestoreScope::ModeSettled
+        } else {
+            RestoreScope::ModePalette
+        });
+    }
+
+    fn repaint_mode_lighting(&mut self, scope: RestoreScope) {
+        let transition = scope != RestoreScope::ModePalette;
         if transition {
             if let Some((_, edits)) = self.lighting_restore.startup_repaint.take()
                 && edits != self.lighting_restore.user_edits
             {
                 return;
             }
-            if !matches!(self.lighting_restore.phase, Phase::Idle) {
-                return;
+            match self.lighting_restore.phase {
+                Phase::CheckingStartup { .. } => self.lighting_restore.phase = Phase::Idle,
+                Phase::Idle => {}
+                _ => return,
             }
         } else {
             self.note_user_lighting_edit();
@@ -737,11 +808,6 @@ impl AppRuntimeCore {
         }
         let devices = self.discovered_lighting();
         if !devices.is_empty() && (self.lighting_restore.restored_once || !transition) {
-            let scope = if transition {
-                RestoreScope::ModeTransition
-            } else {
-                RestoreScope::ModePalette
-            };
             let _ = self.restore_lighting_devices(&devices, scope);
             return;
         }
@@ -1489,6 +1555,10 @@ struct RestorePlan {
     continuous: bool,
 }
 
+fn four_zone_ec_keyboard(info: &LightingDeviceInfo) -> bool {
+    info.id == "acer-ec-keyboard" && info.leds.len() == 4
+}
+
 fn plan_restore(
     lighting: &LightingSection,
     devices: &[LightingDeviceInfo],
@@ -1510,10 +1580,15 @@ fn plan_restore(
     let keyboard_continuous = keyboard
         .as_ref()
         .is_some_and(|p| p.enabled && keyboard_runs_continuously(lighting, p, keyboard_info));
+    // The mode flash can replace a saved EC keyboard effect even when it doesn't
+    // follow the mode palette. A running software effect already owns its frames.
+    let repaint_ec = scope == RestoreScope::ModeSettled
+        && !keyboard_continuous
+        && keyboard_info.is_some_and(four_zone_ec_keyboard);
 
     let mut keyboard_commands = Vec::new();
     if let (Some(info), Some(profile)) = (keyboard_info, keyboard.as_ref())
-        && (scope == RestoreScope::All || (profile.enabled && keyboard_mode))
+        && (scope == RestoreScope::All || (profile.enabled && (keyboard_mode || repaint_ec)))
         && (keyboard_continuous || restore_supported(info, profile))
     {
         keyboard_commands = plan_keyboard(lighting, info, profile, mode, animation);
@@ -1538,7 +1613,9 @@ fn plan_restore(
         let include = match scope {
             RestoreScope::All => true,
             RestoreScope::ModePalette => follows,
-            RestoreScope::ModeTransition => follows || synced || info.is_mode_key(),
+            RestoreScope::ModeTransition | RestoreScope::ModeSettled => {
+                follows || synced || info.is_mode_key()
+            }
         };
         if !include || !restore_supported(info, &profile) {
             continue;
@@ -2464,6 +2541,7 @@ mod tests {
         status_reads: AtomicUsize,
         discover_calls: AtomicUsize,
         discover_empty_remaining: AtomicUsize,
+        ec_keyboard_only: AtomicBool,
     }
 
     impl LightingBackend for Recorder {
@@ -2501,6 +2579,11 @@ mod tests {
                     .store(remaining - 1, Ordering::Release);
                 return Ok(Vec::new());
             }
+            if self.ec_keyboard_only.load(Ordering::Acquire) {
+                let mut kb = device("acer-ec-keyboard", "Keyboard", "Keyboard (4 zones)", 4);
+                kb.modes = preysense_lighting::transports::build_ec_modes(true, 4);
+                return Ok(vec![kb]);
+            }
             Ok(devices())
         }
     }
@@ -2511,7 +2594,8 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("timeout:{brightness}"));
-            true
+            // The PHN16-71 report has RGB over WMI but no EC HID timeout report.
+            !self.ec_keyboard_only.load(Ordering::Acquire)
         }
         fn try_get(&self) -> Option<EcBacklightStatus> {
             self.status_reads.fetch_add(1, Ordering::AcqRel);
@@ -3204,6 +3288,117 @@ mod tests {
             let resolved = legacy_keyboard(&kb, Some(&kb_info), None)
                 .unwrap_or_else(|| panic!("{tag} must resolve on Acer HID"));
             assert_eq!(resolved.mode, expected_mode, "{tag} -> {expected_mode}");
+        }
+    }
+
+    #[test]
+    fn settled_mode_repaint_respects_keyboard_transport_and_effect_ownership() {
+        let mut lighting = LightingSection::default();
+        let mut profile = DeviceLightingConfig {
+            mode: -1,
+            individual_colors: true,
+            led_colors: (0..4).map(|i| (i, format!("#11223{i}"))).collect(),
+            ..Default::default()
+        };
+        let plan = |lighting: &LightingSection, id: &str, count, scope| {
+            plan_restore(
+                lighting,
+                &[device(id, "Keyboard", "Keyboard", count)],
+                1,
+                scope,
+                AnimationLookup::Missing,
+            )
+            .commands
+        };
+        let ec = "acer-ec-keyboard";
+        let settled = RestoreScope::ModeSettled;
+        lighting.devices.insert("keyboard".into(), profile.clone());
+        let commands = plan(&lighting, ec, 4, settled);
+        assert_eq!(
+            applied(&commands, ec).unwrap().led_colors,
+            profile.led_colors
+        );
+        assert!(plan(&lighting, ec, 4, RestoreScope::ModePalette).is_empty());
+        assert!(plan(&lighting, ec, 4, RestoreScope::ModeTransition).is_empty());
+        assert!(plan(&lighting, ec, 3, settled).is_empty());
+        assert!(plan(&lighting, "enek-keyboard", 4, settled).is_empty());
+        profile.software_effect_id = Some("rainbow".into());
+        lighting.devices.insert("keyboard".into(), profile);
+        assert!(plan(&lighting, ec, 4, settled).is_empty());
+    }
+
+    #[test]
+    fn startup_retries_only_failed_rgb_writes_without_a_mode_change() {
+        for (failed, edited) in [(true, false), (false, false), (true, true)] {
+            let mut f = Fixture::new("startup_ec_retry");
+            f.rec.ec_keyboard_only.store(true, Ordering::Release);
+            f.rec.fail.store(failed, Ordering::Release);
+            let now = Instant::now();
+            f.core.begin_startup_lighting_restore(now);
+            f.wait_for(now, |c| c.lighting_restore.restored_once);
+            assert!(f.settle().iter().any(|w| w == "acer-ec-keyboard:100"));
+            f.core
+                .sync_startup_mode_lighting(Some(f.core.state.active_mode), false, now);
+            if edited {
+                f.core.note_user_lighting_edit();
+            }
+            f.core.poll_lighting_animation_tick(now);
+            f.core
+                .poll_lighting_restore(now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY);
+            let writes = f.settle();
+            assert_eq!(
+                writes.iter().any(|w| w == "acer-ec-keyboard:100"),
+                failed && !edited,
+                "failed={failed}, edited={edited}, writes={writes:?}"
+            );
+            f.core.poll_lighting_restore(now + DISCOVERY_LIMIT);
+            assert!(f.settle().is_empty());
+        }
+    }
+
+    #[test]
+    fn startup_repaints_four_zone_hardware_after_mode_write_in_either_order() {
+        for session_first in [false, true] {
+            let mut f = Fixture::new("startup_ec");
+            f.rec.ec_keyboard_only.store(true, Ordering::Release);
+            f.edit(|l| {
+                l.devices.insert(
+                    "keyboard".into(),
+                    DeviceLightingConfig {
+                        mode: if session_first { -1 } else { 3 },
+                        brightness: 75,
+                        ..Default::default()
+                    },
+                );
+            });
+            let now = Instant::now();
+            let mode = f.core.state.active_mode;
+            f.core.begin_startup_lighting_restore(now);
+            if session_first {
+                f.core.sync_startup_mode_lighting(Some(mode), true, now);
+            }
+            f.wait_for(now, |c| c.lighting_restore.restored_once);
+            assert!(f.settle().iter().any(|w| w == "acer-ec-keyboard:75"));
+            if !session_first {
+                f.core.sync_startup_mode_lighting(Some(mode), true, now);
+            }
+            let due = now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY;
+            f.core
+                .poll_mode_lighting_restore(due - Duration::from_millis(1));
+            assert!(f.settle().is_empty());
+            f.core.poll_mode_lighting_restore(due);
+            let writes = f.settle();
+            assert_eq!(
+                writes
+                    .iter()
+                    .filter(|w| *w == "acer-ec-keyboard:75")
+                    .count(),
+                1,
+                "session_first={session_first}, writes={writes:?}"
+            );
+            f.core
+                .poll_mode_lighting_restore(due + Duration::from_secs(1));
+            assert!(f.settle().is_empty());
         }
     }
 

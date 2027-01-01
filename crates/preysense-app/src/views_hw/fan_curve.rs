@@ -33,7 +33,8 @@ use preysense_i18n::StringKey;
 use preysense_ui::controls::{
     Button, ButtonVariant, DiscreteHeadroomTable, FanCurveCanvas, FanCurveMode, FanGraphPoint,
     InteractionState, LabeledTabSwitcher, RectangularSwitch, SegmentedTabs, SettingDropdownRow,
-    SettingSliderRow, SettingSwitchRow, WindowFooterSurface, WindowTitleBar,
+    SettingSliderRow, SettingSwitchRow, Tooltip, TooltipMotionState, WindowFooterSurface,
+    WindowTitleBar,
 };
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::motion::{MotionEngine, animations_allowed_for};
@@ -62,6 +63,8 @@ const NODE_FAN_MODE_TABS: u64 = 0x3242;
 const NODE_FAN_SENSOR_TABS: u64 = 0x3243;
 const NODE_FAN_METHOD_SW: u64 = 0x3245;
 const NODE_FAN_COOLBOOST_SW: u64 = 0x3246;
+const NODE_CURVE_RESET: u64 = 0x3247;
+const NODE_CURVE_RESET_TIP: u64 = 0x3248;
 const NODE_FAN_HANDLE_CPU_BASE: u64 = 0x3300;
 const NODE_FAN_HANDLE_GPU_BASE: u64 = 0x3400;
 
@@ -654,6 +657,7 @@ enum FanHit {
     Item(usize),
     Mode(FanControlMode),
     Sensor(FanSensorTab),
+    ResetCurves,
     Graph,
     Advanced,
     Settings,
@@ -684,6 +688,7 @@ struct FanLayout {
     modes: DipRect,
     editor: DipRect,
     sensors: DipRect,
+    reset_curves: DipRect,
     graph: DipRect,
     advanced: DipRect,
     settings: DipRect,
@@ -716,17 +721,24 @@ struct FanCurveUndoEntry {
     points: Vec<FanGraphPoint>,
     selected_stage: Option<i32>,
     unsaved_custom_draft: bool,
+    reset: Option<Box<CurveResetUndo>>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
+struct CurveResetUndo {
+    other_points: Vec<FanGraphPoint>,
+    firmware_draft: Option<FactoryFanTable>,
+    firmware_reset_pending: bool,
+}
+
+#[derive(Debug, Clone)]
 struct GraphDrag {
-    start: FanGraphPoint,
+    before: FanCurveUndoEntry,
     graph: DipRect,
     origin: DipPoint,
     last: DipPoint,
     moved: bool,
     snap: bool,
-    undo_pushed: bool,
 }
 
 /// View state for `Fans.Window` (`FanCurveWindow`).
@@ -765,6 +777,7 @@ pub struct FanCurveView {
     pub error_text: Option<String>,
     factory_table: Option<FactoryFanTable>,
     firmware_draft: Option<FactoryFanTable>,
+    firmware_reset_pending: bool,
     factory_tables_by_mode: [Option<FactoryFanTable>; 5],
     factory_capabilities: Option<FanHardwareCapabilities>,
     rom_curve: Option<CompalFanCurve>,
@@ -778,6 +791,8 @@ pub struct FanCurveView {
     last_click: Option<(Instant, DipPoint)>,
     graph_drag: Option<GraphDrag>,
     undo_stack: Vec<FanCurveUndoEntry>,
+    redo_stack: Vec<FanCurveUndoEntry>,
+    reset_tip: TooltipMotionState,
     scroll_y: f32,
     motion: MotionEngine,
     pending_actions: Vec<HwViewAction>,
@@ -870,6 +885,7 @@ impl FanCurveView {
             error_text: None,
             factory_table: None,
             firmware_draft: None,
+            firmware_reset_pending: false,
             factory_tables_by_mode: [None, None, None, None, None],
             factory_capabilities: None,
             rom_curve: None,
@@ -882,6 +898,8 @@ impl FanCurveView {
             last_click: None,
             graph_drag: None,
             undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            reset_tip: TooltipMotionState::new(NODE_CURVE_RESET_TIP),
             scroll_y: 0.0,
             motion: MotionEngine::default(),
             pending_actions: Vec::new(),
@@ -944,6 +962,17 @@ impl FanCurveView {
         }
     }
 
+    // On layouts without a custom ceiling the last row is an editable target.
+    fn sync_editable_limits(&mut self) {
+        let ceilings = self.firmware_draft.as_ref().filter(|table| {
+            self.fan_method == FanControlMethod::NativeEc
+                && table.layout.terminal_permissions.is_terminal_custom_ceiling
+        });
+        for (gpu, canvas) in [(false, &mut self.cpu_canvas), (true, &mut self.gpu_canvas)] {
+            canvas.max_editable_y = Some(ceilings.map_or(canvas.max_rpm, |t| t.max_rpm(gpu)));
+        }
+    }
+
     fn select_fan_method_silent(&mut self, method: FanControlMethod) {
         let supported = match method {
             FanControlMethod::Software => self.supports_software_curve,
@@ -966,11 +995,8 @@ impl FanCurveView {
                 .as_ref()
                 .is_some_and(|t| t.layout.uses_factory_boost())
                 || self.rom_curve.is_some());
-        for (gpu, canvas) in [(false, &mut self.cpu_canvas), (true, &mut self.gpu_canvas)] {
-            canvas.max_editable_y = match (&self.firmware_draft, method) {
-                (Some(table), FanControlMethod::NativeEc) => Some(table.max_rpm(gpu)),
-                _ => Some(canvas.max_rpm),
-            };
+        self.sync_editable_limits();
+        for canvas in [&mut self.cpu_canvas, &mut self.gpu_canvas] {
             canvas.mode = canvas_mode;
             canvas.restrict_below_factory = restrict;
             canvas.end_drag();
@@ -1002,20 +1028,11 @@ impl FanCurveView {
         self.gpu_canvas.factory_points = gpu_points;
         if let Some(max_cpu) = max_cpu_rpm.filter(|&m| m > 0) {
             self.cpu_canvas.max_rpm = max_cpu;
-            let draft_cpu = (self.fan_method == FanControlMethod::NativeEc)
-                .then(|| self.firmware_draft.as_ref().map(|d| d.max_rpm(false)))
-                .flatten()
-                .filter(|&m| m > 0);
-            self.cpu_canvas.max_editable_y = Some(draft_cpu.unwrap_or(max_cpu));
         }
         if let Some(max_gpu) = max_gpu_rpm.filter(|&m| m > 0) {
             self.gpu_canvas.max_rpm = max_gpu;
-            let draft_gpu = (self.fan_method == FanControlMethod::NativeEc)
-                .then(|| self.firmware_draft.as_ref().map(|d| d.max_rpm(true)))
-                .flatten()
-                .filter(|&m| m > 0);
-            self.gpu_canvas.max_editable_y = Some(draft_gpu.unwrap_or(max_gpu));
         }
+        self.sync_editable_limits();
     }
 
     /// Hydrates factory reference curves and reset defaults from a verified `FactoryFanTable`.
@@ -1300,7 +1317,8 @@ impl FanCurveView {
     /// Replace both drafts so no edit can leak across performance modes.
     pub(crate) fn load_profile_points(&mut self, fan: &preysense_config::schema::ModeFanProfile) {
         self.other_curve = None;
-        self.undo_stack.clear();
+        self.clear_curve_history();
+        self.firmware_reset_pending = false;
         self.firmware_draft = self.firmware_table(fan.native_stages.as_ref());
         if !self.curve_editor_supported() {
             return;
@@ -1381,7 +1399,7 @@ impl FanCurveView {
             std::mem::replace(&mut self.cpu_canvas.points, cpu),
             std::mem::replace(&mut self.gpu_canvas.points, gpu),
         ]);
-        self.undo_stack.clear();
+        self.clear_curve_history();
         self.select_fan_method_silent(method);
         self.pending_actions
             .push(HwViewAction::SelectFanMethod(method));
@@ -1410,30 +1428,119 @@ impl FanCurveView {
             points: active.points.clone(),
             selected_stage: active.selected_stage,
             unsaved_custom_draft: self.unsaved_custom_draft,
+            reset: None,
         }
     }
 
+    fn clear_curve_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
     fn push_curve_undo(&mut self, entry: FanCurveUndoEntry) {
+        self.redo_stack.clear();
         if self.undo_stack.len() >= MAX_CURVE_UNDO_STEPS {
             self.undo_stack.remove(0);
         }
         self.undo_stack.push(entry);
     }
 
-    pub fn undo_last_curve_edit(&mut self) -> bool {
-        let Some(entry) = self.undo_stack.pop() else {
-            return false;
-        };
+    // Exchange snapshots in place so a two-fan reset is one reversible edit.
+    fn swap_curve_edit(&mut self, entry: &mut FanCurveUndoEntry) {
         self.sensor_tab = entry.sensor_tab;
-        self.unsaved_custom_draft = entry.unsaved_custom_draft;
+        std::mem::swap(
+            &mut self.unsaved_custom_draft,
+            &mut entry.unsaved_custom_draft,
+        );
+        if let Some(reset) = &mut entry.reset {
+            let other = match self.sensor_tab {
+                FanSensorTab::Cpu => &mut self.gpu_canvas,
+                FanSensorTab::Gpu => &mut self.cpu_canvas,
+            };
+            std::mem::swap(&mut other.points, &mut reset.other_points);
+            if self.fan_method == FanControlMethod::NativeEc {
+                std::mem::swap(&mut self.firmware_draft, &mut reset.firmware_draft);
+                std::mem::swap(
+                    &mut self.firmware_reset_pending,
+                    &mut reset.firmware_reset_pending,
+                );
+            }
+            self.sync_editable_limits();
+        }
         let active = self.active_canvas_mut();
         active.end_drag();
-        active.points = entry.points;
-        active.selected_stage = entry.selected_stage;
+        std::mem::swap(&mut active.points, &mut entry.points);
+        std::mem::swap(&mut active.selected_stage, &mut entry.selected_stage);
         active.hover_stage = None;
         self.graph_drag = None;
         self.last_click = None;
+    }
+
+    pub fn undo_last_curve_edit(&mut self) -> bool {
+        let Some(mut entry) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.swap_curve_edit(&mut entry);
+        self.redo_stack.push(entry);
         true
+    }
+
+    fn redo_curve_edit(&mut self) -> bool {
+        let Some(mut entry) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.swap_curve_edit(&mut entry);
+        self.undo_stack.push(entry);
+        true
+    }
+
+    pub(super) fn curve_has_focus(&self) -> bool {
+        self.graph_focused
+            && self.graph_editable()
+            && !self.settings_expanded
+            && !self.profile_dropdown.popup_open
+    }
+
+    fn curve_shortcut(&mut self, vk: u16, ctrl: bool, shift: bool, ctx: &HwViewContext) -> bool {
+        if !ctx.can_write_hardware || !self.curve_has_focus() {
+            return false;
+        }
+        let software = self.fan_method == FanControlMethod::Software;
+        if self.pressed == Some(FanHit::Graph)
+            && (vk == 0x1b || vk == 0x08 || (ctrl && vk == 0x5a && !shift))
+        {
+            self.cancel_press();
+            self.last_click = None;
+            return true;
+        }
+        if self.pressed.is_some() {
+            return false;
+        }
+        match (ctrl, shift, vk) {
+            (true, false, 0x5a) => self.undo_last_curve_edit(),
+            (true, true, 0x5a) | (true, false, 0x59) => self.redo_curve_edit(),
+            (false, false, 0x08) if !software => self.undo_last_curve_edit(),
+            (false, false, 0x08 | 0x2e) => self
+                .active_canvas()
+                .selected_stage
+                .is_some_and(|stage| self.remove_point(stage)),
+            (false, false, 0x1b) => self.active_canvas_mut().selected_stage.take().is_some(),
+            (false, false, 0x25 | 0x27) if software => {
+                self.active_canvas_mut().navigate_point(vk == 0x27)
+            }
+            (false, false, 0x26 | 0x28) if software => {
+                let before = self.capture_curve_undo();
+                if !self.active_canvas_mut().nudge_selected(vk == 0x26) {
+                    return false;
+                }
+                if before.points != self.active_canvas().points {
+                    self.push_curve_undo(before);
+                    self.unsaved_custom_draft = true;
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn add_software_point(&mut self, temp_c: i32, rpm: i32) -> bool {
@@ -1467,9 +1574,61 @@ impl FanCurveView {
         true
     }
 
+    fn can_reset_curves(&self, ctx: &HwViewContext) -> bool {
+        self.embedded
+            && ctx.can_write_hardware
+            && self.graph_editable()
+            && match self.fan_method {
+                FanControlMethod::Software => {
+                    self.factory_table.is_some() || self.rom_curve.is_some()
+                }
+                FanControlMethod::NativeEc => self.firmware_draft.is_some(),
+            }
+    }
+
+    // This is a paired graph edit. Keep the other method, response settings and
+    // tuning overrides intact, and let the shared Save button commit the draft.
+    fn reset_curve_draft(&mut self) {
+        self.graph_focused = true;
+        let mut undo = self.capture_curve_undo();
+        let previous_firmware = match self.fan_method {
+            FanControlMethod::Software => None,
+            FanControlMethod::NativeEc => {
+                let Some(factory) = self.firmware_table(None) else {
+                    return;
+                };
+                self.firmware_draft.replace(factory)
+            }
+        };
+        let [cpu, gpu] = match self.fan_method {
+            FanControlMethod::Software => self.software_points(&Default::default()),
+            FanControlMethod::NativeEc => self.firmware_points(),
+        };
+        if cpu == self.cpu_canvas.points
+            && gpu == self.gpu_canvas.points
+            && (previous_firmware.is_none() || previous_firmware == self.firmware_draft)
+        {
+            return;
+        }
+        undo.reset = Some(Box::new(CurveResetUndo {
+            other_points: match self.sensor_tab {
+                FanSensorTab::Cpu => std::mem::take(&mut self.gpu_canvas.points),
+                FanSensorTab::Gpu => std::mem::take(&mut self.cpu_canvas.points),
+            },
+            firmware_draft: previous_firmware,
+            firmware_reset_pending: self.firmware_reset_pending,
+        }));
+        self.push_curve_undo(undo);
+        self.firmware_reset_pending |= self.fan_method == FanControlMethod::NativeEc;
+        self.cpu_canvas.points = cpu;
+        self.gpu_canvas.points = gpu;
+        self.select_fan_method_silent(self.fan_method);
+        self.unsaved_custom_draft = true;
+    }
+
     pub fn click_reset(&mut self) {
         self.unsaved_custom_draft = false;
-        self.undo_stack.clear();
+        self.clear_curve_history();
         self.reset_to_factory_defaults();
         self.pending_actions
             .push(HwViewAction::ResetFanProfile(self.selected_mode));
@@ -1477,7 +1636,7 @@ impl FanCurveView {
 
     pub fn click_save(&mut self) {
         self.unsaved_custom_draft = false;
-        self.undo_stack.clear();
+        self.clear_curve_history();
         let curves = self.supports_software_curve || self.supports_native_ec;
         let collect = |canvas: &FanCurveCanvas| {
             canvas.points.iter()
@@ -1590,7 +1749,7 @@ impl FanCurveView {
 
     const EDITOR_INNER_PAD: f32 = 14.0;
     const SELECTOR_CHART_GAP: f32 = 10.0;
-    const SELECTOR_HEIGHT: f32 = 38.0;
+    const SELECTOR_HEIGHT: f32 = SpacingTokens::COMPACT_SELECTION_HEIGHT;
 
     fn editor_height(&self) -> f32 {
         if !self.curve_editor_supported() && !self.editor_interactive() {
@@ -1769,15 +1928,23 @@ impl FanCurveView {
         if !gear.is_empty() {
             heading.width = (gear.x - 6.0 - heading.x).max(0.0);
         }
-        let (sensors, graph) = if self.curve_editor_supported() {
+        let (sensors, reset_curves, graph) = if self.curve_editor_supported() {
             let inner_pad = Self::EDITOR_INNER_PAD;
             let inner_w = (editor.width - inner_pad * 2.0).max(0.0);
-            let sensors = DipRect::new(
+            let mut sensors = DipRect::new(
                 editor.x + inner_pad,
                 editor.y + inner_pad,
                 inner_w,
                 Self::SELECTOR_HEIGHT,
             );
+            let reset = if self.embedded {
+                let side = sensors.height;
+                let reset = DipRect::new(sensors.right() - side, sensors.y, side, side);
+                sensors.width = (inner_w - side - SpacingTokens::CONTROL_GAP).max(0.0);
+                reset
+            } else {
+                DipRect::ZERO
+            };
             let graph_y = sensors.bottom() + Self::SELECTOR_CHART_GAP;
             let mut graph = DipRect::new(
                 editor.x + inner_pad,
@@ -1797,9 +1964,9 @@ impl FanCurveView {
                     (editor.bottom() - inner_pad - graph.y - advanced_reserve).max(160.0);
                 graph.height = self.graph_height().min(max_graph_h);
             }
-            (sensors, graph)
+            (sensors, reset, graph)
         } else {
-            (DipRect::ZERO, DipRect::ZERO)
+            (DipRect::ZERO, DipRect::ZERO, DipRect::ZERO)
         };
         let advanced = if self.curve_editor_supported() {
             let inner_pad = Self::EDITOR_INNER_PAD;
@@ -1899,6 +2066,7 @@ impl FanCurveView {
             modes,
             editor,
             sensors,
+            reset_curves,
             graph,
             advanced,
             settings,
@@ -2011,6 +2179,9 @@ impl FanCurveView {
         if !ctx.can_write_hardware {
             return None;
         }
+        if l.reset_curves.contains(pt) && self.can_reset_curves(ctx) {
+            return Some(ResetCurves);
+        }
         if !self.embedded
             && !self.profile_dropdown.state.disabled
             && self.profile_dropdown.combo_rect(l.profile).contains(pt)
@@ -2121,6 +2292,7 @@ impl FanCurveView {
                 self.last_click = None;
                 self.sensor_tab = tab;
             }
+            ResetCurves => self.reset_curve_draft(),
             Advanced => self.open_advanced_stage_editor(),
             Settings => {
                 self.settings_expanded = !self.settings_expanded;
@@ -2165,19 +2337,14 @@ impl FanCurveView {
         let prev_hover = self.active_canvas().hover_stage;
         let canvas = self.active_canvas_mut();
         if canvas.begin_drag(graph, pt) {
-            self.graph_drag = canvas
-                .points
-                .iter()
-                .find(|p| Some(p.stage) == canvas.selected_stage)
-                .map(|&start| GraphDrag {
-                    start,
-                    graph,
-                    origin: pt,
-                    last: pt,
-                    moved: false,
-                    snap,
-                    undo_pushed: false,
-                });
+            self.graph_drag = Some(GraphDrag {
+                before: self.capture_curve_undo(),
+                graph,
+                origin: pt,
+                last: pt,
+                moved: false,
+                snap,
+            });
             let (c, motion, base) = match self.sensor_tab {
                 FanSensorTab::Cpu => (&self.cpu_canvas, &mut self.motion, NODE_FAN_HANDLE_CPU_BASE),
                 FanSensorTab::Gpu => (&self.gpu_canvas, &mut self.motion, NODE_FAN_HANDLE_GPU_BASE),
@@ -2226,26 +2393,17 @@ impl FanCurveView {
     }
 
     fn drag_graph(&mut self, pt: DipPoint) -> bool {
-        let (graph, snap, needs_undo) = {
-            let Some(drag) = &mut self.graph_drag else {
-                return false;
-            };
-            drag.last = pt;
-            drag.moved |= (pt.x - drag.origin.x).abs() >= 4.0 || (pt.y - drag.origin.y).abs() >= 4.0;
-            if !drag.moved {
-                return false;
-            }
-            (drag.graph, drag.snap, !drag.undo_pushed)
+        let Some(drag) = &mut self.graph_drag else {
+            return false;
         };
-        let undo = needs_undo.then(|| self.capture_curve_undo());
+        drag.last = pt;
+        drag.moved |= (pt.x - drag.origin.x).abs() >= 4.0 || (pt.y - drag.origin.y).abs() >= 4.0;
+        if !drag.moved {
+            return false;
+        }
+        let (graph, snap) = (drag.graph, drag.snap);
         let moved = self.active_canvas_mut().drag_to(graph, pt, snap).is_some();
         if moved {
-            if let Some(entry) = undo {
-                self.push_curve_undo(entry);
-                if let Some(drag) = &mut self.graph_drag {
-                    drag.undo_pushed = true;
-                }
-            }
             self.unsaved_custom_draft = true;
         }
         moved
@@ -2273,23 +2431,8 @@ impl FanCurveView {
                 slider.cancel_drag();
             }
             Some(FanHit::Graph) => {
-                if let Some(GraphDrag {
-                    start,
-                    undo_pushed,
-                    ..
-                }) = self.graph_drag.take()
-                {
-                    if undo_pushed && let Some(entry) = self.undo_stack.pop() {
-                        self.unsaved_custom_draft = entry.unsaved_custom_draft;
-                    }
-                    if let Some(point) = self
-                        .active_canvas_mut()
-                        .points
-                        .iter_mut()
-                        .find(|p| p.stage == start.stage)
-                    {
-                        *point = start;
-                    }
+                if let Some(mut drag) = self.graph_drag.take() {
+                    self.swap_curve_edit(&mut drag.before);
                 }
                 self.active_canvas_mut().end_drag();
             }
@@ -2424,6 +2567,11 @@ impl FanCurveView {
         ctx: &HwViewContext,
     ) {
         let now = Instant::now();
+        self.reset_tip.set_target(
+            &mut self.motion,
+            (next == Some(FanHit::ResetCurves)).then_some(NODE_CURVE_RESET),
+            now,
+        );
         for hit in [prev, next].into_iter().flatten() {
             let st = |h: Option<FanHit>, dis: bool| InteractionState {
                 hovered: !dis && h == Some(hit),
@@ -2445,6 +2593,17 @@ impl FanCurveView {
                     );
                 }
                 FanHit::Mode(_) | FanHit::Sensor(_) => {}
+                FanHit::ResetCurves => {
+                    let mut button = Button::new("", ButtonVariant::IconOnly);
+                    button.state = st(next, false);
+                    button.animate_interaction(
+                        &mut self.motion,
+                        NODE_CURVE_RESET,
+                        st(prev, false),
+                        &ctx.theme,
+                        now,
+                    );
+                }
                 FanHit::Method(_) => {
                     // The two click targets share a single labeled track.
                     let was_inside = matches!(prev, Some(FanHit::Method(_)));
@@ -2625,7 +2784,7 @@ impl HwViewSurface for FanCurveView {
             return removed;
         }
         self.cancel_press();
-        self.graph_focused = hit == Some(FanHit::Graph);
+        self.graph_focused = matches!(hit, Some(FanHit::Graph | FanHit::Sensor(_)));
         if !self.graph_focused {
             self.last_click = None;
         }
@@ -2664,7 +2823,13 @@ impl HwViewSurface for FanCurveView {
         match self.pressed.take() {
             Some(FanHit::Graph) => {
                 self.active_canvas_mut().end_drag();
-                self.graph_drag = None;
+                if let Some(drag) = self.graph_drag.take() {
+                    if self.active_canvas().points != drag.before.points {
+                        self.push_curve_undo(drag.before);
+                    } else {
+                        self.unsaved_custom_draft = drag.before.unsaved_custom_draft;
+                    }
+                }
             }
             Some(FanHit::Slider(id)) => {
                 if let Some(value) = finish_slider(self.slider_mut(id)) {
@@ -2693,6 +2858,8 @@ impl HwViewSurface for FanCurveView {
     }
 
     fn handle_pointer_leave(&mut self) {
+        self.reset_tip.set_target(&mut self.motion, None, Instant::now());
+        self.motion.cancel_node(NODE_CURVE_RESET);
         self.motion.cancel_node(NODE_FAN_METHOD_SW);
         SegmentedTabs::cancel_segment_interactions(&mut self.motion, NODE_FAN_MODE_TABS, 3);
         SegmentedTabs::cancel_segment_interactions(&mut self.motion, NODE_FAN_SENSOR_TABS, 2);
@@ -2714,31 +2881,12 @@ impl HwViewSurface for FanCurveView {
         if matches!(vk, 0x10 | 0xa0 | 0xa1) {
             return self.change_snap(true, ctx);
         }
-        if vk == 0x08
-            && ctx.can_write_hardware
-            && self.graph_focused
-            && self.graph_editable()
-            && !self.settings_expanded
-            && self.pressed == Some(FanHit::Graph)
-        {
-            self.cancel_press();
-            self.last_click = None;
-            return true;
-        }
-        if !ctx.can_write_hardware || self.pressed.is_some() {
-            return false;
-        }
-        if !self.graph_focused || !self.graph_editable() || self.settings_expanded {
-            return false;
-        }
-        match vk {
-            0x08 => self.undo_last_curve_edit(),
-            0x2e => self
-                .active_canvas()
-                .selected_stage
-                .is_some_and(|stage| self.remove_point(stage)),
-            _ => false,
-        }
+        self.curve_shortcut(
+            vk,
+            super::common::is_ctrl_held(),
+            super::common::is_shift_held(),
+            ctx,
+        )
     }
 
     fn handle_key_up(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
@@ -2754,7 +2902,7 @@ impl HwViewSurface for FanCurveView {
         if self.embedded {
             self.settings_expanded = false;
         }
-        self.hover = None;
+        self.handle_pointer_leave();
         self.graph_focused = false;
         self.last_click = None;
         self.close_profile_popup();
@@ -2943,6 +3091,23 @@ impl HwViewSurface for FanCurveView {
                     None,
                     None,
                     Some(self.sensor_tab == sensor),
+                );
+            }
+            if self.embedded {
+                push_uia_node(
+                    store,
+                    root_id,
+                    &mut children,
+                    1231,
+                    "Fans.ResetCurvesButton",
+                    ctx.tr(StringKey::Reset_Fan_Curves),
+                    UiaControlKind::Button,
+                    body(layout.reset_curves),
+                    self.can_reset_curves(ctx),
+                    None,
+                    None,
+                    None,
+                    None,
                 );
             }
             if self.show_advanced_editor() {
@@ -3350,6 +3515,19 @@ impl HwViewSurface for FanCurveView {
                 &self.motion,
                 NODE_FAN_SENSOR_TABS,
             )?;
+            if self.embedded {
+                let mut reset = Button::new("", ButtonVariant::IconOnly);
+                reset.icon_key = Some("Lucide.RotateCcw");
+                reset.state = state_for(FanHit::ResetCurves, !self.can_reset_curves(ctx));
+                reset.draw_with_motion(
+                    canvas,
+                    l.reset_curves,
+                    theme,
+                    loc,
+                    &self.motion,
+                    NODE_CURVE_RESET,
+                )?;
+            }
             let handle_base = match self.sensor_tab {
                 FanSensorTab::Cpu => NODE_FAN_HANDLE_CPU_BASE,
                 FanSensorTab::Gpu => NODE_FAN_HANDLE_GPU_BASE,
@@ -3397,6 +3575,25 @@ impl HwViewSurface for FanCurveView {
             canvas.pop_opacity_layer();
         }
 
+        let progress = self.reset_tip.progress(&self.motion);
+        if progress > 0.005
+            && self.can_reset_curves(ctx)
+            && viewport.rect.intersect(l.reset_curves).is_some()
+        {
+            let max_width = (viewport.rect.width - 32.0).clamp(180.0, 320.0);
+            let mut tip = Tooltip {
+                text: ctx.tr(StringKey::Reset_Fan_Curves).to_string(),
+                anchor: DipPoint::default(),
+            };
+            let size = tip.measure_size(canvas, max_width, loc)?;
+            tip.anchor = Tooltip::anchor_below_or_above(
+                l.reset_curves,
+                size,
+                viewport.rect,
+                viewport.rect.y + Tooltip::TARGET_GAP,
+            );
+            tip.draw_animated(canvas, max_width, theme, loc, progress)?;
+        }
         canvas.pop_clip();
         let settings_p = self.reveal_for(NODE_FAN_SETTINGS_REVEAL, self.settings_expanded, true);
         let draw_settings_card =
@@ -3836,29 +4033,67 @@ mod tests {
         );
         assert!(view.handle_key_up(0x10, &ctx));
         assert_eq!(view.cpu_canvas.points[0], free);
-        assert!(view.handle_key_down(0x08, &ctx));
+        assert!(view.handle_key_down(0x1b, &ctx));
         view.handle_pointer_up(end, MouseButton::Left, bounds, &ctx);
         assert_eq!(view.cpu_canvas.points[0], original);
         assert_eq!(view.cpu_canvas.selected_stage, Some(0));
-        assert!(!view.handle_key_down(0x1b, &ctx));
-        assert!(!view.handle_key_down(0x27, &ctx));
-        assert!(!view.handle_key_down(0x26, &ctx));
+        assert!(view.handle_key_down(0x1b, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, None);
+        assert!(view.handle_key_down(0x27, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
+        assert!(view.handle_key_down(0x26, &ctx));
+        assert_eq!(view.cpu_canvas.points[0].value, 1300);
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
+        assert_eq!(view.cpu_canvas.points[0], original);
         assert_eq!(view.gpu_canvas.points[0], original);
         assert!(view.handle_key_down(0x2e, &ctx));
         assert_eq!(view.cpu_canvas.points.len(), 1);
         assert_eq!(view.gpu_canvas.points.len(), 2);
         assert_eq!(view.gpu_canvas.points[0], original);
-        // Backspace undoes the most recent edit (restoring the deleted point).
-        assert!(view.handle_key_down(0x08, &ctx));
+        // Ctrl+Z undoes the most recent edit (restoring the deleted point).
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
         assert_eq!(view.cpu_canvas.points.len(), 2);
         assert_eq!(view.cpu_canvas.points[0], original);
         assert_eq!(view.cpu_canvas.selected_stage, Some(0));
-        assert!(!view.handle_key_down(0x08, &ctx));
+        assert!(!view.curve_shortcut(0x5a, true, false, &ctx));
         assert!(view.drain_actions().is_empty());
     }
 
     #[test]
-    fn backspace_undoes_right_click_delete_add_and_drag_across_tabs() {
+    fn software_delete_and_cancel_respect_focus_and_keep_redo_until_an_edit() {
+        let mut ctx = HwViewContext::default();
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        view.fan_mode = FanControlMode::Custom;
+        let point = FanGraphPoint::software(0, 40, 1500);
+        view.cpu_canvas.points = vec![point, FanGraphPoint::software(1, 80, 4000)];
+        view.cpu_canvas.selected_stage = Some(0);
+        assert!(!view.curve_shortcut(0x08, false, false, &ctx));
+        view.graph_focused = true;
+        assert!(view.curve_shortcut(0x08, false, false, &ctx));
+        assert_eq!(view.cpu_canvas.points.len(), 1);
+        ctx.can_write_hardware = false;
+        assert!(!view.curve_shortcut(0x5a, true, false, &ctx));
+        ctx.can_write_hardware = true;
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
+
+        let bounds = DipRect::new(0.0, 0.0, 560.0, 900.0);
+        let plot = view.cpu_canvas.plot_rect(view.layout(bounds).graph);
+        let start = view.cpu_canvas.handle_position(plot, &point);
+        let end = DipPoint::new(start.x + 20.0, start.y - 15.0);
+        assert!(view.handle_pointer_down(start, MouseButton::Left, bounds, &ctx));
+        assert!(view.handle_pointer_move(end, bounds, &ctx));
+        assert!(view.curve_shortcut(0x1b, false, false, &ctx));
+        assert_eq!(view.cpu_canvas.points[0], point);
+        assert!(view.curve_shortcut(0x59, true, false, &ctx));
+        assert_eq!(view.cpu_canvas.points.len(), 1);
+        assert!(view.undo_last_curve_edit());
+        view.load_profile_points(&Default::default());
+        assert!(!view.redo_curve_edit());
+    }
+
+    #[test]
+    fn history_undoes_right_click_delete_add_and_drag_across_tabs() {
         let ctx = HwViewContext::default();
         let mut view = FanCurveView::new();
         view.embedded = true;
@@ -3871,12 +4106,12 @@ mod tests {
         let graph = view.layout(bounds).graph;
         let plot = view.cpu_canvas.plot_rect(graph);
 
-        // Right-click deleting a point focuses the graph so Backspace undoes immediately.
+        // Right-click deleting a point focuses the graph so Ctrl+Z undoes immediately.
         let p0_pos = view.cpu_canvas.handle_position(plot, &p0);
         assert!(view.handle_pointer_down(p0_pos, MouseButton::Right, bounds, &ctx));
         assert_eq!(view.cpu_canvas.points.len(), 1);
         assert!(view.unsaved_custom_draft);
-        assert!(view.handle_key_down(0x08, &ctx));
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
         assert_eq!(view.cpu_canvas.points, vec![p0, p1]);
         assert!(!view.unsaved_custom_draft);
 
@@ -3900,18 +4135,30 @@ mod tests {
         assert!(view.add_software_point(60, 2600));
         assert_eq!(view.gpu_canvas.points.len(), 3);
         view.sensor_tab = FanSensorTab::Cpu;
-        assert!(view.handle_key_down(0x08, &ctx));
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
         assert_eq!(view.sensor_tab, FanSensorTab::Gpu);
         assert_eq!(view.gpu_canvas.points, vec![p0, p1]);
-        assert!(view.handle_key_down(0x08, &ctx));
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
         assert_eq!(view.sensor_tab, FanSensorTab::Cpu);
         assert_eq!(view.cpu_canvas.points, vec![p0, p1]);
-        assert!(!view.handle_key_down(0x08, &ctx));
+        assert!(!view.curve_shortcut(0x5a, true, false, &ctx));
 
-        // Saving clears the undo stack.
+        // Ctrl+Y replays the CPU drag, Ctrl+Shift+Z replays the GPU addition.
+        assert!(view.curve_shortcut(0x59, true, false, &ctx));
+        assert_eq!(view.sensor_tab, FanSensorTab::Cpu);
+        assert_ne!(view.cpu_canvas.points[0], p0);
+        assert!(view.curve_shortcut(0x5a, true, true, &ctx));
+        assert_eq!(view.sensor_tab, FanSensorTab::Gpu);
+        assert_eq!(view.gpu_canvas.points.len(), 3);
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
         assert!(view.remove_point(0));
+        assert!(!view.curve_shortcut(0x59, true, false, &ctx));
+        assert!(view.curve_shortcut(0x5a, true, false, &ctx));
+
+        // Saving clears both history stacks.
         view.click_save();
-        assert!(!view.handle_key_down(0x08, &ctx));
+        assert!(!view.curve_shortcut(0x59, true, false, &ctx));
+        assert!(!view.curve_shortcut(0x5a, true, false, &ctx));
     }
 
     #[test]
@@ -4251,6 +4498,175 @@ mod tests {
     }
 
     #[test]
+    fn embedded_reset_is_one_undoable_fan_edit_until_the_workspace_saves() {
+        use preysense_core::fans::references::FactoryFanReference;
+        let ctx = HwViewContext::default();
+        let mut view = crate::views_hw::TuningWorkspace::new();
+        view.set_motion_allowed(false);
+        view.tuning.set_pl1_manual(Some(85));
+        let table =
+            FactoryFanReference::create_compass_table(PowerMode::Balanced.to_wmi_byte(), None)
+                .unwrap();
+        view.fans
+            .set_factory_table(Some(&table), Some(&FanHardwareCapabilities::phn1671_ec105()));
+        view.fans.fan_mode = FanControlMode::Custom;
+        view.fans.load_profile_points(&Default::default());
+        view.fans.hysteresis_slider.set_value_from_code(4.0);
+        view.fans.response_slider.set_value_from_code(2.0);
+        view.fans.sensor_tab = FanSensorTab::Gpu;
+        let cpu = view.fans.cpu_canvas.points.clone();
+        let gpu = view.fans.gpu_canvas.points.clone();
+        let firmware = view.fans.other_curve.clone();
+        view.fans.cpu_canvas.points[0].value = 3210;
+        view.fans.gpu_canvas.points[0].value = 3160;
+
+        let origin = PxRect::new(0, 0, 1056, 800);
+        let bounds = ctx.client_bounds(origin);
+        let mut store = UiaTreeStore::new(Default::default(), 1);
+        view.register_uia(&mut store, &ctx, origin);
+        store.validate_integrity().unwrap();
+        let reset = view.fans.layout(bounds).reset_curves;
+        assert_eq!(
+            store.hit_test_screen(reset.center_x().into(), reset.center_y().into()),
+            Some(1231)
+        );
+        click(&mut view, bounds, reset);
+        assert_eq!(view.fans.reset_tip.progress(&view.fans.motion), 1.0);
+        assert!(view.drain_actions().is_empty());
+        assert!(view.fans.unsaved_custom_draft);
+        assert_eq!(view.fans.sensor_tab, FanSensorTab::Gpu);
+        assert_eq!(view.fans.cpu_canvas.points, cpu);
+        assert_eq!(view.fans.gpu_canvas.points, gpu);
+        assert_eq!(view.fans.other_curve, firmware);
+        assert_eq!(view.tuning.pl1_row.watts, Some(85));
+        assert!(view.fans.curve_shortcut(0x5a, true, false, &ctx));
+        assert_eq!(view.fans.cpu_canvas.points[0].value, 3210);
+        assert_eq!(view.fans.gpu_canvas.points[0].value, 3160);
+        assert!(!view.fans.unsaved_custom_draft);
+
+        assert!(view.fans.curve_shortcut(0x59, true, false, &ctx));
+        assert_eq!(view.fans.cpu_canvas.points, cpu);
+        assert_eq!(view.fans.gpu_canvas.points, gpu);
+        let save = store.get(1021).unwrap().bounds_screen_px;
+        click(&mut view, bounds, ctx.dpi.px_to_dip_rect(save));
+        assert_eq!(view.fans.reset_tip.progress(&view.fans.motion), 0.0);
+        assert!(matches!(view.drain_actions().as_slice(), [
+            HwViewAction::SaveTuningProfile { pl1_watts: Some(85), .. },
+            HwViewAction::SaveFanProfile {
+                method: FanControlMethod::Software, fan_mode: FanControlMode::Custom,
+                hysteresis_c: 4, response_level: 2, cpu_curve, gpu_curve, ..
+            }
+        ] if cpu_curve[0].1 == cpu[0].value && gpu_curve[0].1 == gpu[0].value));
+    }
+
+    #[test]
+    fn firmware_reset_saves_factory_stages_and_undo_restores_previous_draft() {
+        for profile in preysense_core::fans::FanHardwareProfileRegistry::all_profiles() {
+            if let Some(table) = profile.get_factory_table(PowerMode::Balanced.to_wmi_byte(), 0) {
+                check_firmware_reset(table, profile.capabilities);
+            }
+        }
+    }
+
+    fn check_firmware_reset(table: FactoryFanTable, caps: FanHardwareCapabilities) {
+        let mut view = FanCurveView::new();
+        view.embedded = true;
+        view.fan_mode = FanControlMode::Custom;
+        view.fan_method = FanControlMethod::NativeEc;
+        view.set_factory_table(Some(&table), Some(&caps));
+        view.load_profile_points(&Default::default());
+        if !table.layout.terminal_permissions.is_terminal_custom_ceiling {
+            for canvas in [&view.cpu_canvas, &view.gpu_canvas] {
+                assert_eq!(canvas.max_editable_y, Some(canvas.max_rpm));
+            }
+        }
+        view.cpu_canvas.points[0].value += 1;
+        let saved = view.packed_firmware_draft().unwrap();
+        view.reload_firmware(&preysense_config::schema::ModeFanProfile {
+            native_stages: Some(*saved),
+            ..Default::default()
+        });
+        let previous = view.firmware_draft.clone();
+        let bounds = DipRect::new(0.0, 0.0, 560.0, 900.0);
+        let reset = view.layout(bounds).reset_curves;
+        click(&mut view, bounds, reset);
+        assert_eq!(view.firmware_draft.as_ref(), Some(&table));
+        assert!(view.undo_last_curve_edit());
+        assert_eq!(view.firmware_draft, previous);
+        assert!(view.packed_firmware_draft().is_none());
+        click(&mut view, bounds, reset);
+        view.click_save();
+        let actions = view.drain_actions();
+        let [HwViewAction::SaveFanProfile { native_stages: Some(saved), .. }] = actions.as_slice()
+        else {
+            panic!("missing factory stages")
+        };
+        // Some factory references omit the diagnostic raw_hex string.
+        // Compare the encoded records, including protected fields and ceilings.
+        let encoded = |t: &FactoryFanTable| {
+            preysense_core::fans::NativeFanTableBinaryCodec::encode_stages(
+                &t.stages,
+                t.layout.record_count,
+                t.layout.record_size,
+                t.layout.table_size_bytes(),
+                t.layout.has_filter_flag,
+            )
+        };
+        let reloaded = view.firmware_table(Some(saved)).unwrap();
+        assert_eq!(
+            encoded(&reloaded),
+            encoded(&table),
+            "{}",
+            table.layout.layout_id
+        );
+    }
+
+    #[test]
+    fn embedded_reset_matches_localized_uia_bounds_and_write_access() {
+        use preysense_core::fans::references::FactoryFanReference;
+        use preysense_ui::dpi::DpiScale;
+        let mut view = crate::views_hw::TuningWorkspace::new();
+        let table = FactoryFanReference::get_table(view.selected_mode().to_wmi_byte(), 0).unwrap();
+        view.fans
+            .set_factory_table(Some(&table), Some(&FanHardwareCapabilities::phn16s71_ec108()));
+        for dpi in [96, 120, 144, 168, 192].map(DpiScale::uniform) {
+            let origin = dpi.dip_to_px_rect(DipRect::new(40.0, 32.0, 1056.0, 800.0));
+            for locale in preysense_i18n::Locale::ALL {
+                for (mode, can_write_hardware) in [
+                    (FanControlMode::Auto, true),
+                    (FanControlMode::Max, true),
+                    (FanControlMode::Custom, false),
+                    (FanControlMode::Custom, true),
+                ] {
+                    view.fans.fan_mode = mode;
+                    let ctx = HwViewContext {
+                        dpi,
+                        locale,
+                        can_write_hardware,
+                        ..Default::default()
+                    };
+                    let mut store = UiaTreeStore::new(Default::default(), 1);
+                    view.register_uia(&mut store, &ctx, origin);
+                    let node = store.get(1231).unwrap();
+                    let layout = view.fans.layout(ctx.client_bounds(origin));
+                    let reset = layout.reset_curves;
+                    let pt = DipPoint::new(reset.center_x(), reset.center_y());
+                    let enabled = can_write_hardware && mode == FanControlMode::Custom;
+                    assert_eq!(node.name, ctx.tr(StringKey::Reset_Fan_Curves));
+                    assert_eq!(node.is_enabled, enabled);
+                    assert_eq!(node.bounds_screen_px, dip_rect_to_screen_px(reset, origin, dpi));
+                    let gpu = store.get(1224).unwrap();
+                    assert!(gpu.bounds_screen_px.right < node.bounds_screen_px.left);
+                    assert_eq!(
+                        view.fans.hit(pt, &layout, &ctx),
+                        enabled.then_some(FanHit::ResetCurves)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn embedded_curve_plot_fills_card_width_and_aligns_with_sensor_switch() {
         let mut view = FanCurveView::new();
         view.embedded = true;
@@ -4268,11 +4684,14 @@ mod tests {
                 "CPU/GPU selector and chart container should align horizontally at width {width}"
             );
             assert!(
-                (l.sensors.right() - l.graph.right()).abs() < 0.5,
-                "CPU/GPU selector and chart container right edges should align at width {width}"
+                (l.reset_curves.right() - l.graph.right()).abs() < 0.5,
+                "reset button and chart container right edges should align at width {width}"
             );
+            assert_eq!(l.reset_curves.x - l.sensors.right(), SpacingTokens::CONTROL_GAP);
+            assert_eq!(l.reset_curves.width, l.sensors.height);
+            assert_eq!(l.reset_curves.height, l.sensors.height);
             assert!((l.sensors.x - l.editor.x - 14.0).abs() < 0.5);
-            assert!((l.editor.right() - l.sensors.right() - 14.0).abs() < 0.5);
+            assert!((l.editor.right() - l.reset_curves.right() - 14.0).abs() < 0.5);
             assert!((l.graph.y - l.sensors.bottom() - 10.0).abs() < 0.5);
             assert!(plot.right() <= l.graph.right() - 15.5);
             assert!(l.gear.is_empty());

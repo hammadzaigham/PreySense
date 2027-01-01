@@ -55,9 +55,7 @@ pub use light_bar_artwork::{
 pub use lighting_settings::LightingSettingsView;
 pub use metrics::{MetricsTab, MetricsView, OverlayHudFlags};
 pub use mode_settings::ModeSettingsView;
-pub use native_ec_stage_editor::{
-    NativeEcStageEditorView, NativeStageFirmwareProfile, StageFieldPermissions,
-};
+pub use native_ec_stage_editor::{NativeEcStageEditorView, StageFieldPermissions};
 pub use overlay_settings::{ALL_OVERLAY_THEMES, OverlaySettingsView};
 pub use quick_gaming::{QuickGamingMode, QuickGamingView};
 pub use secondary_device_preview::{
@@ -115,7 +113,7 @@ mod tests {
             },
             SurfaceCheck {
                 view: Box::new(NativeEcStageEditorView::new(
-                    NativeStageFirmwareProfile::OtherOrUnqualified,
+                    None,
                     6800,
                     6400,
                     Vec::new(),
@@ -360,7 +358,7 @@ mod tests {
         let overlay_settings = OverlaySettingsView::new();
         let tuning_workspace = TuningWorkspace::new();
         let stage_editor = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            Some(preysense_core::fans::NativeFanTableLayout::neo16s()),
             6800,
             6400,
             Vec::new(),

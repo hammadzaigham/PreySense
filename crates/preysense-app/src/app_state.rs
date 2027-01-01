@@ -72,6 +72,7 @@ pub struct AppState {
     pub pending_refresh_rate_hz: Option<u32>,
 
     pub latest_telemetry: Option<TelemetrySnapshot>,
+    pub telemetry_received_at: Option<std::time::Instant>,
     pub dashboard_model: DashboardHeaderModel,
     pub battery_model: BatteryWindowModel,
     pub mode_scheduler: ManualModeSchedulerState,
@@ -130,6 +131,7 @@ impl AppState {
             update_available: false,
             pending_refresh_rate_hz: None,
             latest_telemetry: None,
+            telemetry_received_at: None,
             dashboard_model,
             battery_model,
             mode_scheduler: ManualModeSchedulerState::new(),
@@ -262,6 +264,7 @@ impl AppState {
         self.power_source = snap.battery.power_source;
         self.dashboard_model = next_dashboard;
         self.latest_telemetry = Some(snap);
+        self.telemetry_received_at = Some(std::time::Instant::now());
     }
 
     fn sync_battery_calibration_for_power_source(&mut self, source: PowerSourceKind) {

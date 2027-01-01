@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_transport;
 pub mod app_host;
 pub mod app_state;
 pub mod automation_ids;
@@ -55,6 +56,9 @@ pub const APP_ICON_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/appi
 
 fn main() {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.iter().any(|arg| arg == "--agent") {
+        std::process::exit(app_host::agent::run_cli(&raw_args));
+    }
     let (args, simulate) = match app_host::extract_simulate_flag_checked(&raw_args) {
         Ok(parsed) => parsed,
         Err(err) => {
@@ -85,6 +89,7 @@ fn main() {
                  \x20      PreySense.exe --selftest | --dump-state | --dump-ui-tree=<surface|all> | --render-bmp=<surface|all> --out=<dir>\n\
                  \x20      PreySense.exe --dump-layout=<surface|all> | --validate-layout=<surface|all> | --debug-layout[=<surface|all>] [--dpi=96|120|144|192]\n\
                  \x20      PreySense.exe --tune [--simulate=<scenario>] [--pl1 W] [--pl2 W] [--tau S] [--gpu-power-limit W | --clear-gpu-power-limit]\n\
+                 \x20      PreySense.exe --agent help | status | overlay | sample | settings | fans | set ...\n\
                  \x20      PreySense.exe --version | --help",
                 preysense_defs::APP_VERSION
             );

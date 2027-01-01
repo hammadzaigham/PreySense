@@ -1,41 +1,34 @@
-//! Offline draft for the verified 11 editable records plus a protected terminal record.
+//! Offline firmware drafts use the registered layout and the same compilers as the hardware adapters.
 use super::*;
-use crate::views_hw::{NativeEcStageEditorView, NativeEcStageRecord, NativeStageFirmwareProfile};
+use crate::views_hw::{NativeEcStageEditorView, NativeEcStageRecord};
 use preysense_config::schema::{V4NativeEcStage, pack_native_stages, unpack_native_stages};
 use preysense_contracts::CompactNativeStageTable;
 use preysense_core::fans::{
-    NativeEcFanTableController,
+    CompassFanTableCompiler, DiscoveryFanReference, EtronFanReference, FanHardwareProfileRegistry,
+    NativeEcFanTableController, NativeFanTableBinaryCodec, ZpcFanTable, ZpcFanTableCompiler,
     types::{NativeEcStageConfig, NativeFanTableLayout},
 };
 
 impl FanCurveView {
     fn qualified_factory(&self) -> Option<&FactoryFanTable> {
         let table = self.factory_table.as_ref()?;
-        let expected = FanHardwareCapabilities::phn16s71_ec108();
-        let caps_match = self.factory_capabilities.as_ref().is_some_and(|c| {
-            c.model == expected.model
-                && c.ec_version == expected.ec_version
-                && c.factory_cpu_lead_in_zero == expected.factory_cpu_lead_in_zero
-                && c.factory_gpu_lead_in_zero == expected.factory_gpu_lead_in_zero
-                && c.below_factory_supported == expected.below_factory_supported
-                && c.absolute_rpm_supported == expected.absolute_rpm_supported
-                && c.hybrid_absolute_software_supported
-                    == expected.hybrid_absolute_software_supported
-                && c.native_table_software_supported == expected.native_table_software_supported
-                && c.firmware_table_supported == expected.firmware_table_supported
-                && c.direct_ec_boost_supported == expected.direct_ec_boost_supported
-                && c.ec_gpu_temp_telemetry_qualified == expected.ec_gpu_temp_telemetry_qualified
-        });
+        let caps = self.factory_capabilities.as_ref()?;
+        let registered = FanHardwareProfileRegistry::all_profiles()
+            .into_iter()
+            .any(|p| {
+                p.layout == table.layout
+                    && p.capabilities.model == caps.model
+                    && p.capabilities.ec_version == caps.ec_version
+            });
         (self.supports_native_ec
-            && caps_match
-            && table.layout == NativeFanTableLayout::neo16s()
+            && caps.firmware_table_supported
+            && registered
+            && table.layout.is_live_write_supported()
             && table.wmi_mode == self.selected_mode.to_wmi_byte()
-            && table.stages.len() == 12)
+            && table.stages.len() == table.layout.record_count)
             .then_some(table)
     }
 
-    // Only the qualified layout can interpret native_11. Never use a saved
-    // terminal record or apply structural changes from a different controller.
     pub(super) fn firmware_table(
         &self,
         saved: Option<&CompactNativeStageTable>,
@@ -45,7 +38,14 @@ impl FanCurveView {
             return Some(factory.clone());
         };
         let data = unpack_native_stages(saved).ok()?;
-        if saved.layout_id != "native_11" || data.stages.len() != 11 {
+        let layout = factory.layout;
+        let id = match layout.writable_record_count {
+            10 => "native_10",
+            11 => "native_11",
+            12 => "discovery_12",
+            _ => return None,
+        };
+        if saved.layout_id != id || data.stages.len() != layout.writable_record_count {
             return None;
         }
         let cpu = data.cpu_ceiling_rpm.map(i32::try_from).transpose().ok()?;
@@ -64,16 +64,58 @@ impl FanCurveView {
                 filter_enabled: row.filter_enabled,
             })
             .collect();
-        let bytes =
+        let bytes = if layout == NativeFanTableLayout::neo16s()
+            || layout == NativeFanTableLayout::macan()
+        {
             NativeEcFanTableController::try_encode_native_stages(&stages, factory, cpu, gpu)
-                .ok()?;
-        preysense_core::fans::references::FactoryFanReference::try_decode_live_xram_table(
+        } else if cpu.is_some() || gpu.is_some() {
+            return None;
+        } else if layout == NativeFanTableLayout::compass() {
+            CompassFanTableCompiler::compile_from_native_stages(&stages)
+        } else if layout == NativeFanTableLayout::discovery() {
+            DiscoveryFanReference::try_compile(&stages)
+        } else if layout == NativeFanTableLayout::etron() {
+            EtronFanReference::try_compile(&stages)
+        } else if layout == NativeFanTableLayout::emira() {
+            ZpcFanTableCompiler::try_compile_stages(
+                &stages,
+                &ZpcFanTable {
+                    stages: factory.stages.clone(),
+                },
+                false,
+            )
+        } else {
+            return None;
+        }
+        .ok()?;
+        if bytes.len() < layout.table_size_bytes() {
+            return None;
+        }
+        let mut table = factory.clone();
+        // Emira moves nonzero lead-ins into feedback records only on the wire.
+        // Keep the validated logical draft so reopening it cannot shift twice.
+        if layout == NativeFanTableLayout::emira() {
+            for (row, saved) in table.stages.iter_mut().zip(stages) {
+                row.cpu_rise_c = saved.cpu_rise_c;
+                row.cpu_fall_c = saved.cpu_fall_c;
+                row.gpu_rise_c = saved.gpu_rise_c;
+                row.gpu_fall_c = saved.gpu_fall_c;
+                row.cpu_target_rpm = saved.cpu_target_rpm;
+                row.gpu_target_rpm = saved.gpu_target_rpm;
+                row.transition_counter_raw = saved.transition_counter;
+                row.filter_flag_raw = i32::from(saved.filter_enabled);
+                row.raw_hex.clear();
+            }
+            return Some(table);
+        }
+        table.stages = NativeFanTableBinaryCodec::decode_stages(
             &bytes,
-            factory.wmi_mode,
-            factory.variant_bit,
+            layout.record_count,
+            layout.record_size,
+            layout.has_filter_flag,
             true,
-        )
-        .ok()
+        );
+        Some(table)
     }
 
     pub(super) fn show_advanced_editor(&self) -> bool {
@@ -87,7 +129,8 @@ impl FanCurveView {
     }
 
     pub(crate) fn reload_firmware(&mut self, fan: &preysense_config::schema::ModeFanProfile) {
-        self.undo_stack.clear();
+        self.clear_curve_history();
+        self.firmware_reset_pending = false;
         self.firmware_draft = self.firmware_table(fan.native_stages.as_ref());
         [self.cpu_canvas.points, self.gpu_canvas.points] = self.firmware_points();
         self.select_fan_method_silent(self.fan_method);
@@ -98,10 +141,20 @@ impl FanCurveView {
             return None;
         }
         let mut table = self.firmware_draft.clone()?;
+        let writable = table.layout.writable_record_count;
         for (gpu, canvas) in [(false, &self.cpu_canvas), (true, &self.gpu_canvas)] {
             let old = factory_points_from_table(&table, gpu);
-            if canvas.points.is_empty() || canvas.points.len() > 11 {
+            if canvas.points.is_empty() || canvas.points.len() > writable {
                 return None;
+            }
+            // Opening the editor must preserve even unreachable rows verbatim.
+            if old.len() == canvas.points.len()
+                && old
+                    .iter()
+                    .zip(&canvas.points)
+                    .all(|(a, b)| a.value == b.value && a.temperature_c == b.temperature_c)
+            {
+                continue;
             }
             // Entry temperatures live in the preceding record. Only touch a
             // boundary if it moved, preserving independent factory hysteresis.
@@ -130,7 +183,7 @@ impl FanCurveView {
             }
             // Disabled trailing rows still share the last enabled target as a floor.
             let last = canvas.points.last()?.value;
-            for s in &mut table.stages[canvas.points.len()..11] {
+            for s in &mut table.stages[canvas.points.len()..writable] {
                 if gpu {
                     s.gpu_target_rpm = s.gpu_target_rpm.max(last);
                 } else {
@@ -138,7 +191,7 @@ impl FanCurveView {
                 }
             }
             if canvas.points.len() < old.len() {
-                for s in &mut table.stages[canvas.points.len() - 1..11] {
+                for s in &mut table.stages[canvas.points.len() - 1..writable] {
                     if gpu {
                         s.gpu_rise_c = CORE_DISABLED_TRIP_CELSIUS;
                     } else {
@@ -167,13 +220,21 @@ impl FanCurveView {
                 filter_enabled: s.filter_flag_raw == 1,
             })
             .collect();
+        let caps = self
+            .factory_capabilities
+            .as_ref()?
+            .for_factory_table(factory);
         let mut editor = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
-            factory.max_cpu_rpm(),
-            factory.max_gpu_rpm(),
+            Some(factory.layout),
+            caps.max_cpu_rpm,
+            caps.max_gpu_rpm,
             stages,
         );
-        editor.factory_filters = std::array::from_fn(|i| factory.stages[i].filter_flag_raw == 1);
+        editor.factory_filters = factory
+            .stages
+            .iter()
+            .map(|s| s.filter_flag_raw == 1)
+            .collect();
         editor.source_mode = Some(self.selected_mode);
         editor.select_stage(0);
         Some(editor)
@@ -185,10 +246,10 @@ impl FanCurveView {
         }
         let factory = self.qualified_factory()?;
         let table = self.draft_table()?;
-        if self.firmware_draft.as_ref() == Some(&table) {
+        if !self.firmware_reset_pending && self.firmware_draft.as_ref() == Some(&table) {
             return None;
         }
-        let stages: Vec<_> = table.stages[..11]
+        let stages: Vec<_> = table.stages[..table.layout.writable_record_count]
             .iter()
             .map(|s| V4NativeEcStage {
                 cpu_rise_c: s.cpu_rise_c,
@@ -201,10 +262,13 @@ impl FanCurveView {
                 filter_enabled: s.filter_flag_raw == 1,
             })
             .collect();
+        let ceiling = table.layout.terminal_permissions.is_terminal_custom_ceiling;
         let packed = pack_native_stages(
             &stages,
-            (table.max_cpu_rpm() != factory.max_cpu_rpm()).then_some(table.max_cpu_rpm() as u32),
-            (table.max_gpu_rpm() != factory.max_gpu_rpm()).then_some(table.max_gpu_rpm() as u32),
+            (ceiling && table.max_cpu_rpm() != factory.max_cpu_rpm())
+                .then_some(table.max_cpu_rpm() as u32),
+            (ceiling && table.max_gpu_rpm() != factory.max_gpu_rpm())
+                .then_some(table.max_gpu_rpm() as u32),
         );
         self.firmware_table(Some(&packed))?;
         Some(Box::new(packed))
@@ -305,6 +369,75 @@ mod tests {
         assert_eq!(view.cpu_canvas.max_editable_y, Some(4850));
         assert_eq!(view.gpu_canvas.max_editable_y, Some(4900));
         assert!(view.stage_editor().is_some());
+    }
+
+    #[test]
+    fn registered_firmware_layouts_open_edit_and_round_trip_their_own_records() {
+        use crate::views_hw::common::HwViewSurface;
+        for profile in FanHardwareProfileRegistry::all_profiles() {
+            let (mode, factory) = if profile.layout == NativeFanTableLayout::emira() {
+                use preysense_core::fans::{ZpcFanReference, ZpdFanReference};
+                let mode = PowerMode::Turbo;
+                // Supply the fixture directly. Live ZPD mode mapping requires an observation.
+                let reference = if profile.profile_id == "Zpd" {
+                    ZpdFanReference::get_factory_table(0, 0)
+                } else {
+                    ZpcFanReference::get_factory_table(0, 0)
+                }
+                .unwrap();
+                (
+                    mode,
+                    reference.to_factory_fan_table(mode.to_wmi_byte(), 0, 0),
+                )
+            } else {
+                let mode = PowerMode::Balanced;
+                (
+                    mode,
+                    profile.get_factory_table(mode.to_wmi_byte(), 0).unwrap(),
+                )
+            };
+            let caps = profile.capabilities.for_factory_table(&factory);
+            let mut view = FanCurveView::new();
+            view.embedded = true;
+            view.selected_mode = mode;
+            view.apply_hardware_capabilities(Some(&caps), true);
+            view.set_factory_table(Some(&factory), Some(&caps));
+            view.fan_mode = FanControlMode::Custom;
+            view.fan_method = FanControlMethod::NativeEc;
+            view.load_profile_points(&Default::default());
+            assert!(view.show_advanced_editor(), "{}", profile.profile_id);
+            let mut editor = view.stage_editor().unwrap();
+            assert_eq!(editor.stages.len(), profile.layout.record_count);
+            let last = profile.layout.writable_record_count - 1;
+            assert!(editor.set_stage_delay_seconds(last, 7));
+            assert_eq!(
+                editor.stage_permissions(last).cpu_rise,
+                profile.layout.writable_record_count != 12
+            );
+            editor.click_save();
+            let Some(HwViewAction::SaveNativeEcStages { stages, .. }) =
+                editor.drain_actions().pop()
+            else {
+                panic!("save unavailable")
+            };
+            assert_eq!(stages.len(), last + 1);
+            assert_eq!(stages[last].transition_counter_raw, 7);
+            if profile.layout == NativeFanTableLayout::emira() {
+                assert!(!editor.set_stage_rpm(last + 1, Some(1), Some(1)));
+            }
+            let index = if profile.profile_id == "Zpd" { 1 } else { 0 };
+            view.cpu_canvas.points[index].value += 1;
+            let packed = view
+                .packed_firmware_draft()
+                .unwrap_or_else(|| panic!("{}", profile.profile_id));
+            assert_eq!(packed.rows.len(), last + 1);
+            let reloaded = view.firmware_table(Some(&packed)).unwrap();
+            assert_eq!(reloaded.layout, profile.layout);
+            assert_eq!(
+                reloaded.stages[index].cpu_target_rpm,
+                view.cpu_canvas.points[index].value
+            );
+        }
     }
 
     #[test]

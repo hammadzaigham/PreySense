@@ -586,6 +586,9 @@
   <data name="Reset_Apply" xml:space="preserve">
     <value>Reset &amp; Apply</value>
   </data>
+  <data name="Reset_Fan_Curves" xml:space="preserve">
+    <value>Reset CPU and GPU fan curves for this mode. Select Save to apply.</value>
+  </data>
   <data name="Reset_Mode" xml:space="preserve">
     <value>Reset Mode</value>
   </data>

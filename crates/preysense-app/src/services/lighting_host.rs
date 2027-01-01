@@ -15,7 +15,8 @@ use preysense_contracts::lighting::{
 use preysense_contracts::traits::LightingTransportSink;
 use preysense_lighting::audio::{AudioSpectrum, BeatDetector, DemoAudio, LoopbackSpectrum};
 use preysense_lighting::devices::{
-    AcerEcHidBacklight, EcBacklightStatus, OemLightingController, Win32HidTransportOpener,
+    AcerEcHidBacklight, EcBacklightStatus, LightingDiscoveryState, OemLightingController,
+    Win32HidTransportOpener,
 };
 use preysense_lighting::effects::{
     AnimationEffect, Effect, EffectContext, EffectRegistry, EffectSettings, Frame, MusicReaction,
@@ -1357,7 +1358,7 @@ impl LightingBackend for OemLightingController {
                 return Ok(None);
             }
             LightingHostCommand::DiscoverDevices => {
-                let _ = self.discover(false).map_err(|e| e.to_string())?;
+                self.discover_devices(cancel)?;
                 return Ok(None);
             }
             LightingHostCommand::RefreshBrightness { device_id } => {
@@ -1405,7 +1406,10 @@ impl LightingBackend for OemLightingController {
         &self,
         _cancel: &CancellationToken,
     ) -> Result<Vec<LightingDeviceInfo>, String> {
-        self.discover(false).map_err(|e| e.to_string())
+        // A transiently unavailable WMI provider can leave an empty cached snapshot.
+        // Retry only that case so a live controller retains its sinks and ownership.
+        let retry = self.discovery_state() == LightingDiscoveryState::Unsupported;
+        self.discover(retry).map_err(|e| e.to_string())
     }
 
     fn create_continuous_sinks(&self) -> Result<Vec<Box<dyn LightingTransportSink>>, String> {
@@ -1832,7 +1836,8 @@ impl LightingHost {
                                     brightness: u16::from((*brightness).min(100)),
                                     timeout_seconds: *timeout_seconds,
                                 });
-                            } else {
+                            } else if state.error.is_none() {
+                                // The optional HID timeout report must not mask an RGB write failure.
                                 state.error = Some(
                                     "Keyboard backlight timeout was not acknowledged by EC.".into(),
                                 );
@@ -2267,7 +2272,7 @@ impl Drop for LightingHost {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use preysense_lighting::devices::{LightingControllerBackends, LightingDiscoveryState};
+    use preysense_lighting::devices::LightingControllerBackends;
     use std::sync::mpsc;
 
     const WAIT: Duration = Duration::from_secs(3);
@@ -2401,6 +2406,34 @@ mod tests {
         assert!(host.submit(LightingHostCommand::ReassertResume));
         assert!(host.worker.wait_idle_timeout(WAIT));
         assert!(host.take_error().is_none());
+    }
+
+    #[test]
+    fn discovery_retry_probes_the_controller_again_after_an_empty_snapshot() {
+        use preysense_lighting::devices::{
+            EcDiscoverySnapshot, EcDiscoverySource, LightingDeviceError,
+        };
+        use std::sync::atomic::AtomicUsize;
+
+        #[derive(Debug, Default)]
+        struct Unavailable(AtomicUsize);
+        impl EcDiscoverySource for Unavailable {
+            fn probe(&self) -> Result<Option<EcDiscoverySnapshot>, LightingDeviceError> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(None)
+            }
+        }
+
+        let source = Arc::new(Unavailable::default());
+        let backend = OemLightingController::new(LightingControllerBackends {
+            ec_source: Some(source.clone()),
+            ..Default::default()
+        });
+        let cancel = CancellationToken::default();
+        for attempts in 1..=2 {
+            assert!(backend.discover_devices(&cancel).unwrap().is_empty());
+            assert_eq!(source.0.load(Ordering::Relaxed), attempts);
+        }
     }
 
     #[test]

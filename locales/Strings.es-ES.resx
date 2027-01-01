@@ -586,6 +586,9 @@
   <data name="Reset_Apply" xml:space="preserve">
     <value>Restablecer y aplicar</value>
   </data>
+  <data name="Reset_Fan_Curves" xml:space="preserve">
+    <value>Restablece las curvas de los ventiladores de CPU y GPU de este modo. Selecciona Guardar para aplicar los cambios.</value>
+  </data>
   <data name="Reset_Mode" xml:space="preserve">
     <value>Restablecer modo</value>
   </data>

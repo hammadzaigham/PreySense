@@ -1,13 +1,7 @@
 //! `Fans.NativeAdvancedWindow` — NativeEcStageEditorWindow (width 680, `ShowInTaskbar = false`).
 //!
-//! Contracts enforced (`DESIGN.md` §3 + AGENTS.md):
-//! - Stage 0 lead-in: rise and delay editable, fall protected; RPM editable `0..ceiling`.
-//! - Stages 1–10: editable thresholds & RPM bounded by the configured Stage 11 ceiling.
-//! - Stage 11 terminal: independent CPU/GPU ceiling RPM fields editable from `0` through
-//!   factory maximum **ONLY on qualified PHN16S-71 EC 1.08 firmware**!
-//! - Structural terminal fields (`cpu_rise_c`, `cpu_fall_c`, `gpu_rise_c`, `gpu_fall_c`,
-//!   `transition_counter_raw`, `filter_enabled`) are ALWAYS protected read-only.
-//! - Zero artificial min RPM clamps (`0 RPM` allowed on every fan).
+//! The factory layout determines which rows and fields are editable. Only a
+//! dedicated, writable terminal ceiling can constrain the preceding stages.
 
 use preysense_core::fans::types::{NativeFanTableLayout, NativeFieldAccess};
 use preysense_i18n::StringKey;
@@ -35,17 +29,6 @@ use super::common::{
 };
 use super::tuning_settings::finish_slider;
 
-/// Firmware qualification gate controlling Stage 11 independent ceiling editability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum NativeStageFirmwareProfile {
-    /// Verified PHN16S-71 EC 1.08: Stage 0 lead-in, Stages 1–10 editable,
-    /// Stage 11 terminal CPU/GPU ceilings independently editable `0..=factory_max`
-    /// while all structural terminal fields stay read-only.
-    QualifiedPhn16s71Ec108,
-    /// Any other / unqualified firmware layout: Stage 11 is strictly read-only.
-    #[default]
-    OtherOrUnqualified,
-}
 
 /// Per-field edit permissions matching `NativeStageFieldPermissions`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -183,7 +166,7 @@ struct StageEdit {
 #[derive(Debug, Clone)]
 pub struct NativeEcStageEditorView {
     pub title_bar: WindowTitleBar,
-    pub firmware_profile: NativeStageFirmwareProfile,
+    pub layout: Option<NativeFanTableLayout>,
     pub(crate) source_mode: Option<preysense_contracts::PowerMode>,
     pub factory_max_cpu_rpm: i32,
     pub factory_max_gpu_rpm: i32,
@@ -193,7 +176,7 @@ pub struct NativeEcStageEditorView {
     pub transition_delay_slider: SettingSliderRow,
     pub validation_error: Option<String>,
     loaded_stages: Vec<NativeEcStageRecord>,
-    pub(super) factory_filters: [bool; 11],
+    pub(super) factory_filters: Vec<bool>,
     edit: Option<StageEdit>,
     hover: Option<StageHit>,
     pressed: Option<StageHit>,
@@ -204,24 +187,21 @@ pub struct NativeEcStageEditorView {
 
 impl NativeEcStageEditorView {
     pub fn unavailable() -> Self {
-        Self::new(
-            NativeStageFirmwareProfile::OtherOrUnqualified,
-            0,
-            0,
-            Vec::new(),
-        )
+        Self::new(None, 0, 0, Vec::new())
     }
 
     pub fn has_qualified_table(&self) -> bool {
-        self.firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108
-            && self.factory_max_cpu_rpm > 0
-            && self.factory_max_gpu_rpm > 0
-            && self.loaded_stages.len() == 12
-            && self.stages.len() == 12
+        self.layout.is_some_and(|layout| {
+            layout.is_live_write_supported()
+                && self.factory_max_cpu_rpm > 0
+                && self.factory_max_gpu_rpm > 0
+                && self.loaded_stages.len() == layout.record_count
+                && self.stages.len() == layout.record_count
+        })
     }
 
     pub fn new(
-        firmware_profile: NativeStageFirmwareProfile,
+        layout: Option<NativeFanTableLayout>,
         factory_max_cpu_rpm: i32,
         factory_max_gpu_rpm: i32,
         mut stages: Vec<NativeEcStageRecord>,
@@ -229,11 +209,12 @@ impl NativeEcStageEditorView {
         let title_bar = super::common::title_bar_for(automation_ids::fans::NATIVE_ADVANCED_WINDOW);
         let max_cpu = factory_max_cpu_rpm.max(0);
         let max_gpu = factory_max_gpu_rpm.max(0);
-        if stages.len() != 12 {
+        if layout.is_some_and(|l| stages.len() != l.record_count) {
             // A partial or differently shaped table cannot establish the terminal record.
             stages.clear();
-        } else if firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108 {
-            let term = &mut stages[11];
+        } else if layout.is_some_and(|l| l.terminal_permissions.is_terminal_custom_ceiling)
+            && let Some(term) = stages.last_mut()
+        {
             term.cpu_target_rpm = clamp_stage_11_ceiling(term.cpu_target_rpm, max_cpu);
             term.gpu_target_rpm = clamp_stage_11_ceiling(term.gpu_target_rpm, max_gpu);
         }
@@ -247,13 +228,11 @@ impl NativeEcStageEditorView {
 
         Self {
             title_bar,
-            firmware_profile,
+            layout,
             source_mode: None,
             factory_max_cpu_rpm: max_cpu,
             factory_max_gpu_rpm: max_gpu,
-            factory_filters: std::array::from_fn(|i| {
-                stages.get(i).is_some_and(|s| s.filter_enabled)
-            }),
+            factory_filters: stages.iter().map(|s| s.filter_enabled).collect(),
             loaded_stages: stages.clone(),
             stages,
             edit: None,
@@ -273,11 +252,11 @@ impl NativeEcStageEditorView {
         if !self.has_qualified_table() || index >= self.stages.len() {
             return StageFieldPermissions::default();
         }
-        let layout = NativeFanTableLayout::neo16s();
+        let layout = self.layout.unwrap();
         let fields = match index {
             0 => layout.lead_in_permissions,
-            1..=10 => layout.normal_permissions,
-            _ => layout.terminal_permissions,
+            i if i + 1 == layout.record_count => layout.terminal_permissions,
+            _ => layout.normal_permissions,
         };
         StageFieldPermissions {
             cpu_rise: fields.cpu_rise == NativeFieldAccess::Editable,
@@ -292,8 +271,10 @@ impl NativeEcStageEditorView {
     }
 
     pub fn normal_stage_ceilings(&self) -> (i32, i32) {
-        if self.firmware_profile == NativeStageFirmwareProfile::QualifiedPhn16s71Ec108
-            && let Some(term) = self.stages.get(11)
+        if self
+            .layout
+            .is_some_and(|l| l.terminal_permissions.is_terminal_custom_ceiling)
+            && let Some(term) = self.stages.last()
         {
             return (
                 clamp_stage_11_ceiling(term.cpu_target_rpm, self.factory_max_cpu_rpm),
@@ -323,7 +304,10 @@ impl NativeEcStageEditorView {
             let rise = v.clamp(0, DISABLED_TRIP_CELSIUS);
             if rise != stage.cpu_rise_c {
                 stage.cpu_rise_c = rise;
-                stage.filter_enabled = rise < DISABLED_TRIP_CELSIUS || self.factory_filters[index];
+                if self.layout.is_some_and(|l| l.has_filter_flag) {
+                    stage.filter_enabled =
+                        rise < DISABLED_TRIP_CELSIUS || self.factory_filters[index];
+                }
             }
             changed = true;
         }
@@ -349,8 +333,7 @@ impl NativeEcStageEditorView {
     }
 
     /// Attempts to edit a stage's CPU/GPU target RPM (0 RPM always allowed).
-    /// On Stage 11, edits succeed ONLY on qualified PHN16S-71 EC 1.08 and clamp normal
-    /// stages 0..=10 down to stay within the configured ceiling.
+    /// Reducing a dedicated ceiling also clamps the normal stages.
     pub fn set_stage_rpm(
         &mut self,
         index: usize,
@@ -408,7 +391,11 @@ impl NativeEcStageEditorView {
 
     fn clamp_normal_stages_to_ceiling(&mut self) {
         let (max_cpu, max_gpu) = self.normal_stage_ceilings();
-        for s in self.stages.iter_mut().take(11) {
+        for s in self
+            .stages
+            .iter_mut()
+            .take(self.layout.unwrap().writable_record_count)
+        {
             if s.cpu_target_rpm > max_cpu {
                 s.cpu_target_rpm = max_cpu;
             }
@@ -466,7 +453,7 @@ impl NativeEcStageEditorView {
         let (max_cpu, max_gpu) = self.normal_stage_ceilings();
         let custom_cpu = (max_cpu != self.factory_max_cpu_rpm).then_some(max_cpu);
         let custom_gpu = (max_gpu != self.factory_max_gpu_rpm).then_some(max_gpu);
-        let mut writable = self.stages[..11].to_vec();
+        let mut writable = self.stages[..self.layout.unwrap().writable_record_count].to_vec();
         for s in &mut writable {
             s.cpu_target_rpm = clamp_stage_11_ceiling(s.cpu_target_rpm, max_cpu);
             s.gpu_target_rpm = clamp_stage_11_ceiling(s.gpu_target_rpm, max_gpu);
@@ -1446,7 +1433,7 @@ mod tests {
     fn uia_stage_cells_and_footer_match_hit_targets_after_scrolling() {
         let ctx = HwViewContext::default();
         let mut v = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            Some(NativeFanTableLayout::neo16s()),
             6800,
             6400,
             factory_stages(),
@@ -1492,7 +1479,7 @@ mod tests {
     fn stage_click_edit_drag_reset_and_save_keep_terminal_structure() {
         let ctx = HwViewContext::default();
         let mut v = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            Some(NativeFanTableLayout::neo16s()),
             6800,
             6400,
             factory_stages(),
@@ -1548,7 +1535,7 @@ mod tests {
 
     #[test]
     fn missing_or_unqualified_tables_cannot_be_edited_or_saved() {
-        use NativeStageFirmwareProfile::{OtherOrUnqualified, QualifiedPhn16s71Ec108};
+
 
         let ctx = HwViewContext::default();
         let mut partial = factory_stages();
@@ -1557,11 +1544,11 @@ mod tests {
         oversized.push(oversized[11]);
         for mut v in [
             NativeEcStageEditorView::unavailable(),
-            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 6800, 6400, vec![]),
-            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 6800, 6400, partial),
-            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 6800, 6400, oversized),
-            NativeEcStageEditorView::new(QualifiedPhn16s71Ec108, 0, 6400, factory_stages()),
-            NativeEcStageEditorView::new(OtherOrUnqualified, 6800, 6400, factory_stages()),
+            NativeEcStageEditorView::new(Some(NativeFanTableLayout::neo16s()), 6800, 6400, vec![]),
+            NativeEcStageEditorView::new(Some(NativeFanTableLayout::neo16s()), 6800, 6400, partial),
+            NativeEcStageEditorView::new(Some(NativeFanTableLayout::neo16s()), 6800, 6400, oversized),
+            NativeEcStageEditorView::new(Some(NativeFanTableLayout::neo16s()), 0, 6400, factory_stages()),
+            NativeEcStageEditorView::new(None, 6800, 6400, factory_stages()),
         ] {
             assert!(!v.has_qualified_table());
             assert!(!v.set_stage_rpm(1, Some(0), Some(0)));
@@ -1589,9 +1576,9 @@ mod tests {
     }
 
     #[test]
-    fn stage_11_ceiling_is_editable_only_on_qualified_phn16s71_ec108_and_protects_structure() {
+    fn qualified_ceiling_edits_protect_structure_and_unqualified_tables_are_locked() {
         let mut qualified = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            Some(NativeFanTableLayout::neo16s()),
             6800,
             6400,
             factory_stages(),
@@ -1620,7 +1607,7 @@ mod tests {
 
         // Unqualified / other firmware locks Stage 11 RPM completely.
         let mut other = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::OtherOrUnqualified,
+            None,
             6800,
             6400,
             factory_stages(),
@@ -1646,7 +1633,7 @@ mod tests {
             .collect();
         stages[10].cpu_target_rpm = 7500;
         let mut view = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            Some(NativeFanTableLayout::neo16s()),
             6800,
             6400,
             stages,
@@ -1707,7 +1694,7 @@ mod tests {
     #[test]
     fn table_columns_fit_five_digit_rpm_without_clipping_and_unqualified_blocks_keys() {
         let mut unqualified = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::OtherOrUnqualified,
+            None,
             6800,
             6400,
             factory_stages(),
@@ -1718,7 +1705,7 @@ mod tests {
         assert_eq!(unqualified.selected_index, 0);
 
         let qualified = NativeEcStageEditorView::new(
-            NativeStageFirmwareProfile::QualifiedPhn16s71Ec108,
+            Some(NativeFanTableLayout::neo16s()),
             6800,
             6400,
             factory_stages(),

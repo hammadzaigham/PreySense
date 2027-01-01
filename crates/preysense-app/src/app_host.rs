@@ -393,6 +393,7 @@ mod game_tracking;
 mod gpu_cap;
 #[cfg(test)]
 mod hardware_validation;
+pub(crate) mod agent;
 mod lighting_restore;
 mod manual_mode;
 mod mode_tuning;
@@ -1980,6 +1981,7 @@ pub struct AppRuntimeCore {
     last_battery_cal_status: Option<(u8, RuntimeCapabilityState)>,
     battery_calibration_active: bool,
     next_battery_details_poll: Option<Instant>,
+    agent_sample_until: Option<Instant>,
     last_telemetry_poll: Option<Instant>,
     suspended: bool,
     display_off: bool,
@@ -2289,6 +2291,7 @@ impl AppRuntimeCore {
             last_battery_cal_status: None,
             battery_calibration_active: false,
             next_battery_details_poll: None,
+            agent_sample_until: None,
             last_telemetry_poll: None,
             suspended: false,
             display_off: false,
@@ -2443,6 +2446,9 @@ impl AppRuntimeCore {
             visible && hwnd.is_none_or(preysense_ui::window::is_window_visible_and_not_minimized)
         };
         let mut demand = TelemetryDemand::NONE;
+        if self.agent_sample_until.is_some() {
+            demand = demand.union(TelemetryDemand::MAIN_WINDOW).union(TelemetryDemand::OVERLAY);
+        }
         if self
             .windows
             .dashboard
@@ -2474,17 +2480,35 @@ impl AppRuntimeCore {
         demand
     }
 
+    fn requested_overlay_metrics(&self) -> preysense_core::telemetry::TelemetryMetrics {
+        use preysense_core::telemetry::TelemetryMetrics as Metrics;
+        let selected = Metrics(self.overlay.demand_state().selected_metrics.0);
+        if self.agent_sample_until.is_none() {
+            return selected;
+        }
+        selected
+            .union(Metrics::METRICS_WINDOW_METRICS)
+            .union(Metrics::CPU_USAGE)
+            .union(Metrics::CPU_VOLTAGE)
+            .union(Metrics::CPU_CLOCK)
+            .union(Metrics::CPU_EFFECTIVE_CLOCK)
+            .union(Metrics::GPU_USAGE)
+            .union(Metrics::GPU_VOLTAGE)
+            .union(Metrics::GPU_ACTIVE_CLOCK)
+            .union(Metrics::GPU_MEMORY)
+            .union(Metrics::GPU_MEMORY_CLOCK)
+    }
+
     fn sync_telemetry_demand(&mut self) -> TelemetryDemand {
         let demand = self.compute_telemetry_demand();
         if !demand.is_empty() {
             self.ensure_backend_identity();
         }
+        let metrics = self.requested_overlay_metrics();
         if demand.contains(TelemetryDemand::OVERLAY)
             && let HardwareBackendSlot::Production { runtime, .. } = &mut self.backend
         {
-            runtime.set_overlay_metrics(preysense_core::telemetry::TelemetryMetrics(
-                self.overlay.demand_state().selected_metrics.0,
-            ));
+            runtime.set_overlay_metrics(metrics);
         }
         if demand == self.last_telemetry_demand {
             return demand;
@@ -6309,6 +6333,7 @@ impl AppRuntimeCore {
     }
 
     fn refresh_telemetry_for_demand(&mut self, demand: TelemetryDemand) {
+        let metrics = self.requested_overlay_metrics();
         let now_ms = now_ns() / 1_000_000;
         match &mut self.backend {
             HardwareBackendSlot::Simulator(sim) => {
@@ -6330,9 +6355,7 @@ impl AppRuntimeCore {
                     identity_loaded,
                 );
                 if demand.contains(TelemetryDemand::OVERLAY) {
-                    runtime.set_overlay_metrics(preysense_core::telemetry::TelemetryMetrics(
-                        self.overlay.demand_state().selected_metrics.0,
-                    ));
+                    runtime.set_overlay_metrics(metrics);
                 }
                 if runtime.coordinator().state().telemetry_demand != demand {
                     let expected = runtime.coordinator().state().generation;
@@ -11099,11 +11122,12 @@ impl AppRuntimeCore {
                     .is_some_and(|w| {
                         w.with_view(|v| {
                             v.has_qualified_table() && v.source_mode == Some(target_mode)
+                                && v.layout.is_some_and(|l| stages.len() == l.writable_record_count)
                         })
                     });
-                if !qualified || !(11..=12).contains(&stages.len()) {
+                if !qualified {
                     self.log.logger().warn(
-                        "Ignored native EC stage save without a qualified 11/12-stage firmware table.",
+                        "Ignored native EC stage save without a matching firmware table.",
                     );
                     return;
                 }
@@ -13296,6 +13320,10 @@ pub fn run_native_app_with_options(
         core.shutdown();
         return 1;
     };
+    let wake = tray.wake_handle_raw();
+    let agent = crate::agent_transport::serve(move || crate::tray_host::post_tray_wake(wake))
+        .map_err(|err| core.log.logger().warn(&format!("Agent interface unavailable: {err}")))
+        .ok();
     let mut hid_loop: Option<HidModeKeyLoop> = None;
     let mut turbo_watcher_ref: Option<Arc<TurboKeyWatcher>> = None;
     if options.simulate.is_none() {
@@ -13444,6 +13472,7 @@ pub fn run_native_app_with_options(
         let focus_tick = core.focus_loss_hide_deadline;
         let next_deadline = [
             core.store.next_flush_deadline(),
+            core.agent_sample_until,
             refresh_tick,
             mode_tick,
             telemetry_tick,
@@ -13601,6 +13630,9 @@ pub fn run_native_app_with_options(
             }
         }
         core.poll_pending_power_mode(now_ns() / 1_000_000);
+        if !quit {
+            core.process_agent_requests(agent.as_ref(), now);
+        }
         core.poll_demanded_telemetry_tick(now);
         core.poll_lighting_animation_tick(now);
         core.poll_software_backlight_idle();
@@ -13696,6 +13728,7 @@ pub fn run_native_app_with_options(
     if let Some(mut loop_handle) = hid_loop.take() {
         let _ = loop_handle.stop();
     }
+    drop(agent);
     drop(tray);
     core.shutdown();
     0

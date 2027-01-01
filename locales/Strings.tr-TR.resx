@@ -586,6 +586,9 @@
   <data name="Reset_Apply" xml:space="preserve">
     <value>Sıfırla ve Uygula</value>
   </data>
+  <data name="Reset_Fan_Curves" xml:space="preserve">
+    <value>Bu modun CPU ve GPU fan eğrilerini sıfırla. Uygulamak için Kaydet’i seçin.</value>
+  </data>
   <data name="Reset_Mode" xml:space="preserve">
     <value>Modu Sıfırla</value>
   </data>

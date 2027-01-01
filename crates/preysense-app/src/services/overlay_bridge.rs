@@ -55,6 +55,14 @@ impl OverlayServiceBridge {
         self.manager.demand_state()
     }
 
+    pub(crate) fn frame_telemetry(&self) -> preysense_overlay::FrameTelemetry {
+        if self.demand_state().etw_fps_active {
+            self.manager.sample_frame_telemetry()
+        } else {
+            Default::default()
+        }
+    }
+
     pub fn toggle(&self) -> Option<OverlayDemandState> {
         self.manager.toggle()
     }

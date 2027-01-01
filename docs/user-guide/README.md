@@ -42,6 +42,28 @@ Each performance mode keeps its own fan setting (**Auto**, **Max**, or **Custom*
 - **Firmware Custom & Advanced Stage Editor:** On supported laptops, saves your curve straight to the laptop itself so the fans follow it automatically without background updates.
 - **Zero-RPM & linked fans:** CPU and GPU fans move up and down together with temperature. Setting a point to 0 RPM is supported wherever your laptop allows the fans to stop.
 
+In **Tuning**, the reset icon beside **GPU Fan** restores both curves for the selected mode and cooling method. You can undo it before saving. The **Reset** button at the bottom also resets the other tuning settings.
+
+### Software fan curve shortcuts
+
+Click the graph or a fan tab to use the keyboard. One drag counts as one edit. Undo and redo return to the fan you edited.
+
+| Action | Shortcut |
+| --- | --- |
+| Undo | Ctrl+Z |
+| Redo | Ctrl+Y or Ctrl+Shift+Z |
+| Select the previous or next point | Left or Right |
+| Raise or lower the selected target | Up or Down, in 50 RPM steps or the next supported hardware step |
+| Snap while dragging | Hold Shift |
+| Cancel a drag or clear the selection | Esc |
+| Add a point | Double-click the graph |
+| Remove a point | Delete or Backspace on the selection, or right-click a point |
+| Save both panes of Tuning | Ctrl+S |
+
+Backspace now removes the selected Software point. Use Ctrl+Z to undo. Saving clears the edit history.
+
+For scripting, the [agent CLI](../developer/agent-cli.md) reads live telemetry, checks curves and applies supported settings.
+
 To check what your model supports, see [Hardware Compatibility](../hardware/compatibility-matrix.md) and [Fan Control Reference](../hardware/fan_control.md).
 
 ---

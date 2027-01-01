@@ -586,6 +586,9 @@
   <data name="Reset_Apply" xml:space="preserve">
     <value>重設並套用</value>
   </data>
+  <data name="Reset_Fan_Curves" xml:space="preserve">
+    <value>重設此模式的 CPU 和 GPU 風扇曲線。選取「儲存」以套用變更。</value>
+  </data>
   <data name="Reset_Mode" xml:space="preserve">
     <value>重設模式</value>
   </data>

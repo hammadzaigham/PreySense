@@ -289,6 +289,28 @@ impl TuningWorkspace {
         open
     }
 
+    fn save_workspace(&mut self) {
+        self.tuning.click_save();
+        self.fans.click_save();
+    }
+
+    fn save_from_curve(&mut self, ctx: &HwViewContext) -> bool {
+        if self.focused != WorkspacePane::Fans
+            || !self.fans.curve_has_focus()
+            || self.capture.is_some()
+            || self.pressed.is_some()
+            || self.mode_dropdown.popup_open
+            || self.tuning.has_dropdown()
+            || !ctx.can_write_hardware
+            || !self.tuning.hardware_tuning_enabled
+        {
+            return false;
+        }
+        self.save_workspace();
+        self.collect_child_actions();
+        true
+    }
+
     fn collect_child_actions(&mut self) {
         let mut merged = self.tuning.drain_actions();
         merged.extend(self.fans.drain_actions());
@@ -858,10 +880,7 @@ impl HwViewSurface for TuningWorkspace {
                             self.tuning.click_reset();
                             self.fans.click_reset();
                         }
-                        1 => {
-                            self.tuning.click_save();
-                            self.fans.click_save();
-                        }
+                        1 => self.save_workspace(),
                         _ => {}
                     }
                 }
@@ -937,6 +956,9 @@ impl HwViewSurface for TuningWorkspace {
     fn handle_key_down(&mut self, vk: u16, ctx: &HwViewContext) -> bool {
         if self.mode_dropdown.popup_open {
             return false;
+        }
+        if vk == 0x53 && super::common::is_ctrl_held() && !super::common::is_shift_held() {
+            return self.save_from_curve(ctx);
         }
         let handled = match self.focused {
             WorkspacePane::Tuning => self.tuning.handle_key_down(vk, ctx),
@@ -1214,6 +1236,29 @@ mod tests {
             view.drain_actions(),
             [HwViewAction::OpenWindow(WindowSurfaceId::TuningSettings)]
         );
+    }
+
+    #[test]
+    fn curve_save_shortcut_uses_the_shared_footer_and_respects_write_access() {
+        let mut ctx = HwViewContext::default();
+        let mut view = TuningWorkspace::new();
+        view.fans.fan_mode = FanControlMode::Custom;
+        let bounds = workspace_bounds(&view, &ctx);
+        let layout = view.layout(bounds);
+        assert!(!view.save_from_curve(&ctx));
+        let point = DipPoint::new(layout.fans_pane.x + 94.0, layout.fans_pane.y + 28.0);
+        assert!(view.handle_pointer_down(point, MouseButton::Left, bounds, &ctx));
+        assert!(!view.save_from_curve(&ctx));
+        assert!(view.handle_pointer_up(point, MouseButton::Left, bounds, &ctx));
+        ctx.can_write_hardware = false;
+        assert!(!view.save_from_curve(&ctx));
+        ctx.can_write_hardware = true;
+        assert!(view.save_from_curve(&ctx));
+        let keyboard = view.drain_actions();
+        assert_eq!(keyboard.len(), 2);
+        let save = view.tuning.footer_surface(&ctx).action_rects(layout.footer)[1];
+        click(&mut view, bounds, save);
+        assert_eq!(view.drain_actions(), keyboard);
     }
 
     #[test]

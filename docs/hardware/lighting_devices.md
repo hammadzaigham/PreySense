@@ -31,6 +31,10 @@ Only a discovered EC logo on PHN16-72 with a matching EQE_RTX, JH63T or JH83T bo
 
 ### Lighting restore ordering
 
+For [#206](https://github.com/hammadzaigham/PreySense/issues/206), the PHN16-71 report identifies a four-zone EC/WMI keyboard with a separate RGB transport and no EC HID brightness report. Startup now retries an empty discovery with a fresh probe. When this keyboard is the only device, a failed RGB write gets one delayed retry unless a user edit or mode repaint supersedes it. A missing HID timeout acknowledgement alone does not trigger a retry. After a power-mode transition, the delayed repaint includes supported four-zone EC static colors and hardware effects.
+
+Across the Quanta, Compal and ENE inventory, the additional repaint requires a discovered four-zone EC keyboard. Three-zone Clubman, ENEK, HID, USB, service devices and running software effects retain their existing playback paths. Transport permissions and firmware protocols are unchanged. Tests simulate both startup orders and a missing timeout report. Visible output after a PHN16-71 restart still needs physical confirmation.
+
 Each restore writes the primary keyboard and cover first, then the remaining devices, then the backlight timeout. The final timeout matters on Acer HID keyboards because another shared HID write can disarm the countdown. Per-key USB, ENEK, three- and four-zone EC keyboards, Darfon and service devices use the same ordering. The per-key profile and synced secondary targets each have one owner during a restore. An explicit editor save retains its own apply path. The separate delayed attempts after wake, EC command retries, transport-specific timeout rearming and firmware mode changes still reapply settings even when colors match.
 
 | Transport | Confirmed capability boundary |

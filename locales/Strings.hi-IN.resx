@@ -586,6 +586,9 @@
   <data name="Reset_Apply" xml:space="preserve">
     <value>रीसेट और लागू करें</value>
   </data>
+  <data name="Reset_Fan_Curves" xml:space="preserve">
+    <value>इस मोड के CPU और GPU फ़ैन कर्व रीसेट करें। बदलाव लागू करने के लिए सहेजें चुनें।</value>
+  </data>
   <data name="Reset_Mode" xml:space="preserve">
     <value>मोड रीसेट करें</value>
   </data>
