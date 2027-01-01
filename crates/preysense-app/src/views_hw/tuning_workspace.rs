@@ -1,11 +1,13 @@
 //! Merged `Tuning.Window` workspace: Tuning on the left, Fans on the right,
 //! one shared performance-mode selector, and a single title-bar close button.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use preysense_contracts::PowerMode;
 use preysense_i18n::StringKey;
-use preysense_ui::controls::{InteractionState, SettingDropdownRow, WindowTitleBar};
+use preysense_ui::controls::{
+    InteractionState, SettingDropdownRow, WindowFooterSurface, WindowTitleBar,
+};
 use preysense_ui::dpi::{DipPoint, DipRect, PxRect};
 use preysense_ui::motion::MotionEngine;
 use preysense_ui::renderer::{Canvas, RenderError};
@@ -26,6 +28,7 @@ use super::mode_settings::{DropdownPopup, ModeSettingsView};
 
 const NODE_MODE_POPUP: u64 = 0x3300;
 const NODE_MODE_COMBO: u64 = 0x3301;
+const NODE_SAVE_CHECK: u64 = 0x3302;
 const NODE_FOOTER_BASE: u64 = 0x3310;
 pub(super) const ROOT_UIA_ID: u64 = 1001;
 const SHARED_MODE_UIA_ID: u64 = 1002;
@@ -59,6 +62,16 @@ enum WorkspaceHit {
     Footer(usize),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SaveFeedback {
+    Idle,
+    Queued,
+    Writing(u64),
+    SavedUntil(Instant),
+    // A failed disk write can recover on the store's automatic retry.
+    Failed(Option<u64>),
+}
+
 struct WorkspaceLayout {
     footer: DipRect,
     selector_card: DipRect,
@@ -81,6 +94,7 @@ pub struct TuningWorkspace {
     capture: Option<WorkspacePane>,
     focused: WorkspacePane,
     motion: MotionEngine,
+    save_feedback: SaveFeedback,
     pending_actions: Vec<HwViewAction>,
 }
 
@@ -119,6 +133,7 @@ impl TuningWorkspace {
             capture: None,
             focused: WorkspacePane::Tuning,
             motion: MotionEngine::default(),
+            save_feedback: SaveFeedback::Idle,
             pending_actions: Vec::new(),
         };
         workspace.sync_locale(&HwViewContext::default());
@@ -155,6 +170,7 @@ impl TuningWorkspace {
     /// without emitting a second hardware write.
     pub fn sync_shared_mode(&mut self, mode: PowerMode) {
         if self.tuning.selected_mode != mode {
+            self.clear_save_feedback();
             self.tuning.unsaved_draft = false;
         }
         if self.fans.selected_mode != mode {
@@ -289,9 +305,77 @@ impl TuningWorkspace {
         open
     }
 
-    fn save_workspace(&mut self) {
+    pub(crate) fn save_workspace(&mut self) {
+        self.clear_save_feedback();
+        if !self.fans.queue_save() {
+            self.save_feedback = SaveFeedback::Failed(None);
+            return;
+        }
         self.tuning.click_save();
-        self.fans.click_save();
+        self.save_feedback = SaveFeedback::Queued;
+    }
+
+    fn clear_save_feedback(&mut self) {
+        self.motion.cancel_node(NODE_SAVE_CHECK);
+        self.save_feedback = SaveFeedback::Idle;
+    }
+
+    pub(crate) fn accept_save(&mut self, mode: PowerMode, revision: u64) {
+        if self.selected_mode() == mode && self.save_feedback == SaveFeedback::Queued {
+            self.save_feedback = SaveFeedback::Writing(revision);
+        }
+    }
+
+    pub(crate) fn reject_save(&mut self, mode: PowerMode) {
+        if self.selected_mode() == mode && self.save_feedback == SaveFeedback::Queued {
+            self.save_feedback = SaveFeedback::Failed(None);
+        }
+    }
+
+    pub(crate) fn update_save_feedback(
+        &mut self,
+        persisted_revision: impl FnOnce() -> u64,
+        write_failed: bool,
+        now: Instant,
+    ) -> bool {
+        let (SaveFeedback::Writing(target) | SaveFeedback::Failed(Some(target))) =
+            self.save_feedback
+        else {
+            return false;
+        };
+        let previous = self.save_feedback;
+        if self.tuning.unsaved_draft || self.fans.unsaved_custom_draft {
+            self.clear_save_feedback();
+        } else if persisted_revision() >= target {
+            self.save_feedback = SaveFeedback::SavedUntil(now + Duration::from_millis(1800));
+            self.motion
+                .trigger_content_reveal(NODE_SAVE_CHECK, true, now);
+        } else if write_failed {
+            self.save_feedback = SaveFeedback::Failed(Some(target));
+        }
+        previous != self.save_feedback
+    }
+
+    pub(crate) fn footer_surface(&self, ctx: &HwViewContext) -> WindowFooterSurface {
+        let mut footer = self.tuning.footer_surface(ctx);
+        let save = &mut footer.buttons[1];
+        let (label, icon) = match self.save_feedback {
+            SaveFeedback::Failed(_) => (StringKey::Tuning_Save_Failed, "Lucide.TriangleAlert"),
+            _ if self.tuning.unsaved_draft || self.fans.unsaved_custom_draft => {
+                (StringKey::Save, "Lucide.Save")
+            }
+            SaveFeedback::Queued | SaveFeedback::Writing(_) => {
+                (StringKey::Tuning_Saving, "Lucide.Save")
+            }
+            SaveFeedback::SavedUntil(_) => {
+                save.icon_reveal = self.motion.reveal_progress(NODE_SAVE_CHECK, true);
+                (StringKey::Tuning_Saved, "Lucide.Check")
+            }
+            SaveFeedback::Idle => (StringKey::Save, "Lucide.Save"),
+        };
+        save.icon_key = Some(icon);
+        save.label = ctx.tr(label).to_owned();
+        footer
     }
 
     fn save_from_curve(&mut self, ctx: &HwViewContext) -> bool {
@@ -456,21 +540,16 @@ impl HwViewSurface for TuningWorkspace {
                 }
             }
         }
-        let footer = self.tuning.footer_surface(ctx);
+        let footer = self.footer_surface(ctx);
         let rects = footer.action_rects(layout.footer);
-        for (index, (button, key)) in footer
-            .buttons
-            .iter()
-            .zip([StringKey::Reset, StringKey::Save])
-            .enumerate()
-        {
+        for (index, button) in footer.buttons.iter().enumerate() {
             push_uia_node(
                 store,
                 ROOT_UIA_ID,
                 &mut children,
                 1020 + index as u64,
                 &button.automation_id,
-                ctx.tr(key),
+                &button.label,
                 UiaControlKind::Button,
                 dip_rect_to_screen_px(rects[index], origin_px, ctx.dpi),
                 !button.state.disabled && !self.mode_dropdown.popup_open,
@@ -559,7 +638,7 @@ impl HwViewSurface for TuningWorkspace {
         if !tuning_popup {
             self.fans.draw(canvas, bounds, ctx)?;
         }
-        let mut footer = self.tuning.footer_surface(ctx);
+        let mut footer = self.footer_surface(ctx);
         for (index, button) in footer.buttons.iter_mut().enumerate() {
             let hit = Some(WorkspaceHit::Footer(index));
             button.state.hovered = !button.state.disabled && self.hover == hit;
@@ -877,6 +956,7 @@ impl HwViewSurface for TuningWorkspace {
                 WorkspaceHit::Footer(index) if self.footer_hit(&layout, pt, ctx) == Some(hit) => {
                     match index {
                         0 => {
+                            self.clear_save_feedback();
                             self.tuning.click_reset();
                             self.fans.click_reset();
                         }
@@ -998,7 +1078,11 @@ impl HwViewSurface for TuningWorkspace {
     }
 
     fn poll_motion(&mut self, now: Instant) -> bool {
-        let workspace = !self.motion.tick(now).is_empty();
+        let expired = matches!(self.save_feedback, SaveFeedback::SavedUntil(end) if now >= end);
+        if expired {
+            self.clear_save_feedback();
+        }
+        let workspace = !self.motion.tick(now).is_empty() || expired;
         if !self.mode_dropdown.popup_open
             && self.motion.popup_progress(NODE_MODE_POPUP, false) <= 0.001
         {
@@ -1009,6 +1093,10 @@ impl HwViewSurface for TuningWorkspace {
 
     fn next_deadline(&self) -> Option<Instant> {
         [
+            match self.save_feedback {
+                SaveFeedback::SavedUntil(end) => Some(end),
+                _ => None,
+            },
             self.motion.next_deadline(Instant::now()),
             self.tuning.next_deadline(),
             self.fans.next_deadline(),
@@ -1020,6 +1108,7 @@ impl HwViewSurface for TuningWorkspace {
 
     fn on_hidden(&mut self) {
         self.cancel_pointer();
+        self.clear_save_feedback();
         self.motion.clear_all();
         self.tuning.on_hidden();
         self.fans.on_hidden();
@@ -1259,6 +1348,54 @@ mod tests {
         let save = view.tuning.footer_surface(&ctx).action_rects(layout.footer)[1];
         click(&mut view, bounds, save);
         assert_eq!(view.drain_actions(), keyboard);
+    }
+
+    #[test]
+    fn save_check_reveals_once_then_expires_and_respects_reduced_motion() {
+        let ctx = HwViewContext::default();
+        let now = Instant::now();
+        let mut view = TuningWorkspace::new();
+        for animate in [true, false] {
+            view.set_motion_allowed(animate);
+            view.save_workspace();
+            view.accept_save(view.selected_mode(), 5);
+            assert!(!view.update_save_feedback(|| 4, false, now));
+            assert_eq!(view.footer_surface(&ctx).buttons[1].label, "Saving…");
+            assert!(view.update_save_feedback(|| 5, false, now));
+            let button = view.footer_surface(&ctx).buttons.remove(1);
+            assert_eq!(button.icon_key, Some("Lucide.Check"));
+            assert_eq!(button.icon_reveal < 1.0, animate);
+            view.poll_motion(now + Duration::from_millis(300));
+            assert_eq!(view.footer_surface(&ctx).buttons[1].icon_reveal, 1.0);
+            assert!(view.next_deadline().is_some());
+            assert!(view.poll_motion(now + Duration::from_secs(2)));
+            assert_eq!(view.footer_surface(&ctx).buttons[1].label, "Save");
+        }
+    }
+
+    #[test]
+    fn edits_mode_changes_and_validation_errors_cannot_show_stale_success() {
+        let ctx = HwViewContext::default();
+        let mut view = TuningWorkspace::new();
+        let mode = view.selected_mode();
+        view.save_workspace();
+        view.reject_save(mode);
+        view.accept_save(mode, 1);
+        assert!(!view.update_save_feedback(|| 2, false, Instant::now()));
+        assert_eq!(
+            view.footer_surface(&ctx).buttons[1].icon_key,
+            Some("Lucide.TriangleAlert")
+        );
+        view.save_workspace();
+        view.accept_save(mode, 3);
+        view.fans.unsaved_custom_draft = true;
+        view.update_save_feedback(|| 3, false, Instant::now());
+        assert_eq!(view.save_feedback, SaveFeedback::Idle);
+        view.save_workspace();
+        view.accept_save(mode, 4);
+        view.sync_shared_mode(PowerMode::Turbo);
+        assert!(!view.update_save_feedback(|| 4, false, Instant::now()));
+        assert_eq!(view.save_feedback, SaveFeedback::Idle);
     }
 
     #[test]

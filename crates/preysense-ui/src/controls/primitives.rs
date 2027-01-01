@@ -372,6 +372,8 @@ pub enum ButtonVariant {
 pub struct Button {
     pub label: String,
     pub icon_key: Option<&'static str>,
+    /// Visible fraction of the leading icon, without moving the label.
+    pub icon_reveal: f32,
     pub variant: ButtonVariant,
     pub state: InteractionState,
     pub automation_id: String,
@@ -383,6 +385,7 @@ impl Button {
         Self {
             label: label.into(),
             icon_key: None,
+            icon_reveal: 1.0,
             variant,
             state: InteractionState::default(),
             automation_id: String::new(),
@@ -691,7 +694,20 @@ impl Button {
                     let start_x = rect.x + ((rect.width - group_w) * 0.5).max(pad_x);
                     let ir =
                         DipRect::new(start_x, rect.center_y() - icon_sz * 0.5, icon_sz, icon_sz);
-                    ThemedIcon::stroke(icon_key).draw(canvas, ir, fg)?;
+                    let icon = ThemedIcon::stroke(icon_key);
+                    if self.icon_reveal >= 1.0 {
+                        icon.draw(canvas, ir, fg)?;
+                    } else if self.icon_reveal > 0.0 {
+                        canvas.push_clip(DipRect::new(
+                            ir.x,
+                            ir.y,
+                            ir.width * self.icon_reveal,
+                            ir.height,
+                        ));
+                        let result = icon.draw(canvas, ir, fg);
+                        canvas.pop_clip();
+                        result?;
+                    }
                     let text_x = ir.right() + gap;
                     let tr = DipRect::new(
                         text_x,

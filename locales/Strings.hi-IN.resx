@@ -613,6 +613,15 @@
   <data name="Sakura_Pink" xml:space="preserve">
     <value>सकुरा गुलाबी</value>
   </data>
+  <data name="Tuning_Saving" xml:space="preserve">
+    <value>सहेजा जा रहा है…</value>
+  </data>
+  <data name="Tuning_Saved" xml:space="preserve">
+    <value>सहेजा गया</value>
+  </data>
+  <data name="Tuning_Save_Failed" xml:space="preserve">
+    <value>सहेजना विफल रहा · फिर से प्रयास करें</value>
+  </data>
   <data name="Save" xml:space="preserve">
     <value>सहेजें</value>
   </data>

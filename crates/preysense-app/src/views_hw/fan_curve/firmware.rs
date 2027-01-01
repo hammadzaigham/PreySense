@@ -240,15 +240,23 @@ impl FanCurveView {
         Some(editor)
     }
 
+    #[cfg(test)]
     pub(super) fn packed_firmware_draft(&self) -> Option<Box<CompactNativeStageTable>> {
-        if self.fan_method != FanControlMethod::NativeEc {
-            return None;
+        self.checked_firmware_draft().ok().flatten()
+    }
+
+    // An unchanged table needs no write. An edited, invalid table must block Save.
+    pub(super) fn checked_firmware_draft(
+        &self,
+    ) -> Result<Option<Box<CompactNativeStageTable>>, ()> {
+        if self.fan_method != FanControlMethod::NativeEc || self.firmware_draft.is_none() {
+            return Ok(None);
         }
-        let factory = self.qualified_factory()?;
-        let table = self.draft_table()?;
+        let table = self.draft_table().ok_or(())?;
         if !self.firmware_reset_pending && self.firmware_draft.as_ref() == Some(&table) {
-            return None;
+            return Ok(None);
         }
+        let factory = self.qualified_factory().ok_or(())?;
         let stages: Vec<_> = table.stages[..table.layout.writable_record_count]
             .iter()
             .map(|s| V4NativeEcStage {
@@ -270,8 +278,8 @@ impl FanCurveView {
             (ceiling && table.max_gpu_rpm() != factory.max_gpu_rpm())
                 .then_some(table.max_gpu_rpm() as u32),
         );
-        self.firmware_table(Some(&packed))?;
-        Some(Box::new(packed))
+        self.firmware_table(Some(&packed)).ok_or(())?;
+        Ok(Some(Box::new(packed)))
     }
 }
 
@@ -327,6 +335,16 @@ mod tests {
                 assert_eq!(view.stage_editor().unwrap().stages, editor.stages);
             }
         }
+    }
+
+    #[test]
+    fn invalid_firmware_draft_blocks_save_without_discarding_edits() {
+        let mut view = view_for(PowerMode::Balanced, 0);
+        view.cpu_canvas.points.clear();
+        view.unsaved_custom_draft = true;
+        assert!(!view.queue_save());
+        assert!(view.pending_actions.is_empty());
+        assert!(view.unsaved_custom_draft);
     }
 
     #[test]

@@ -10298,6 +10298,30 @@ impl AppRuntimeCore {
         self.sync_overlay_windows();
     }
 
+    fn reject_tuning_save(&self, mode: PowerMode, reason: &str) {
+        self.log.logger().error(reason);
+        if let Some(win) = self.windows.mode_settings.as_ref() {
+            win.with_view_mut(|view| view.reject_save(mode));
+            win.invalidate();
+        }
+    }
+
+    fn flush_due_settings(&self, now: Instant) {
+        let result = self.store.flush_if_due(now);
+        if let Err(err) = &result {
+            self.log
+                .logger()
+                .error(&format!("Failed to persist preysense.json: {err}"));
+        }
+        if let Some(win) = self.windows.mode_settings.as_ref()
+            && win.with_view_mut(|view| {
+                view.update_save_feedback(|| self.store.persisted_revision(), result.is_err(), now)
+            })
+        {
+            win.invalidate();
+        }
+    }
+
     /// Routes an `HwViewAction` from any open Group-2 window through `AppState` and backend.
     pub fn handle_hw_view_action(&mut self, action: HwViewAction) {
         if self.trace_actions {
@@ -10457,7 +10481,7 @@ impl AppRuntimeCore {
                     .then_some(cpu_thermal_limit_celsius)
                     .flatten()
                     .and_then(|c| u32::try_from(c.clamp(50, 125)).ok());
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                if let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     let t = &mut cfg.profiles.mode_mut(key).tuning;
                     t.apply_windows_power_mode = apply_windows_power_mode;
                     if apply_windows_power_mode {
@@ -10485,7 +10509,10 @@ impl AppRuntimeCore {
                     t.gpu_power_cap_watts = gpu_power_cap_watts
                         .map(|w| w.max(5))
                         .map_or(SparseOverride::Inherit, SparseOverride::Value);
-                });
+                }) {
+                    self.reject_tuning_save(mode, &format!("Failed to save tuning profile: {err}"));
+                    return;
+                }
                 if mode == self.state.active_mode {
                     if self.game_session.is_active() {
                         if let Some(tuning) = self.current_game_tuning() {
@@ -10946,6 +10973,7 @@ impl AppRuntimeCore {
                     && cpu_curve.len() != gpu_curve.len()
                 {
                     if cpu_curve.is_empty() || gpu_curve.is_empty() {
+                        self.reject_tuning_save(mode, "Cannot save a fan curve with a missing fan");
                         return;
                     }
                     let count = cpu_curve.len().max(gpu_curve.len());
@@ -11002,9 +11030,14 @@ impl AppRuntimeCore {
                             }
                         })
                         .collect();
-                    pack_software_curve(&pts).ok()
-                });
-                let _ = self.store.mark_dirty_update(Instant::now(), |cfg| {
+                    pack_software_curve(&pts)
+                })
+                .transpose();
+                let Ok(packed) = packed else {
+                    self.reject_tuning_save(mode, "Failed to pack software fan curve");
+                    return;
+                };
+                if let Err(err) = self.store.mark_dirty_update(Instant::now(), |cfg| {
                     if mode == self.state.active_mode {
                         cfg.profiles.custom_method = method;
                         cfg.profiles.hysteresis_celsius = u32::from(hysteresis_c.min(126));
@@ -11027,11 +11060,14 @@ impl AppRuntimeCore {
                     {
                         fan.native_stages = Some(*table);
                     }
-                    if let Some(Some(table)) = packed {
+                    if let Some(table) = packed {
                         fan.software_curve = Some(table);
                         fan.software_curve_anchors = anchors;
                     }
-                });
+                }) {
+                    self.reject_tuning_save(mode, &format!("Failed to save fan profile: {err}"));
+                    return;
+                }
                 if saved_firmware && let Some(win) = self.windows.mode_settings.as_ref() {
                     self.store.read(|cfg| {
                         win.with_view_mut(|v| {
@@ -12672,7 +12708,18 @@ impl AppRuntimeCore {
             }
         }
         for action in g2 {
+            // The workspace queues tuning first, then fans. Wait for the revision
+            // containing both edits and keep CLI writes out of the button state.
+            let save_mode = match &action {
+                HwViewAction::SaveFanProfile { mode, .. } => Some(*mode),
+                _ => None,
+            };
             self.handle_hw_view_action(action);
+            if let Some(mode) = save_mode
+                && let Some(win) = self.windows.mode_settings.as_ref()
+            {
+                win.with_view_mut(|view| view.accept_save(mode, self.store.revision()));
+            }
         }
         if self.pending_kb_lighting_flush {
             self.pending_kb_lighting_flush = false;
@@ -13571,11 +13618,7 @@ pub fn run_native_app_with_options(
                 if core.drain_non_hardware_window_actions() {
                     quit = true;
                 }
-                if let Err(err) = core.store.flush_if_due(now_wait) {
-                    core.log
-                        .logger()
-                        .error(&format!("Failed to persist preysense.json: {err}"));
-                }
+                core.flush_due_settings(now_wait);
                 for evt in tray.drain_events() {
                     match evt {
                         TrayEvent::QuitRequested => {
@@ -13613,11 +13656,7 @@ pub fn run_native_app_with_options(
             core.show_dashboard();
         }
         let now = Instant::now();
-        if let Err(err) = core.store.flush_if_due(now) {
-            core.log
-                .logger()
-                .error(&format!("Failed to persist preysense.json: {err}"));
-        }
+        core.flush_due_settings(now);
         core.check_refresh_confirm_timeout(now);
         if core.auto_refresh_retry_at.is_some_and(|at| now >= at) {
             core.auto_refresh_retry_at = None;
@@ -16598,6 +16637,48 @@ mod tests {
         }
         core.shutdown();
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tuning_save_tracks_the_file_write_and_recovers_from_a_sharing_violation() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (mut core, dir) = simulated_test_core("workspace_write");
+        core.open_window(WindowSurfaceId::ModeSettings);
+        let label = |core: &AppRuntimeCore| {
+            core.windows.mode_settings.as_ref().unwrap().with_view(|v| {
+                v.footer_surface(&HwViewContext::default()).buttons[1]
+                    .label
+                    .clone()
+            })
+        };
+        core.store
+            .update(|cfg| cfg.profiles.hysteresis_celsius = 7)
+            .unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(core.store.path())
+            .unwrap();
+        core.windows
+            .mode_settings
+            .as_ref()
+            .unwrap()
+            .with_view_mut(|v| {
+                v.fans.hysteresis_slider.draft_value = 3.0;
+                v.save_workspace();
+            });
+        core.drain_window_actions();
+        assert_eq!(label(&core), "Saving…");
+        let now = Instant::now() + Duration::from_secs(3);
+        core.flush_due_settings(now);
+        assert!(label(&core).contains("Retry"));
+        drop(lock);
+        core.flush_due_settings(now + Duration::from_secs(6));
+        assert_eq!(label(&core), "Saved");
+        let disk = ConfigurationStore::open(core.store.path()).unwrap();
+        assert_eq!(disk.read(|cfg| cfg.profiles.hysteresis_celsius), 3);
+        core.shutdown();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

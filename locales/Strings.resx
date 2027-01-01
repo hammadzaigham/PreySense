@@ -613,6 +613,15 @@
   <data name="Sakura_Pink" xml:space="preserve">
     <value>Sakura Pink</value>
   </data>
+  <data name="Tuning_Saving" xml:space="preserve">
+    <value>Saving…</value>
+  </data>
+  <data name="Tuning_Saved" xml:space="preserve">
+    <value>Saved</value>
+  </data>
+  <data name="Tuning_Save_Failed" xml:space="preserve">
+    <value>Save failed · Retry</value>
+  </data>
   <data name="Save" xml:space="preserve">
     <value>Save</value>
   </data>

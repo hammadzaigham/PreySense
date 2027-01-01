@@ -1635,6 +1635,18 @@ impl FanCurveView {
     }
 
     pub fn click_save(&mut self) {
+        self.queue_save();
+    }
+
+    pub(super) fn queue_save(&mut self) -> bool {
+        let native_stages = if self.fan_mode == FanControlMode::Custom {
+            let Ok(stages) = self.checked_firmware_draft() else {
+                return false;
+            };
+            stages
+        } else {
+            None
+        };
         self.unsaved_custom_draft = false;
         self.clear_curve_history();
         let curves = self.supports_software_curve || self.supports_native_ec;
@@ -1658,14 +1670,11 @@ impl FanCurveView {
             gpu_boost_pct: self.gpu_boost_slider.draft_value.round() as u8,
             cpu_curve,
             gpu_curve,
-            native_stages: if self.fan_mode == FanControlMode::Custom {
-                self.packed_firmware_draft()
-            } else {
-                None
-            },
+            native_stages,
             hysteresis_c: self.hysteresis_slider.draft_value.round() as u8,
             response_level: self.response_slider.draft_value.round() as u8,
         });
+        true
     }
 
     fn footer_surface(&self, ctx: &HwViewContext) -> WindowFooterSurface {
