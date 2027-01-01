@@ -600,6 +600,69 @@ fn screen_grid_rate_limits_stills_and_recovers_after_cooldown() {
     assert!(during_cooldown.is_ok());
     assert_eq!(calls2.load(Ordering::Relaxed), before);
 
+    // Consecutive failures back off exponentially up to MAX_RETRY_COOLDOWN_SECONDS (60s).
+    assert_eq!(ScreenGrid::retry_cooldown_seconds(1), 3.0);
+    assert_eq!(ScreenGrid::retry_cooldown_seconds(2), 6.0);
+    assert_eq!(ScreenGrid::retry_cooldown_seconds(3), 12.0);
+    assert_eq!(ScreenGrid::retry_cooldown_seconds(4), 24.0);
+    assert_eq!(ScreenGrid::retry_cooldown_seconds(5), 48.0);
+    assert_eq!(ScreenGrid::retry_cooldown_seconds(6), 60.0);
+    assert_eq!(ScreenGrid::retry_cooldown_seconds(10), 60.0);
+    assert!(grid2.update(4.1, 15, || Err("0x887A0004".into())).is_err());
+    // Second failure sets a 6s cooldown (next attempt due at 10.1s).
+    let mut retried = false;
+    grid2
+        .update(9.9, 15, || {
+            retried = true;
+            Err("too early".into())
+        })
+        .unwrap();
+    assert!(!retried);
+    // Recovery after cooldown succeeds and resets backoff back to 3s.
+    struct FailSecondCapture(bool);
+    impl ScreenCapture for FailSecondCapture {
+        fn try_sample(&mut self, pixels: &mut [u32]) -> Result<bool, String> {
+            if self.0 {
+                return Err("device lost again".into());
+            }
+            self.0 = true;
+            pixels.fill(0x00_00_00_FF);
+            Ok(true)
+        }
+    }
+    grid2
+        .update(10.2, 15, || Ok(Box::new(FailSecondCapture(false))))
+        .unwrap();
+    assert!(grid2.update(11.0, 15, || Err("unused".into())).is_err());
+    retried = false;
+    assert!(grid2
+        .update(14.1, 15, || {
+            retried = true;
+            Err("expected 3s reset".into())
+        })
+        .is_err());
+    assert!(retried);
+    // Explicit release resets backoff immediately.
+    grid2.release();
+    assert!(!grid2.is_in_cooldown());
+    assert!(grid2.update(14.2, 15, || Err("after release".into())).is_err());
+    assert!(grid2.is_in_cooldown());
+
+    // Clock rewind does not stall ScreenGrid permanently.
+    let mut rewound = false;
+    assert!(grid2
+        .update(-100.0, 15, || {
+            rewound = true;
+            Err("clock rewound".into())
+        })
+        .is_err());
+    assert!(rewound);
+
+    // HLSL shader guards against pow(0) NaNs and out-of-bounds rotated UV rounding.
+    let hdr_hlsl = build_compute_shader_hlsl(DisplayRotation::Rotate270, true);
+    assert!(hdr_hlsl.contains("max(rgb, 1e-6)"));
+    assert!(hdr_hlsl.contains("clamp("));
+
     // Rotation UV checks & scRGB hue preservation & HLSL output.
     assert_eq!(
         rotation_uv(DisplayRotation::Identity, 0.25, 0.75),

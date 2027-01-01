@@ -81,16 +81,19 @@ RWTexture2D<uint> grid : register(u0);
 void main(uint3 id : SV_DispatchThreadID) {{
     uint w, h;
     desktop.GetDimensions(w, h);
+    int2 maxCoord = int2(max(w, 1u) - 1u, max(h, 1u) - 1u);
     float3 rgb = 0;
     for (uint y = 0; y < 8; y++)
     for (uint x = 0; x < 8; x++) {{
         float2 uv = (id.xy + (float2(x, y) + 0.5) / 8) / float2({w}, {h});
-        rgb += desktop.Load(int3(({uv_expr}) * float2(w, h), 0)).rgb;
+        int2 coord = clamp(int2(({uv_expr}) * float2(w, h)), int2(0, 0), maxCoord);
+        rgb += desktop.Load(int3(coord, 0)).rgb;
     }}
     rgb = max(rgb / 64, 0);
     if ({linear_flag}) {{
         rgb /= max(1, max(rgb.r, max(rgb.g, rgb.b)));
-        rgb = lerp(12.92 * rgb, 1.055 * pow(rgb, 1.0 / 2.4) - 0.055, step(0.0031308, rgb));
+        float3 safeRgb = max(rgb, 1e-6);
+        rgb = lerp(12.92 * rgb, 1.055 * pow(safeRgb, 1.0 / 2.4) - 0.055, step(0.0031308, rgb));
     }}
     uint3 c = round(saturate(rgb) * 255);
     grid[id.xy] = (c.r << 16) | (c.g << 8) | c.b;
@@ -106,6 +109,7 @@ pub struct ScreenGrid {
     colors: Vec<LightingRgb>,
     capture: Option<Box<dyn ScreenCapture>>,
     next_sample: f64,
+    consecutive_failures: u32,
     initialized: bool,
     settling: bool,
     last_change: f64,
@@ -137,7 +141,14 @@ impl ScreenGrid {
     pub const STILL_FPS: u32 = 5;
     pub const STILL_THRESHOLD_SECONDS: f64 = 0.6;
     pub const RETRY_COOLDOWN_SECONDS: f64 = 3.0;
+    pub const MAX_RETRY_COOLDOWN_SECONDS: f64 = 60.0;
     const BLEND_FACTOR: f64 = 0.72;
+
+    pub fn retry_cooldown_seconds(consecutive_failures: u32) -> f64 {
+        let shift = consecutive_failures.saturating_sub(1).min(5);
+        (Self::RETRY_COOLDOWN_SECONDS * f64::from(1u32 << shift))
+            .min(Self::MAX_RETRY_COOLDOWN_SECONDS)
+    }
 
     pub fn new() -> Self {
         let len = Self::WIDTH * Self::HEIGHT;
@@ -146,6 +157,7 @@ impl ScreenGrid {
             colors: vec![LightingRgb::BLACK; len],
             capture: None,
             next_sample: 0.0,
+            consecutive_failures: 0,
             initialized: false,
             settling: false,
             last_change: 0.0,
@@ -156,6 +168,10 @@ impl ScreenGrid {
 
     pub fn is_still(&self) -> bool {
         self.is_still
+    }
+
+    pub fn is_in_cooldown(&self) -> bool {
+        self.capture.is_none() && self.consecutive_failures > 0
     }
 
     pub fn state(&self) -> SubsystemLifecycleState {
@@ -172,7 +188,10 @@ impl ScreenGrid {
     where
         F: FnOnce() -> Result<Box<dyn ScreenCapture>, String>,
     {
-        if now + 0.001 < self.next_sample {
+        // Guard against clock rewinds so cooldown never stalls permanently.
+        if now + 0.001 < self.next_sample
+            && self.next_sample - now <= Self::MAX_RETRY_COOLDOWN_SECONDS + 1.0
+        {
             return Ok(());
         }
         let fps = fps.max(1);
@@ -191,10 +210,15 @@ impl ScreenGrid {
         })();
 
         let fresh = match result {
-            Ok(fresh) => fresh,
+            Ok(fresh) => {
+                self.consecutive_failures = 0;
+                fresh
+            }
             Err(err) => {
+                let failures = self.consecutive_failures.saturating_add(1);
                 self.release();
-                self.next_sample = now + Self::RETRY_COOLDOWN_SECONDS;
+                self.consecutive_failures = failures;
+                self.next_sample = now + Self::retry_cooldown_seconds(failures);
                 return Err(err);
             }
         };
@@ -260,6 +284,7 @@ impl ScreenGrid {
         self.is_still = false;
         self.last_change = 0.0;
         self.next_sample = 0.0;
+        self.consecutive_failures = 0;
         self.samples.fill(0);
         self.colors.fill(LightingRgb::BLACK);
         self.state = SubsystemLifecycleState::Stopped;
@@ -293,8 +318,8 @@ pub struct WindowsScreenCapture {
     grid_tex: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
     readback_tex: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D,
     uav: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11UnorderedAccessView,
-    shader: Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ComputeShader>,
-    shader_linear_scrgb: Option<bool>,
+    shaders: [Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ComputeShader>; 2],
+    has_sampled: bool,
     copy_tex: Option<preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11Texture2D>,
     copy_srv: Option<
         preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView,
@@ -361,11 +386,13 @@ impl WindowsScreenCapture {
             ID3D11Device, ID3D11DeviceContext,
         };
         use preysense_platform::windows::Win32::Graphics::Dxgi::Common::{
-            DXGI_FORMAT_R32_UINT, DXGI_MODE_ROTATION_ROTATE90, DXGI_MODE_ROTATION_ROTATE180,
-            DXGI_MODE_ROTATION_ROTATE270, DXGI_SAMPLE_DESC,
+            DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM,
+            DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_UINT, DXGI_MODE_ROTATION_ROTATE90,
+            DXGI_MODE_ROTATION_ROTATE180, DXGI_MODE_ROTATION_ROTATE270, DXGI_SAMPLE_DESC,
         };
         use preysense_platform::windows::Win32::Graphics::Dxgi::{
-            CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput1,
+            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1, IDXGIOutput1,
+            IDXGIOutput5,
         };
         use preysense_platform::windows_core::Interface;
 
@@ -383,10 +410,25 @@ impl WindowsScreenCapture {
         let factory: IDXGIFactory1 =
             unsafe { CreateDXGIFactory1() }.map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
 
+        let supported_formats = [
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_FORMAT_R8G8B8A8_UNORM,
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+            DXGI_FORMAT_R10G10B10A2_UNORM,
+        ];
+        let mut last_err: Option<String> = None;
         let mut adapter_idx = 0u32;
         // SAFETY: Enumerating DXGI adapters on a valid factory interface.
         while let Ok(adapter) = unsafe { factory.EnumAdapters1(adapter_idx) } {
             adapter_idx += 1;
+            // Skip software/WARP adapters (e.g. Microsoft Basic Render Driver) which
+            // always return DXGI_ERROR_UNSUPPORTED for Desktop Duplication.
+            // SAFETY: GetDesc1 reads static adapter metadata without waking a sleeping GPU.
+            if let Ok(adapter_desc) = unsafe { adapter.GetDesc1() }
+                && (adapter_desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0
+            {
+                continue;
+            }
             let mut output_idx = 0u32;
             // SAFETY: Enumerating outputs attached to the current DXGI adapter.
             while let Ok(output) = unsafe { adapter.EnumOutputs(output_idx) } {
@@ -413,9 +455,6 @@ impl WindowsScreenCapture {
                     DisplayRotation::Identity
                 };
 
-                let primary: IDXGIOutput1 = output
-                    .cast()
-                    .map_err(|e| format!("IDXGIOutput1 cast failed: {e}"))?;
                 let levels = [D3D_FEATURE_LEVEL_11_0.0];
                 let mut device: Option<ID3D11Device> = None;
                 let mut context: Option<ID3D11DeviceContext> = None;
@@ -434,14 +473,50 @@ impl WindowsScreenCapture {
                         &mut context,
                     )
                 };
-                hr.ok()
-                    .map_err(|e| format!("D3D11CreateDevice failed: {e}"))?;
-                let device = device.ok_or_else(|| "D3D11 device was null".to_string())?;
-                let context = context.ok_or_else(|| "D3D11 context was null".to_string())?;
+                if let Err(e) = hr.ok() {
+                    last_err = Some(format!("D3D11CreateDevice failed: {e}"));
+                    continue;
+                }
+                let (Some(device), Some(context)) = (device, context) else {
+                    last_err = Some("D3D11 device or context was null".to_string());
+                    continue;
+                };
 
-                // SAFETY: Duplicate primary desktop output on its owning D3D11 device.
-                let duplication = unsafe { primary.DuplicateOutput(&device) }
-                    .map_err(|e| format!("DuplicateOutput failed: {e}"))?;
+                // Prefer IDXGIOutput5::DuplicateOutput1 (explicit formats for HDR/10-bit/hybrid
+                // outputs where legacy IDXGIOutput1::DuplicateOutput can return DXGI_ERROR_UNSUPPORTED).
+                // Fall back to IDXGIOutput1::DuplicateOutput if Output5 is unavailable or fails.
+                let duplication = match output.cast::<IDXGIOutput5>() {
+                    Ok(output5) => {
+                        // SAFETY: DuplicateOutput1 with a valid static format slice on its owning device.
+                        unsafe { output5.DuplicateOutput1(&device, 0, &supported_formats) }.or_else(
+                            |e1| match output.cast::<IDXGIOutput1>() {
+                                Ok(primary) => {
+                                    // SAFETY: Fallback to legacy DuplicateOutput on its owning device.
+                                    unsafe { primary.DuplicateOutput(&device) }.map_err(|e| {
+                                        format!("DuplicateOutput failed: {e} (DuplicateOutput1: {e1})")
+                                    })
+                                }
+                                Err(_) => Err(format!("DuplicateOutput1 failed: {e1}")),
+                            },
+                        )
+                    }
+                    Err(_) => match output.cast::<IDXGIOutput1>() {
+                        Ok(primary) => {
+                            // SAFETY: Duplicate primary desktop output on its owning D3D11 device.
+                            unsafe { primary.DuplicateOutput(&device) }
+                                .map_err(|e| format!("DuplicateOutput failed: {e}"))
+                        }
+                        Err(e) => Err(format!("IDXGIOutput1 cast failed: {e}")),
+                    },
+                };
+                let duplication = match duplication {
+                    Ok(d) => d,
+                    Err(e) => {
+                        // Keep searching remaining adapters/outputs (e.g. Optimus or virtual display).
+                        last_err = Some(e);
+                        continue;
+                    }
+                };
 
                 let grid_desc = D3D11_TEXTURE2D_DESC {
                     Width: ScreenGrid::WIDTH as u32,
@@ -490,8 +565,8 @@ impl WindowsScreenCapture {
                     grid_tex,
                     readback_tex,
                     uav,
-                    shader: None,
-                    shader_linear_scrgb: None,
+                    shaders: [None, None],
+                    has_sampled: false,
                     copy_tex: None,
                     copy_srv: None,
                     copy_tex_key: None,
@@ -501,7 +576,7 @@ impl WindowsScreenCapture {
             }
         }
 
-        Err("No primary display available.".into())
+        Err(last_err.unwrap_or_else(|| "No primary display available.".into()))
     }
 
     fn compile_sampler(
@@ -607,7 +682,7 @@ impl ScreenCapture for WindowsScreenCapture {
         }
         let _guard = ReleaseGuard(&self.duplication);
 
-        if frame_info.LastPresentTime == 0 && self.shader.is_some() {
+        if frame_info.LastPresentTime == 0 && self.has_sampled {
             return Ok(false); // Pointer-only update.
         }
         let resource = resource.ok_or_else(|| "acquired desktop resource was null".to_string())?;
@@ -619,10 +694,10 @@ impl ScreenCapture for WindowsScreenCapture {
         unsafe { texture.GetDesc(&mut desc) };
 
         let linear_scrgb = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-        if self.shader.is_none() || self.shader_linear_scrgb != Some(linear_scrgb) {
+        let shader_idx = usize::from(linear_scrgb);
+        if self.shaders[shader_idx].is_none() {
             let shader = self.compile_sampler(linear_scrgb)?;
-            self.shader = Some(shader);
-            self.shader_linear_scrgb = Some(linear_scrgb);
+            self.shaders[shader_idx] = Some(shader);
         }
 
         let srv: preysense_platform::windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView =
@@ -632,6 +707,11 @@ impl ScreenCapture for WindowsScreenCapture {
                     || self.copy_srv.is_none()
                     || self.copy_tex_key != Some(copy_key)
                 {
+                    // Release previous desktop texture before allocating the replacement
+                    // so two full-resolution surfaces are never resident at once.
+                    self.copy_srv = None;
+                    self.copy_tex = None;
+                    self.copy_tex_key = None;
                     let copy_desc = D3D11_TEXTURE2D_DESC {
                         Width: desc.Width,
                         Height: desc.Height,
@@ -678,7 +758,7 @@ impl ScreenCapture for WindowsScreenCapture {
                 srv.ok_or_else(|| "SRV was null".to_string())?
             };
 
-        let shader = self.shader.as_ref().expect("shader compiled");
+        let shader = self.shaders[shader_idx].as_ref().expect("shader compiled");
         let srvs = [Some(srv)];
         let uavs = [Some(self.uav.clone())];
         // SAFETY: Dispatch 6x3 thread groups covering 48x24 grid (8x8 threads per group).
@@ -693,7 +773,10 @@ impl ScreenCapture for WindowsScreenCapture {
                 1,
             );
             let clear_srvs = [None];
+            let clear_uavs = [None];
             self.context.CSSetShaderResources(0, Some(&clear_srvs));
+            self.context
+                .CSSetUnorderedAccessViews(0, 1, Some(clear_uavs.as_ptr()), None);
             self.context
                 .CopyResource(&self.readback_tex, &self.grid_tex);
         }
@@ -706,20 +789,30 @@ impl ScreenCapture for WindowsScreenCapture {
         }
         .map_err(|e| format!("Map staging readback failed: {e}"))?;
         let row_pitch = mapped.RowPitch as usize;
+        let min_row_bytes = ScreenGrid::WIDTH * core::mem::size_of::<u32>();
         let base_ptr = mapped.pData as *const u8;
-        if !base_ptr.is_null() {
+        let copy_res = if base_ptr.is_null() {
+            Err("staging readback map returned null pointer".to_string())
+        } else if row_pitch < min_row_bytes {
+            Err(format!(
+                "staging readback row pitch {row_pitch} smaller than {min_row_bytes}"
+            ))
+        } else {
             for y in 0..ScreenGrid::HEIGHT {
-                // SAFETY: D3D11 guarantees RowPitch bytes per row for HEIGHT rows.
-                let row_ptr = unsafe { base_ptr.add(y * row_pitch) } as *const u32;
-                let dst = &mut pixels[y * ScreenGrid::WIDTH..(y + 1) * ScreenGrid::WIDTH];
-                for (x, slot) in dst.iter_mut().enumerate() {
-                    // SAFETY: `row_ptr` points into the mapped staging texture with WIDTH elements per row.
-                    *slot = unsafe { row_ptr.add(x).read_unaligned() };
+                // SAFETY: D3D11 guarantees `row_pitch >= WIDTH * 4` bytes per row for HEIGHT rows,
+                // and `pixels` is checked above to contain at least `WIDTH * HEIGHT` entries.
+                unsafe {
+                    let src = base_ptr.add(y * row_pitch);
+                    let dst = pixels.as_mut_ptr().add(y * ScreenGrid::WIDTH).cast::<u8>();
+                    core::ptr::copy_nonoverlapping(src, dst, min_row_bytes);
                 }
             }
-        }
+            Ok(())
+        };
         // SAFETY: Always pair Unmap with successful Map.
         unsafe { self.context.Unmap(&self.readback_tex, 0) };
+        copy_res?;
+        self.has_sampled = true;
         Ok(true)
     }
 }

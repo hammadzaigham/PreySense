@@ -808,11 +808,15 @@ impl UnifiedLightingEngine {
             if screen_fps == 0 {
                 return 1;
             }
-            return if self.screen.as_ref().is_some_and(|s| s.is_still()) {
-                ScreenGrid::STILL_FPS.min(screen_fps)
-            } else {
-                screen_fps
-            };
+            if let Some(screen) = self.screen.as_ref() {
+                if screen.is_in_cooldown() {
+                    return 1;
+                }
+                if screen.is_still() {
+                    return ScreenGrid::STILL_FPS.min(screen_fps);
+                }
+            }
+            return screen_fps;
         }
         if self.live_preview_demand_count > 0 || !self.output_enabled {
             return fps;
