@@ -118,6 +118,20 @@ impl FanCurveView {
         Some(table)
     }
 
+    pub(super) fn can_edit_firmware_structure(&self) -> bool {
+        self.firmware_draft
+            .as_ref()
+            .is_some_and(|t| t.layout != NativeFanTableLayout::emira())
+    }
+
+    pub(super) fn can_add_firmware_point(&self) -> bool {
+        let Some(table) = self.firmware_draft.as_ref() else {
+            return false;
+        };
+        table.layout != NativeFanTableLayout::emira()
+            && self.active_canvas().points.len() < table.layout.writable_record_count
+    }
+
     pub(super) fn show_advanced_editor(&self) -> bool {
         self.supports_native_ec
             && self.fan_method == FanControlMethod::NativeEc
@@ -176,9 +190,11 @@ impl FanCurveView {
                 if gpu {
                     stage.gpu_fall_c = (rise - 1).max(0);
                     table.stages[i - 1].gpu_rise_c = rise;
+                    table.stages[i - 1].gpu_fall_c = table.stages[i - 1].gpu_fall_c.min(rise);
                 } else {
                     stage.cpu_fall_c = (rise - 1).max(0);
                     table.stages[i - 1].cpu_rise_c = rise;
+                    table.stages[i - 1].cpu_fall_c = table.stages[i - 1].cpu_fall_c.min(rise);
                 }
             }
             // Disabled trailing rows still share the last enabled target as a floor.
@@ -469,5 +485,120 @@ mod tests {
         assert!(!view.show_advanced_editor());
         assert!(view.stage_editor().is_none());
         assert!(view.packed_firmware_draft().is_none());
+    }
+
+    #[test]
+    fn firmware_curve_supports_full_keyboard_shortcuts_and_emira_blocks_structural_keys() {
+        let mut view = view_for(PowerMode::Balanced, 0);
+        let ctx = HwViewContext::default();
+        view.fan_mode = FanControlMode::Custom;
+        view.graph_focused = true;
+        assert_eq!(view.fan_method, FanControlMethod::NativeEc);
+        let initial_len = view.cpu_canvas.points.len();
+        let initial_rpm0 = view.cpu_canvas.points[0].value;
+
+        // Right selects Stage 0 lead-in, then next stage.
+        assert!(view.curve_shortcut(0x27, false, false, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
+        // Shift+Left/Right cannot move vertical-only Stage 0 lead-in.
+        assert!(!view.curve_shortcut(0x27, false, true, &ctx));
+        // Up nudges Stage 0 lead-in RPM +50 (bounded by Stage 1).
+        let stage1_rpm = view.cpu_canvas.points[1].value;
+        assert!(view.curve_shortcut(0x26, false, false, &ctx));
+        assert_eq!(
+            view.cpu_canvas.points[0].value,
+            (initial_rpm0 + 50).min(stage1_rpm)
+        );
+        // Backspace still undoes on Firmware curves.
+        assert!(view.curve_shortcut(0x08, false, false, &ctx));
+        assert_eq!(view.cpu_canvas.points[0].value, initial_rpm0);
+
+        // End/Home jump between last and first visible points.
+        assert!(view.curve_shortcut(0x23, false, false, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, Some((initial_len - 1) as i32));
+        assert!(view.curve_shortcut(0x24, false, false, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, Some(0));
+
+        // Right moves to Stage 1; Shift+Right nudges temperature +1°C.
+        assert!(view.curve_shortcut(0x27, false, false, &ctx));
+        assert_eq!(view.cpu_canvas.selected_stage, Some(1));
+        let temp1 = view.cpu_canvas.points[1].temperature_c;
+        assert!(view.curve_shortcut(0x27, false, true, &ctx));
+        assert_eq!(view.cpu_canvas.points[1].temperature_c, temp1 + 1);
+        assert!(view.curve_shortcut(0x25, false, true, &ctx));
+        assert_eq!(view.cpu_canvas.points[1].temperature_c, temp1);
+
+        // Insert adds a midpoint stage and Delete removes it cleanly.
+        let mut compass = FanCurveView::new();
+        compass.embedded = true;
+        compass.selected_mode = PowerMode::Turbo;
+        let compass_table = FactoryFanReference::create_compass_table(
+            PowerMode::Turbo.to_wmi_byte(),
+            None,
+        )
+        .unwrap();
+        compass.set_factory_table(
+            Some(&compass_table),
+            Some(&FanHardwareCapabilities::phn1671_ec105()),
+        );
+        compass.fan_mode = FanControlMode::Custom;
+        compass.fan_method = FanControlMethod::NativeEc;
+        compass.load_profile_points(&Default::default());
+        compass.graph_focused = true;
+        compass.cpu_canvas.can_add = true;
+        compass.cpu_canvas.can_remove = true;
+        let before_insert = compass.cpu_canvas.points.len();
+        assert!(before_insert < compass_table.layout.writable_record_count);
+        assert!(compass.curve_shortcut(0x27, false, false, &ctx));
+        assert!(compass.curve_shortcut(0x27, false, false, &ctx));
+        assert!(compass.curve_shortcut(0x2d, false, false, &ctx));
+        assert_eq!(compass.cpu_canvas.points.len(), before_insert + 1);
+        let inserted = compass.cpu_canvas.selected_stage.unwrap();
+        assert!(inserted >= 1);
+        // Inserted firmware draft must compile cleanly without violating fall <= rise.
+        assert!(compass.checked_firmware_draft().is_ok());
+        // Delete removes the inserted stage; Escape clears selection.
+        assert!(compass.curve_shortcut(0x2e, false, false, &ctx));
+        assert_eq!(compass.cpu_canvas.points.len(), before_insert);
+        assert!(compass.curve_shortcut(0x27, false, false, &ctx));
+        assert!(compass.curve_shortcut(0x1b, false, false, &ctx));
+        assert_eq!(compass.cpu_canvas.selected_stage, None);
+
+        // Emira blocks structural Insert and Delete while still allowing navigation.
+        let mut emira = FanCurveView::new();
+        emira.embedded = true;
+        emira.selected_mode = PowerMode::Balanced;
+        let emira_profile = FanHardwareProfileRegistry::all_profiles()
+            .into_iter()
+            .find(|p| p.profile_id == "Zpc")
+            .unwrap();
+        let mut emira_table = compass_table.clone();
+        emira_table.wmi_mode = PowerMode::Balanced.to_wmi_byte();
+        emira_table.layout = emira_profile.layout;
+        emira_table.stages = (0..emira_profile.layout.record_count)
+            .map(|i| preysense_core::fans::types::FactoryFanStage {
+                index: i,
+                transition_counter_raw: 5,
+                cpu_rise_c: if i < 6 { 50 + i as i32 * 5 } else { 127 },
+                cpu_fall_c: if i < 6 { 45 + i as i32 * 5 } else { 127 },
+                gpu_rise_c: if i < 6 { 50 + i as i32 * 5 } else { 127 },
+                gpu_fall_c: if i < 6 { 45 + i as i32 * 5 } else { 127 },
+                cpu_target_rpm: 1500 + i as i32 * 200,
+                gpu_target_rpm: 1500 + i as i32 * 200,
+                filter_flag_raw: 0,
+                raw_hex: String::new(),
+            })
+            .collect();
+        emira.set_factory_table(Some(&emira_table), Some(&emira_profile.capabilities));
+        emira.fan_mode = FanControlMode::Custom;
+        emira.fan_method = FanControlMethod::NativeEc;
+        emira.load_profile_points(&Default::default());
+        emira.graph_focused = true;
+        let emira_len = emira.cpu_canvas.points.len();
+        assert!(!emira.curve_shortcut(0x2d, false, false, &ctx));
+        assert!(emira.curve_shortcut(0x27, false, false, &ctx));
+        assert!(emira.curve_shortcut(0x27, false, false, &ctx));
+        assert!(!emira.curve_shortcut(0x2e, false, false, &ctx));
+        assert_eq!(emira.cpu_canvas.points.len(), emira_len);
     }
 }

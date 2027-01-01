@@ -3343,34 +3343,57 @@ impl LiveCompassFanAdapter {
         let expected_slot = CompassFanReference::factory_slot_for_mode(expected_wmi_mode)
             .ok_or_else(|| format!("Unsupported WMI mode 0x{expected_wmi_mode:02X}."))?
             as u8;
-        let ((fanm, stage), bytes) = QuantaEcSnapshotReader::try_read_coherent_snapshot(
-            || {
-                let fanm = read_it5570_xram_byte(driver, FANM_ADDR)?;
-                let stage = read_it5570_xram_byte(driver, STAGE_ADDR)?;
-                if fanm != expected_slot {
-                    return Err(format!(
-                        "FANM slot mismatch (expected 0x{expected_slot:02X} for mode 0x{expected_wmi_mode:02X}, read 0x{fanm:02X})."
-                    ));
+        let mut last_err = String::new();
+        for _attempt in 0..3 {
+            let mut fatal_err: Option<String> = None;
+            let result = QuantaEcSnapshotReader::try_read_coherent_snapshot(
+                || {
+                    let fanm = read_it5570_xram_byte(driver, FANM_ADDR)?;
+                    let stage = read_it5570_xram_byte(driver, STAGE_ADDR)?;
+                    if fanm != expected_slot {
+                        let msg = format!(
+                            "FANM slot mismatch (expected 0x{expected_slot:02X} for mode 0x{expected_wmi_mode:02X}, read 0x{fanm:02X})."
+                        );
+                        fatal_err = Some(msg.clone());
+                        return Err(msg);
+                    }
+                    if usize::from(stage) >= CompassFanReference::STAGE_COUNT {
+                        let msg = format!("Invalid ZGRJ CPU stage {stage}.");
+                        fatal_err = Some(msg.clone());
+                        return Err(msg);
+                    }
+                    Ok((fanm, stage))
+                },
+                |len| {
+                    let mut buf = vec![0u8; len];
+                    read_it5570_xram_bytes(driver, QUANTA_TABLE_BASE, &mut buf)?;
+                    Ok(buf)
+                },
+                SNAPSHOT_SIZE_BYTES,
+            );
+            match result {
+                Ok(((fanm, stage), bytes)) => {
+                    CompassFanReference::try_decode_snapshot(&bytes)
+                        .map_err(|e| format!("Invalid ZGRJ snapshot: {e}"))?;
+                    return Ok(CompassSnapshot {
+                        wmi_mode: expected_wmi_mode,
+                        fanm_slot: fanm,
+                        cpu_stage: usize::from(stage),
+                        table132: bytes,
+                    });
                 }
-                if usize::from(stage) >= CompassFanReference::STAGE_COUNT {
-                    return Err(format!("Invalid ZGRJ CPU stage {stage}."));
+                Err(_) if fatal_err.is_some() => {
+                    return Err(fatal_err.unwrap_or_default());
                 }
-                Ok((fanm, stage))
-            },
-            |len| {
-                let mut buf = vec![0u8; len];
-                read_it5570_xram_bytes(driver, QUANTA_TABLE_BASE, &mut buf)?;
-                Ok(buf)
-            },
-            SNAPSHOT_SIZE_BYTES,
-        )?;
-        CompassFanReference::try_decode_snapshot(&bytes)
-            .map_err(|e| format!("Invalid ZGRJ snapshot: {e}"))?;
-        Ok(CompassSnapshot {
-            wmi_mode: expected_wmi_mode,
-            fanm_slot: fanm,
-            cpu_stage: usize::from(stage),
-            table132: bytes,
+                Err(e) => {
+                    last_err = e;
+                }
+            }
+        }
+        Err(if last_err.is_empty() {
+            "EC fan table or selectors did not stabilize during coherent capture.".to_string()
+        } else {
+            last_err
         })
     }
 
@@ -3432,14 +3455,16 @@ impl LiveCompassFanAdapter {
                 restored: false,
                 baseline: None,
             })? as u8;
-        let initial = Self::read_coherent_snapshot(driver, expected_wmi_mode).map_err(|_| {
-            CompassApplyFailure {
-                detail: "Could not capture a coherent ZGRJ baseline snapshot before write."
-                    .to_string(),
-                restored: false,
-                baseline: None,
-            }
-        })?;
+        let initial =
+            Self::read_coherent_snapshot(driver, expected_wmi_mode).map_err(|reason| {
+                CompassApplyFailure {
+                    detail: format!(
+                        "Could not capture a coherent ZGRJ baseline snapshot before write: {reason}"
+                    ),
+                    restored: false,
+                    baseline: None,
+                }
+            })?;
         let baseline132 = initial.table132;
         let slot = CompassFanReference::factory_slot_for_mode(expected_wmi_mode).ok_or_else(
             || CompassApplyFailure {
@@ -3636,20 +3661,30 @@ impl FanHardwareAdapter for LiveCompassFanAdapter {
     }
 
     fn try_restore_factory_table(&mut self, wmi_mode: u8, _variant_bit: i32) -> Result<(), String> {
-        let slot = CompassFanReference::factory_slot_for_mode(wmi_mode)
-            .ok_or_else(|| format!("Unsupported WMI mode 0x{wmi_mode:02X}."))?;
         if !self.both_fans_auto() {
             return Err(
                 "Compass factory fan-table restoration requires both fans in OEM Auto.".to_string(),
             );
         }
         let driver = self.is_supported_hardware()?;
+        // Resolve the active mode from live WMI / FANM so a firmware mode switch
+        // (e.g. Balanced -> Turbo) verifies or restores the live slot instead of
+        // failing forever against a stale owned_mode.
+        let active_mode = (self.try_get_power_mode)()
+            .or_else(|| {
+                read_it5570_xram_byte(&driver, FANM_ADDR)
+                    .ok()
+                    .and_then(|slot| QuantaFanSlotMapping::balanced_first().wmi_mode_for_slot(slot))
+            })
+            .unwrap_or(wmi_mode);
+        let slot = CompassFanReference::factory_slot_for_mode(active_mode)
+            .ok_or_else(|| format!("Unsupported WMI mode 0x{active_mode:02X}."))?;
         let factory_stages = CompassFanReference::load_table(slot)?;
         let factory110 = CompassFanTableCompiler::compile(&factory_stages)?;
 
         match Self::apply_transaction(
             &driver,
-            wmi_mode,
+            active_mode,
             &factory110,
             self.owned_table110.as_deref(),
         ) {
@@ -3791,8 +3826,9 @@ impl crate::fans::zpc_controller::ZpcEcTransport for DriverZpcEcTransport {
         if driver.try_read_ite_ec_chip_id()?.chip_id != ZPC_EXPECTED_CHIP_ID {
             return None;
         }
-        let ((wmi_mode, fanm, variant_bit), snapshot_132) =
-            QuantaEcSnapshotReader::try_read_coherent_snapshot(
+        let mut zpc_snap = None;
+        for _attempt in 0..3 {
+            let res = QuantaEcSnapshotReader::try_read_coherent_snapshot(
                 || {
                     let wmi_mode = (self.try_get_power_mode)()
                         .ok_or_else(|| "WMI power mode unavailable.".to_string())?;
@@ -3806,8 +3842,13 @@ impl crate::fans::zpc_controller::ZpcEcTransport for DriverZpcEcTransport {
                     Ok(buf)
                 },
                 ZPC_SNAPSHOT_SIZE_BYTES,
-            )
-            .ok()?;
+            );
+            if let Ok(snap) = res {
+                zpc_snap = Some(snap);
+                break;
+            }
+        }
+        let ((wmi_mode, fanm, variant_bit), snapshot_132) = zpc_snap?;
         let active_stage = read_it5570_xram_byte(&driver, ZPC_FAN_STAGE_ADDRESS)
             .map(usize::from)
             .unwrap_or(0);
@@ -4085,8 +4126,10 @@ impl DiscoveryEcTransport for DriverDiscoveryEcTransport {
         if driver.try_read_ite_ec_chip_id()?.chip_id != DiscoveryFanReference::EXPECTED_CHIP_ID {
             return None;
         }
-        let ((mode, fanm, slot, stage, variant_selector), raw) =
-            QuantaEcSnapshotReader::try_read_coherent_snapshot(
+        let mut discovery_snap = None;
+        for _attempt in 0..3 {
+            let mut fatal = false;
+            let res = QuantaEcSnapshotReader::try_read_coherent_snapshot(
                 || {
                     let mode = (self.try_get_power_mode)()
                         .ok_or_else(|| "WMI power mode unavailable.".to_string())?;
@@ -4100,6 +4143,7 @@ impl DiscoveryEcTransport for DriverDiscoveryEcTransport {
                         || QuantaFanSlotMapping::balanced_first().slot_for_mode(mode) != Some(fanm)
                         || usize::from(stage) >= DiscoveryFanReference::STAGE_COUNT
                     {
+                        fatal = true;
                         return Err("Discovery EC selectors did not validate.".to_string());
                     }
                     Ok((mode, fanm, slot, stage, variant_selector))
@@ -4110,8 +4154,17 @@ impl DiscoveryEcTransport for DriverDiscoveryEcTransport {
                     Ok(buf)
                 },
                 SNAPSHOT_SIZE_BYTES,
-            )
-            .ok()?;
+            );
+            match res {
+                Ok(snap) => {
+                    discovery_snap = Some(snap);
+                    break;
+                }
+                Err(_) if fatal => return None,
+                Err(_) => {}
+            }
+        }
+        let ((mode, fanm, slot, stage, variant_selector), raw) = discovery_snap?;
         let bytes: [u8; SNAPSHOT_SIZE_BYTES] = raw.try_into().ok()?;
         Some(DiscoverySnapshot {
             mode,
@@ -4380,25 +4433,49 @@ impl LiveEtronFanAdapter {
         driver: &DriverBackend,
         mode: u8,
     ) -> Result<(i32, u8, u8, Vec<u8>), String> {
-        let (selectors, bytes) = QuantaEcSnapshotReader::try_read_coherent_snapshot(
-            || {
-                let current = (self.try_get_power_mode)()
-                    .ok_or_else(|| "Active WMI power mode unavailable.".to_string())?;
-                if current != mode {
-                    return Err("Active WMI power mode changed during ZGWB-E read.".to_string());
+        let mut last_err = String::new();
+        let mut snap = None;
+        for _attempt in 0..3 {
+            let mut fatal_err: Option<String> = None;
+            let res = QuantaEcSnapshotReader::try_read_coherent_snapshot(
+                || {
+                    let current = (self.try_get_power_mode)()
+                        .ok_or_else(|| "Active WMI power mode unavailable.".to_string())?;
+                    if current != mode {
+                        let msg = "Active WMI power mode changed during ZGWB-E read.".to_string();
+                        fatal_err = Some(msg.clone());
+                        return Err(msg);
+                    }
+                    let selector = read_it5570_xram_byte(driver, VARIANT_SELECTOR_ADDR)?;
+                    let fanm = read_it5570_xram_byte(driver, FANM_ADDR)?;
+                    let slot = read_it5570_xram_byte(driver, LOADED_SLOT_ADDR)?;
+                    Ok((selector, fanm, slot))
+                },
+                |len| {
+                    let mut buf = vec![0u8; len];
+                    read_it5570_xram_bytes(driver, QUANTA_TABLE_BASE, &mut buf)?;
+                    Ok(buf)
+                },
+                EtronFanReference::TABLE_LENGTH,
+            );
+            match res {
+                Ok(ok) => {
+                    snap = Some(ok);
+                    break;
                 }
-                let selector = read_it5570_xram_byte(driver, VARIANT_SELECTOR_ADDR)?;
-                let fanm = read_it5570_xram_byte(driver, FANM_ADDR)?;
-                let slot = read_it5570_xram_byte(driver, LOADED_SLOT_ADDR)?;
-                Ok((selector, fanm, slot))
-            },
-            |len| {
-                let mut buf = vec![0u8; len];
-                read_it5570_xram_bytes(driver, QUANTA_TABLE_BASE, &mut buf)?;
-                Ok(buf)
-            },
-            EtronFanReference::TABLE_LENGTH,
-        )?;
+                Err(_) if fatal_err.is_some() => {
+                    return Err(fatal_err.unwrap_or_default());
+                }
+                Err(e) => last_err = e,
+            }
+        }
+        let (selectors, bytes) = snap.ok_or_else(|| {
+            if last_err.is_empty() {
+                "ZGWB-E EC snapshot did not stabilize during coherent capture.".to_string()
+            } else {
+                last_err
+            }
+        })?;
         let (selector, fanm, slot) = selectors;
         let group = i32::from(selector & 3);
         if QuantaFanSlotMapping::balanced_first().slot_for_mode(mode) != Some(fanm)
@@ -4667,6 +4744,20 @@ impl FanHardwareAdapter for LiveEtronFanAdapter {
             return self.try_verify_factory_table(wmi_mode, variant_bit);
         };
         let driver = self.verify_driver_ready()?;
+        let live_mode = (self.try_get_power_mode)()
+            .ok_or_else(|| "Active WMI power mode unavailable.".to_string())?;
+        if live_mode != owned.mode {
+            // Mode switched in firmware: verify the live slot already matches its
+            // factory table before clearing stale ownership (zero EC writes).
+            let (group, fanm, slot, current) = self.read_snapshot_checked(driver.as_ref(), live_mode)?;
+            if !EtronFanReference::matches_factory(live_mode, group, fanm, slot, &current) {
+                return Err("ZGWB-E mode changed and active table does not match factory.".to_string());
+            }
+            if let Some(mut st) = try_lock_unpoisoned(&self.state) {
+                st.owned = None;
+            }
+            return Ok(());
+        }
         let (_, _, _, current) = self.read_snapshot_checked(driver.as_ref(), owned.mode)?;
         if !Self::rollback_bytes(driver.as_ref(), &current, &owned.baseline) {
             return Err("ZGWB-E factory table restoration could not be verified.".to_string());
@@ -6450,5 +6541,78 @@ mod tests {
         )
         .expect("Macan live adapter");
         assert_eq!(adapter.try_read_cooling_variant(), Some(2));
+    }
+
+    #[test]
+    fn compass_restore_resolves_live_mode_after_switch_and_preserves_snapshot_error() {
+        let balanced = PowerMode::Balanced.to_wmi_byte();
+        let turbo = PowerMode::Turbo.to_wmi_byte();
+        let balanced_slot = CompassFanReference::factory_slot_for_mode(balanced).unwrap();
+        let turbo_slot = CompassFanReference::factory_slot_for_mode(turbo).unwrap();
+        let balanced_factory =
+            CompassFanTableCompiler::compile(&CompassFanReference::load_table(balanced_slot).unwrap())
+                .unwrap();
+        let turbo_factory =
+            CompassFanTableCompiler::compile(&CompassFanReference::load_table(turbo_slot).unwrap())
+                .unwrap();
+
+        let mut custom_stages = CompassFanReference::load_table(balanced_slot).unwrap();
+        custom_stages[0].cpu_target_rpm = 1200;
+        let custom_bytes = CompassFanTableCompiler::compile(&custom_stages).unwrap();
+
+        let mut fake = FakeDriverDeviceOps::new_running();
+        fake.enable_ite_super_io(EXPECTED_ITE_CHIP_ID, false);
+        fake.ec_xram.insert(FANM_ADDR, balanced_slot as u8);
+        fake.ec_xram.insert(STAGE_ADDR, 1);
+        seed_xram_slice(&mut fake, QUANTA_TABLE_BASE, &balanced_factory);
+
+        let ops = Arc::new(Mutex::new(fake));
+        let driver = Arc::new(DriverBackend::new(DEFAULT_SERVICE_NAME, ops.clone(), None).unwrap());
+        driver.initialize(false).unwrap();
+        let live_mode = Arc::new(Mutex::new(balanced));
+        let live_mode_reader = Arc::clone(&live_mode);
+        let auto_ok = Arc::new(AtomicBool::new(true));
+        let auto_reader = Arc::clone(&auto_ok);
+
+        let id = FanReferenceIdentity::new("Predator PHN16-71", Some("V1.20"), Some("1.05"), None);
+        let mut adapter = LiveCompassFanAdapter::new(
+            id,
+            Arc::new(move || Some(Arc::clone(&driver))),
+            Arc::new(move || Some(*live_mode_reader.lock().unwrap())),
+        )
+        .with_both_fans_auto_reader(Arc::new(move || auto_reader.load(Ordering::SeqCst)));
+
+        // Apply custom table in Balanced.
+        adapter.try_apply_table(balanced, &custom_bytes).unwrap();
+        assert!(adapter.has_owned_table());
+
+        // Simulate firmware mode switch to Turbo: EC updates FANM and reloads Turbo factory table.
+        *live_mode.lock().unwrap() = turbo;
+        {
+            let mut g = ops.lock().unwrap();
+            g.ec_xram.insert(FANM_ADDR, turbo_slot as u8);
+            seed_xram_slice(&mut g, QUANTA_TABLE_BASE, &turbo_factory);
+        }
+
+        // Restoring with stale Balanced wmi_mode must verify the live Turbo factory table and clear ownership.
+        adapter.try_restore_factory_table(balanced, 0).unwrap();
+        assert!(!adapter.has_owned_table());
+        assert_eq!(
+            read_xram_slice(&ops.lock().unwrap(), QUANTA_TABLE_BASE, turbo_factory.len()),
+            turbo_factory
+        );
+
+        // Snapshot error detail must preserve the actual FANM mismatch instead of swallowing it.
+        *live_mode.lock().unwrap() = balanced;
+        let err = adapter.try_apply_table(balanced, &custom_bytes).unwrap_err();
+        assert!(
+            err.contains("FANM slot mismatch"),
+            "expected FANM mismatch detail, got: {err}"
+        );
+
+        // Non-Auto state must still refuse table restoration.
+        auto_ok.store(false, Ordering::SeqCst);
+        let err = adapter.try_restore_factory_table(turbo, 0).unwrap_err();
+        assert!(err.contains("OEM Auto"), "unexpected error: {err}");
     }
 }

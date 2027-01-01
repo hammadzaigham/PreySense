@@ -4348,6 +4348,45 @@ impl ProductionHardwareBackend {
         if self.subsystems.fan_adapter.is_some() {
             let _ = self.sync_live_fan_variant_bit();
         }
+        let need_cross_mode_restore = self.subsystems.fan_coordinator.is_native_ec_table_applied()
+            && self
+                .subsystems
+                .fan_coordinator
+                .owned_mode()
+                .is_some_and(|prev| prev != wmi_mode);
+        let ensure_auto = self.has_wmi_configured()
+            && matches!(
+                adapter_family,
+                crate::fans::types::FanFamilyId::Neo16S
+                    | crate::fans::types::FanFamilyId::Macan
+                    | crate::fans::types::FanFamilyId::Compass
+                    | crate::fans::types::FanFamilyId::Discovery
+                    | crate::fans::types::FanFamilyId::Zpc
+                    | crate::fans::types::FanFamilyId::Etron
+            );
+        if need_cross_mode_restore {
+            if ensure_auto && self.baselines.last_fan_mode != Some(FanControlMode::Auto) {
+                let _ = self.restore_auto_fan_behavior();
+            }
+            let prev_mode = self.subsystems.fan_coordinator.owned_mode().unwrap_or(wmi_mode);
+            let variant_bit = self.config.fan_variant_bit;
+            if let Some(adapter) = self.subsystems.fan_adapter.as_mut()
+                && let Err(e) = self
+                    .subsystems
+                    .fan_coordinator
+                    .try_restore_factory_table_if_owned(adapter.as_mut(), prev_mode, variant_bit)
+            {
+                ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
+                return CommandResult::partial_failure(
+                    request_id,
+                    generation,
+                    None,
+                    format!(
+                        "Could not restore previously owned native fan table for mode 0x{prev_mode:02X}: {e}"
+                    ),
+                );
+            }
+        }
         let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
             ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
             return CommandResult::unsupported(
@@ -4356,28 +4395,6 @@ impl ProductionHardwareBackend {
                 "No native EC fan hardware adapter attached.",
             );
         };
-        if self.subsystems.fan_coordinator.is_native_ec_table_applied()
-            && let Some(prev_mode) = self.subsystems.fan_coordinator.owned_mode()
-            && prev_mode != wmi_mode
-            && let Err(e) = self
-                .subsystems
-                .fan_coordinator
-                .try_restore_factory_table_if_owned(
-                    adapter.as_mut(),
-                    prev_mode,
-                    self.config.fan_variant_bit,
-                )
-        {
-            ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
-            return CommandResult::partial_failure(
-                request_id,
-                generation,
-                None,
-                format!(
-                    "Could not restore previously owned native fan table for mode 0x{prev_mode:02X}: {e}"
-                ),
-            );
-        }
         let factory =
             match adapter.try_read_live_factory_table(wmi_mode, self.config.fan_variant_bit) {
                 Ok(f) => f,
@@ -4414,6 +4431,19 @@ impl ProductionHardwareBackend {
                 })),
             );
         }
+        // Leave any prior Max/direct-boost fan behavior before writing a native table
+        // (Compass, Discovery, and ZPC strictly require both fans in OEM Auto).
+        if ensure_auto && self.baselines.last_fan_mode != Some(FanControlMode::Auto) {
+            let _ = self.restore_auto_fan_behavior();
+        }
+        let Some(adapter) = self.subsystems.fan_adapter.as_mut() else {
+            ec_permit.complete_err(self.config.clock.monotonic_nanos() / 1_000_000);
+            return CommandResult::unsupported(
+                request_id,
+                generation,
+                "No native EC fan hardware adapter attached.",
+            );
+        };
         if let Err(e) = self.subsystems.fan_coordinator.try_apply_native_table(
             adapter.as_mut(),
             wmi_mode,
@@ -6548,6 +6578,20 @@ impl HardwareBackend for ProductionHardwareBackend {
             self.software_last_native_recheck_ms = 0;
             self.software_native_auto_applied = false;
         }
+        let payload = match mode {
+            FanControlMode::Auto => WMI_FAN_BEHAVIOR_AUTO,
+            FanControlMode::Max => WMI_FAN_BEHAVIOR_MAX,
+            FanControlMode::Custom => WMI_FAN_BEHAVIOR_CUSTOM,
+        };
+        // On Auto/Max handoff, leave any prior Max/Custom behavior before restoring
+        // factory tables on families that require both fans in OEM Auto (Compass,
+        // Discovery, ZPC). Matches C# v3.4.8.5 MainViewModel.Fans.cs.
+        let mut wmi_res = None;
+        if mode == FanControlMode::Auto {
+            wmi_res = Some(self.exec_gaming_wmi(wmi_defs::METHOD_SET_FAN_BEHAVIOR, payload));
+        } else if mode == FanControlMode::Max && self.has_owned_fan_table() {
+            let _ = self.restore_auto_fan_behavior();
+        }
         if matches!(mode, FanControlMode::Auto | FanControlMode::Max)
             && self.has_owned_fan_table()
         {
@@ -6581,12 +6625,8 @@ impl HardwareBackend for ProductionHardwareBackend {
                 }
             }
         }
-        let payload = match mode {
-            FanControlMode::Auto => WMI_FAN_BEHAVIOR_AUTO,
-            FanControlMode::Max => WMI_FAN_BEHAVIOR_MAX,
-            FanControlMode::Custom => WMI_FAN_BEHAVIOR_CUSTOM,
-        };
-        let wmi_res = self.exec_gaming_wmi(wmi_defs::METHOD_SET_FAN_BEHAVIOR, payload);
+        let wmi_res = wmi_res
+            .unwrap_or_else(|| self.exec_gaming_wmi(wmi_defs::METHOD_SET_FAN_BEHAVIOR, payload));
         match (table_restore_err, wmi_res) {
             (Some(err), Ok(_)) => {
                 self.baselines.last_fan_mode = Some(mode);
@@ -6936,6 +6976,9 @@ impl HardwareBackend for ProductionHardwareBackend {
         let variant_bit = self.config.fan_variant_bit;
         let mut table_err: Option<String> = None;
 
+        // Return both fans to OEM Auto before restoring native tables (Compass,
+        // Discovery, ZPC require both fans in Auto). Matches C# v3.4.8.5.
+        let auto_ok = self.restore_auto_fan_behavior();
         if self.has_owned_fan_table() {
             self.sync_shared_driver();
             let target = self.subsystems.fan_coordinator.owned_mode().or(active);
@@ -6966,7 +7009,6 @@ impl HardwareBackend for ProductionHardwareBackend {
             }
         }
 
-        let auto_ok = self.restore_auto_fan_behavior();
         match (table_err, auto_ok) {
             (None, true) => Ok(()),
             (Some(err), false) => Err(HardwareBackendError::PartialFailure(format!(

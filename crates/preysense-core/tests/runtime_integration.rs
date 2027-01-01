@@ -6654,3 +6654,214 @@ fn cached_supported_modes_invalidated_on_refresh_identity_and_fallback_resume() 
     );
     assert_eq!(st_b.lock().unwrap().mask_calls, 2);
 }
+
+#[test]
+fn auto_max_and_restore_switch_wmi_to_auto_before_restoring_owned_compass_table() {
+    use preysense_core::fans::references::FactoryFanReference;
+    use preysense_core::fans::types::{FactoryFanTable, FanCurveProfile, FanFamilyId};
+
+    struct AutoRequiredCompassAdapter {
+        owned: bool,
+        auto_mode: Arc<Mutex<bool>>,
+    }
+    impl FanHardwareAdapter for AutoRequiredCompassAdapter {
+        fn family(&self) -> FanFamilyId {
+            FanFamilyId::Compass
+        }
+        fn has_owned_table(&self) -> bool {
+            self.owned
+        }
+        fn requires_resume_ownership_proof(&self) -> bool {
+            false
+        }
+        fn try_read_live_factory_table(
+            &mut self,
+            wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<FactoryFanTable, String> {
+            FactoryFanReference::create_compass_table(wmi_mode, None)
+                .ok_or_else(|| "missing compass table".into())
+        }
+        fn try_verify_factory_table(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn try_apply_table(&mut self, _wmi_mode: u8, _table132: &[u8]) -> Result<(), String> {
+            self.owned = true;
+            Ok(())
+        }
+        fn try_restore_factory_table(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+        ) -> Result<(), String> {
+            if !*self.auto_mode.lock().unwrap() {
+                return Err(
+                    "Compass factory fan-table restoration requires both fans in OEM Auto."
+                        .to_string(),
+                );
+            }
+            self.owned = false;
+            Ok(())
+        }
+        fn try_encode_firmware_profile(
+            &self,
+            _profile: &FanCurveProfile,
+            _factory: &FactoryFanTable,
+        ) -> Result<Vec<u8>, String> {
+            Ok(vec![0u8; 110])
+        }
+        fn verify_owned_table_after_resume(
+            &mut self,
+            _wmi_mode: u8,
+            _variant_bit: i32,
+            _expected_owned_table132: &[u8],
+        ) -> bool {
+            false
+        }
+    }
+
+    struct TrackingFanWmi {
+        auto_mode: Arc<Mutex<bool>>,
+        writes: Arc<Mutex<Vec<u64>>>,
+    }
+    impl WmiSession for TrackingFanWmi {
+        fn namespace(&self) -> &str {
+            "root\\WMI"
+        }
+        fn get_object(&mut self, _path: &str) -> Result<WmiObject, WmiError> {
+            Ok(WmiObject::default())
+        }
+        fn exec_query(&mut self, _wql: &str) -> Result<Vec<WmiObject>, WmiError> {
+            Ok(Vec::new())
+        }
+        fn exec_method(
+            &mut self,
+            _object_path: &str,
+            method_name: &str,
+            inputs: &[(&str, WmiValue)],
+        ) -> Result<WmiObject, WmiError> {
+            let arg = inputs
+                .first()
+                .and_then(|(_, v)| v.as_u64())
+                .unwrap_or_default();
+            let mut out = WmiObject::default();
+            match method_name {
+                "GetGamingMiscSetting" => {
+                    out.properties.insert(
+                        "gmOutput".into(),
+                        WmiValue::U64((PowerMode::Turbo.to_wmi_byte() as u64) << 8),
+                    );
+                }
+                "SetGamingFanBehavior" => {
+                    self.writes.lock().unwrap().push(arg);
+                    *self.auto_mode.lock().unwrap() = arg == 0x41_0009;
+                    out.properties.insert("gmOutput".into(), WmiValue::U64(0));
+                }
+                _ => {}
+            }
+            Ok(out)
+        }
+    }
+
+    let clock = Arc::new(FakeClock::new(0, 0));
+    let auto_mode = Arc::new(Mutex::new(false));
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let mut cfg = HardwareRuntimeConfig::new("Predator PHN16-71", clock.clone());
+    cfg.bios_version = Some("V1.20".into());
+    cfg.ec_version = Some("1.05".into());
+    let mut sub = RuntimeSubsystems::with_providers(
+        clock,
+        Arc::new(FakePowerStateProvider::with_power_state(Some(
+            POWER_DEVICE_D3,
+        ))),
+        Arc::new(|| PowerSourceKind::Ac),
+    );
+    sub.wmi_session = Some(Box::new(TrackingFanWmi {
+        auto_mode: auto_mode.clone(),
+        writes: writes.clone(),
+    }));
+    sub.fan_adapter = Some(Box::new(AutoRequiredCompassAdapter {
+        owned: false,
+        auto_mode: auto_mode.clone(),
+    }));
+    let mut rt = make_runtime(cfg, sub);
+
+    // 1. Owned table while fans are in Max/non-Auto -> SetMode(Auto) must send Auto FIRST and restore cleanly.
+    let subs = rt.coordinator_mut().backend_mut().subsystems_mut();
+    let adapter = subs.fan_adapter.as_deref_mut().unwrap();
+    subs.fan_coordinator
+        .try_apply_native_table(adapter, PowerMode::Turbo.to_wmi_byte(), &[0u8; 110])
+        .unwrap();
+    *auto_mode.lock().unwrap() = false;
+    writes.lock().unwrap().clear();
+    assert_eq!(
+        rt.handle_command(env(
+            1,
+            None,
+            HardwareCommand::Fan(FanCommand::SetMode(preysense_contracts::FanControlMode::Auto)),
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(*writes.lock().unwrap(), vec![0x41_0009]);
+    assert!(!rt
+        .coordinator()
+        .backend()
+        .subsystems()
+        .fan_coordinator
+        .is_native_ec_table_applied());
+
+    // 2. Owned table while fans are in non-Auto -> SetMode(Max) must transition Auto -> restore -> Max.
+    let subs = rt.coordinator_mut().backend_mut().subsystems_mut();
+    let adapter = subs.fan_adapter.as_deref_mut().unwrap();
+    subs.fan_coordinator
+        .try_apply_native_table(adapter, PowerMode::Turbo.to_wmi_byte(), &[0u8; 110])
+        .unwrap();
+    *auto_mode.lock().unwrap() = false;
+    writes.lock().unwrap().clear();
+    assert_eq!(
+        rt.handle_command(env(
+            2,
+            None,
+            HardwareCommand::Fan(FanCommand::SetMode(preysense_contracts::FanControlMode::Max)),
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(*writes.lock().unwrap(), vec![0x41_0009, 0x82_0009]);
+    assert!(!rt
+        .coordinator()
+        .backend()
+        .subsystems()
+        .fan_coordinator
+        .is_native_ec_table_applied());
+
+    // 3. Owned table while fans are in non-Auto -> RestoreFactory must send Auto FIRST and restore cleanly.
+    let subs = rt.coordinator_mut().backend_mut().subsystems_mut();
+    let adapter = subs.fan_adapter.as_deref_mut().unwrap();
+    subs.fan_coordinator
+        .try_apply_native_table(adapter, PowerMode::Turbo.to_wmi_byte(), &[0u8; 110])
+        .unwrap();
+    *auto_mode.lock().unwrap() = false;
+    writes.lock().unwrap().clear();
+    assert_eq!(
+        rt.handle_command(env(
+            3,
+            None,
+            HardwareCommand::Fan(FanCommand::RestoreFactory),
+        ))
+        .outcome,
+        CommandOutcome::Applied
+    );
+    assert_eq!(*writes.lock().unwrap(), vec![0x41_0009]);
+    assert!(!rt
+        .coordinator()
+        .backend()
+        .subsystems()
+        .fan_coordinator
+        .is_native_ec_table_applied());
+}

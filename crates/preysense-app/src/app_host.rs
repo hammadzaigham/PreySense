@@ -10866,7 +10866,38 @@ impl AppRuntimeCore {
                         == preysense_contracts::FanControlMode::Custom
                 });
                 if active_is_custom && self.session_fan_override().is_none() {
-                    self.apply_active_fan_profile();
+                    let (_, _, _, profile, _, _) =
+                        self.build_active_fan_profile_spec(self.state.active_mode);
+                    let has_curve_authority = match &self.backend {
+                        HardwareBackendSlot::Production { runtime, .. } => {
+                            runtime.has_complete_custom_fan_authority()
+                        }
+                        HardwareBackendSlot::Simulator(_) => false,
+                    };
+                    let has_saved_curve = match method {
+                        preysense_contracts::FanControlMethod::Software => {
+                            !profile.software_cooling_points.is_empty()
+                        }
+                        preysense_contracts::FanControlMethod::NativeEc => profile
+                            .native_stages
+                            .as_ref()
+                            .is_some_and(|s| !s.is_empty()),
+                    };
+                    if has_curve_authority && !has_saved_curve {
+                        // Do not disarm into a guaranteed "no curve points configured" error when
+                        // switching methods before a curve is saved for the new method; hand fans
+                        // safely back to OEM Auto until the user saves a curve.
+                        self.disarm_software_fan_loop();
+                        self.send_command(
+                            HardwareCommand::Fan(FanCommand::SetMode(
+                                preysense_contracts::FanControlMode::Auto,
+                            )),
+                            Some("fan_mode"),
+                        );
+                        let _ = self.sync_telemetry_demand();
+                    } else {
+                        self.apply_active_fan_profile();
+                    }
                 } else {
                     self.sync_effective_software_fan_curve();
                 }
@@ -10956,6 +10987,50 @@ impl AppRuntimeCore {
                     2 => SoftwareFanResponseMode::Smooth,
                     _ => SoftwareFanResponseMode::Balanced,
                 };
+                let mut native_stages = native_stages;
+                if fan_mode == preysense_contracts::FanControlMode::Custom
+                    && method == preysense_contracts::FanControlMethod::NativeEc
+                    && native_stages.is_none()
+                    && self
+                        .store
+                        .read(|cfg| cfg.profiles.mode(key).fan.native_stages.is_none())
+                {
+                    let (fallback_stages, needs_stages) = match &self.backend {
+                        HardwareBackendSlot::Production { runtime, .. } => {
+                            let packed = runtime.factory_fan_table(mode).and_then(|(table, _)| {
+                                if !table.layout.is_live_write_supported() {
+                                    return None;
+                                }
+                                let rows: Vec<V4NativeEcStage> = table.stages
+                                    [..table.layout.writable_record_count.min(table.stages.len())]
+                                    .iter()
+                                    .map(|s| V4NativeEcStage {
+                                        cpu_rise_c: s.cpu_rise_c,
+                                        cpu_fall_c: s.cpu_fall_c,
+                                        gpu_rise_c: s.gpu_rise_c,
+                                        gpu_fall_c: s.gpu_fall_c,
+                                        cpu_target_rpm: s.cpu_target_rpm,
+                                        gpu_target_rpm: s.gpu_target_rpm,
+                                        transition_counter: s.transition_counter_raw,
+                                        filter_enabled: s.filter_flag_raw == 1,
+                                    })
+                                    .collect();
+                                (!rows.is_empty()).then(|| Box::new(pack_native_stages(&rows, None, None)))
+                            });
+                            (packed, runtime.has_complete_custom_fan_authority())
+                        }
+                        HardwareBackendSlot::Simulator(_) => (None, false),
+                    };
+                    if let Some(table) = fallback_stages {
+                        native_stages = Some(table);
+                    } else if needs_stages {
+                        self.reject_tuning_save(
+                            mode,
+                            "No firmware fan table available for Custom mode",
+                        );
+                        return;
+                    }
+                }
                 let saved_firmware = native_stages.is_some();
                 let (rom_boost_curve, factory_boost_table) = match &self.backend {
                     HardwareBackendSlot::Production { runtime, .. } => {

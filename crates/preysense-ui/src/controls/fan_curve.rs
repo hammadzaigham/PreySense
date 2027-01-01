@@ -448,6 +448,56 @@ impl FanCurveCanvas {
         }
     }
 
+    pub fn select_edge_point(&mut self, last: bool) -> bool {
+        let mut visible = self
+            .points
+            .iter()
+            .filter(|p| self.is_plottable(p));
+        let target = if last { visible.next_back() } else { visible.next() };
+        if let Some(point) = target {
+            self.selected_stage = Some(point.stage);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn nudge_selected_temp(&mut self, right: bool) -> bool {
+        let Some(idx) = self
+            .points
+            .iter()
+            .position(|p| Some(p.stage) == self.selected_stage && self.is_plottable(p))
+        else {
+            return false;
+        };
+        if self.mode == FanCurveMode::Firmware && self.points[idx].is_lead_in {
+            return false;
+        }
+        let min_t = if idx == 0 {
+            MIN_CELSIUS
+        } else {
+            (self.points[idx - 1].temperature_c + 1)
+                .max(i32::from(self.mode == FanCurveMode::Firmware))
+        };
+        let max_t = if idx + 1 == self.points.len() {
+            MAX_CELSIUS
+        } else {
+            self.points[idx + 1].temperature_c - 1
+        };
+        if min_t > max_t {
+            return false;
+        }
+        let next_temp = (self.points[idx].temperature_c + if right { 1 } else { -1 })
+            .clamp(min_t, max_t);
+        if next_temp == self.points[idx].temperature_c {
+            return false;
+        }
+        self.points[idx].temperature_c = next_temp;
+        let current_val = self.points[idx].value;
+        self.set_point_value(idx, current_val);
+        true
+    }
+
     pub fn nudge_selected(&mut self, up: bool) -> bool {
         let Some(i) = self
             .points
@@ -577,6 +627,67 @@ impl FanCurveCanvas {
         for (i, p) in self.points.iter_mut().enumerate() {
             p.stage = i as i32;
         }
+        true
+    }
+
+    /// Inserts a Firmware stage point at `(temp_c, value)` after Stage 0 lead-in while
+    /// keeping temperature strictly increasing and RPM monotonic (matching `NativeFanStageGraph`).
+    pub fn add_firmware_point(&mut self, temp_c: i32, value: i32) -> bool {
+        if !self.can_add || self.mode != FanCurveMode::Firmware {
+            return false;
+        }
+        let desired_t = temp_c.clamp(1, MAX_CELSIUS);
+        if self
+            .points
+            .iter()
+            .any(|p| !p.is_lead_in && p.temperature_c == desired_t)
+        {
+            return false;
+        }
+        let insert_idx = self
+            .points
+            .iter()
+            .position(|p| !p.is_lead_in && p.temperature_c > desired_t)
+            .unwrap_or(self.points.len())
+            .max(usize::from(
+                self.points.first().is_some_and(|p| p.is_lead_in),
+            ));
+        let min_t = insert_idx
+            .checked_sub(1)
+            .map_or(1, |prev| {
+                if self.points[prev].is_lead_in {
+                    1
+                } else {
+                    (self.points[prev].temperature_c + 1).max(1)
+                }
+            });
+        let max_t = self
+            .points
+            .get(insert_idx)
+            .map_or(MAX_CELSIUS, |next| next.temperature_c - 1);
+        if min_t > max_t {
+            return false;
+        }
+        let t = desired_t.clamp(min_t, max_t);
+        let low = insert_idx
+            .checked_sub(1)
+            .map_or(0, |prev| self.points[prev].value);
+        let high = self
+            .points
+            .get(insert_idx)
+            .map_or(self.max_rpm, |next| next.value);
+        let mut v = self.bounded_value(t, value);
+        if low <= high {
+            v = v.clamp(low, high);
+        }
+        self.points.insert(
+            insert_idx,
+            FanGraphPoint::firmware_stage(insert_idx as i32, t, v),
+        );
+        for (i, p) in self.points.iter_mut().enumerate() {
+            p.stage = i as i32;
+        }
+        self.selected_stage = Some(insert_idx as i32);
         true
     }
 

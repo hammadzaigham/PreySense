@@ -1525,10 +1525,24 @@ impl FanCurveView {
                 .selected_stage
                 .is_some_and(|stage| self.remove_point(stage)),
             (false, false, 0x1b) => self.active_canvas_mut().selected_stage.take().is_some(),
-            (false, false, 0x25 | 0x27) if software => {
+            (false, false, 0x25 | 0x27) => {
                 self.active_canvas_mut().navigate_point(vk == 0x27)
             }
-            (false, false, 0x26 | 0x28) if software => {
+            (false, true, 0x25 | 0x27) => {
+                let before = self.capture_curve_undo();
+                if !self.active_canvas_mut().nudge_selected_temp(vk == 0x27) {
+                    return false;
+                }
+                if before.points != self.active_canvas().points {
+                    self.push_curve_undo(before);
+                    self.unsaved_custom_draft = true;
+                }
+                true
+            }
+            (false, false, 0x24 | 0x23) => {
+                self.active_canvas_mut().select_edge_point(vk == 0x23)
+            }
+            (false, false, 0x26 | 0x28) => {
                 let before = self.capture_curve_undo();
                 if !self.active_canvas_mut().nudge_selected(vk == 0x26) {
                     return false;
@@ -1539,8 +1553,91 @@ impl FanCurveView {
                 }
                 true
             }
+            (false, false, 0x2d) => {
+                if software {
+                    self.insert_midpoint_software_point()
+                } else {
+                    self.insert_midpoint_firmware_point()
+                }
+            }
             _ => false,
         }
+    }
+
+    fn insert_midpoint_software_point(&mut self) -> bool {
+        let Some((temp, value)) = self.midpoint_insert_candidate(false) else {
+            return false;
+        };
+        if !self.add_software_point(temp, value) {
+            return false;
+        }
+        if let Some(pt) = self
+            .active_canvas()
+            .points
+            .iter()
+            .find(|p| p.temperature_c == temp)
+        {
+            let stage = pt.stage;
+            self.active_canvas_mut().selected_stage = Some(stage);
+        }
+        true
+    }
+
+    fn insert_midpoint_firmware_point(&mut self) -> bool {
+        if !self.can_add_firmware_point() {
+            return false;
+        }
+        let Some((temp, value)) = self.midpoint_insert_candidate(true) else {
+            return false;
+        };
+        let undo = self.capture_curve_undo();
+        if !self.active_canvas_mut().add_firmware_point(temp, value) {
+            return false;
+        }
+        self.push_curve_undo(undo);
+        self.unsaved_custom_draft = true;
+        true
+    }
+
+    fn midpoint_insert_candidate(&self, firmware: bool) -> Option<(i32, i32)> {
+        let canvas = self.active_canvas();
+        let temp_points: Vec<FanGraphPoint> = canvas
+            .points
+            .iter()
+            .copied()
+            .filter(|p| canvas.is_plottable(p) && (!firmware || !p.is_lead_in))
+            .collect();
+        let min_allowed = i32::from(firmware);
+        let preferred = if temp_points.len() < 2 {
+            60
+        } else {
+            let sel = canvas.selected_stage;
+            let idx = temp_points.iter().position(|p| Some(p.stage) == sel);
+            let pair = match idx {
+                Some(i) if i + 1 < temp_points.len() => (temp_points[i], temp_points[i + 1]),
+                _ => (temp_points[0], temp_points[1]),
+            };
+            (pair.0.temperature_c + pair.1.temperature_c) / 2
+        };
+        let occupied = |t: i32| {
+            temp_points.iter().any(|p| p.temperature_c == t)
+        };
+        let target_temp = if !occupied(preferred) && (min_allowed..=100).contains(&preferred) {
+            Some(preferred)
+        } else {
+            // Find any open integer gap between consecutive points (matching NativeFanStageGraph Insert).
+            temp_points
+                .windows(2)
+                .find_map(|w| {
+                    let mid = (w[0].temperature_c + w[1].temperature_c) / 2;
+                    (w[1].temperature_c - w[0].temperature_c >= 2 && !occupied(mid)).then_some(mid)
+                })
+                .or_else(|| {
+                    (min_allowed..=100).find(|&t| !occupied(t))
+                })
+        }?;
+        let (_, value) = canvas.insertion_point(target_temp, false);
+        Some((target_temp, value))
     }
 
     pub fn add_software_point(&mut self, temp_c: i32, rpm: i32) -> bool {
@@ -1556,8 +1653,17 @@ impl FanCurveView {
     }
 
     pub fn remove_point(&mut self, stage: i32) -> bool {
-        if self.fan_method == FanControlMethod::NativeEc && !(1..=10).contains(&stage) {
-            return false;
+        if self.fan_method == FanControlMethod::NativeEc {
+            if !self.can_edit_firmware_structure() {
+                return false;
+            }
+            let max_stage = self
+                .firmware_draft
+                .as_ref()
+                .map_or(11, |t| t.layout.writable_record_count);
+            if stage < 1 || stage as usize >= max_stage {
+                return false;
+            }
         }
         let undo = self.capture_curve_undo();
         let active = self.active_canvas_mut();
