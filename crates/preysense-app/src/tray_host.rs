@@ -181,6 +181,8 @@ pub enum TrayEvent {
     // The AC/battery power source changed.
     PowerStatusChanged,
     DisplaySessionStatus(i32),
+    // The interactive Windows session was unlocked (`WTS_SESSION_UNLOCK`).
+    SessionUnlocked,
     // The display configuration, a monitor, or a display adapter changed.
     DisplayChanged,
     HidDeviceChanged { arrived: bool },

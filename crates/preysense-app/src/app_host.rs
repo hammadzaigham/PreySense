@@ -9366,9 +9366,19 @@ impl AppRuntimeCore {
                 }
             }
             TrayEvent::DisplaySessionStatus(value @ (0 | 1)) => {
+                let was_off = self.display_off;
                 self.display_off = value == 0;
                 if let Some(host) = &self.lighting_host {
                     host.set_display_off(self.display_off || self.suspended);
+                }
+                if was_off && !self.display_off && !self.suspended {
+                    self.clear_software_idle_dim_and_reset_activity();
+                }
+            }
+            TrayEvent::SessionUnlocked => {
+                if !self.suspended && !self.shut_down {
+                    self.clear_software_idle_dim_and_reset_activity();
+                    self.begin_unlock_lighting_restore(Instant::now());
                 }
             }
             TrayEvent::TaskbarCreated | TrayEvent::DisplaySessionStatus(_) => {}

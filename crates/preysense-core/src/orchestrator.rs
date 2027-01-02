@@ -559,6 +559,9 @@ impl<B: HardwareBackend + 'static> HardwareCoordinator<B> {
         match self.backend.write_power_mode(mode) {
             Ok(actual) => {
                 self.state.power_mode.confirm(actual, generation);
+                // Switching power modes resets EC fan behavior on Acer laptops;
+                // clear cached fan mode so follow-up SetMode(Auto/Max/Custom) writes through.
+                self.state.fan_mode.confirmed = None;
                 let _ = self.event_tx.try_send(HardwareEvent::PowerModeChanged {
                     mode: actual,
                     generation,
@@ -1443,5 +1446,51 @@ mod tests {
                 Some(RecordedOp::SetFanMode(m)) if *m == mode
             ));
         }
+    }
+
+    #[test]
+    fn power_mode_change_clears_confirmed_fan_mode_preventing_stale_noop() {
+        let (mut coord, _rx, _clock) = make_coord(MockHardwareBackend::default());
+
+        let set_mode = coord.handle_command(CommandEnvelope {
+            request_id: RequestId(1),
+            expected_generation: None,
+            supersede_key: None,
+            command: HardwareCommand::SetPowerMode(PowerMode::Balanced),
+        });
+        assert_eq!(set_mode.outcome, CommandOutcome::Applied);
+
+        let set_fan = coord.handle_command(CommandEnvelope {
+            request_id: RequestId(2),
+            expected_generation: None,
+            supersede_key: None,
+            command: HardwareCommand::Fan(FanCommand::SetMode(FanControlMode::Auto)),
+        });
+        assert_eq!(set_fan.outcome, CommandOutcome::Applied);
+        assert_eq!(coord.state().fan_mode.confirmed, Some(FanControlMode::Auto));
+
+        let switch_mode = coord.handle_command(CommandEnvelope {
+            request_id: RequestId(3),
+            expected_generation: None,
+            supersede_key: None,
+            command: HardwareCommand::SetPowerMode(PowerMode::Quiet),
+        });
+        assert_eq!(switch_mode.outcome, CommandOutcome::Applied);
+        assert_eq!(coord.state().fan_mode.confirmed, None);
+
+        let recorded_before = coord.backend().recorded.len();
+        let reapply_auto = coord.handle_command(CommandEnvelope {
+            request_id: RequestId(4),
+            expected_generation: None,
+            supersede_key: None,
+            command: HardwareCommand::Fan(FanCommand::SetMode(FanControlMode::Auto)),
+        });
+        assert_eq!(reapply_auto.outcome, CommandOutcome::Applied);
+        assert_eq!(coord.state().fan_mode.confirmed, Some(FanControlMode::Auto));
+        assert_eq!(coord.backend().recorded.len(), recorded_before + 1);
+        assert!(matches!(
+            coord.backend().recorded.last(),
+            Some(RecordedOp::SetFanMode(FanControlMode::Auto))
+        ));
     }
 }

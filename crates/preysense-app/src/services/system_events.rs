@@ -18,8 +18,10 @@ use preysense_platform::power::{OwnedPowerSettingNotification, read_system_power
 use preysense_platform::windows::Win32::Devices::Display::{
     GUID_DEVINTERFACE_DISPLAY_ADAPTER, GUID_DEVINTERFACE_MONITOR,
 };
-use preysense_platform::windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
-use preysense_platform::windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use preysense_platform::windows::Win32::Foundation::{FreeLibrary, HANDLE, HMODULE, HWND, LPARAM, LRESULT, WPARAM};
+use preysense_platform::windows::Win32::System::LibraryLoader::{
+    GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
 use preysense_platform::windows::Win32::System::Power::{
     HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterSuspendResumeNotification,
     UnregisterSuspendResumeNotification,
@@ -40,6 +42,9 @@ use crate::tray_host::{GUID_SESSION_DISPLAY_STATUS, SessionPowerEvent, TrayEvent
 
 /// `GUID_ACDC_POWER_SOURCE` (`5D3E9A59-E9D5-4B00-A6BD-FF34FF516548`).
 pub const GUID_ACDC_POWER_SOURCE: GUID = GUID::from_u128(0x5d3e9a59_e9d5_4b00_a6bd_ff34ff516548);
+const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+const WTS_SESSION_UNLOCK: usize = 0x8;
+const NOTIFY_FOR_THIS_SESSION: u32 = 0;
 
 const SYSTEM_EVENTS_CLASS_NAME: &str = "PreySense.SystemEventsWindow";
 /// Upper bound for notifications held back while the tray channel is full.
@@ -85,6 +90,7 @@ struct EventState {
     power_status_pending: bool,
     display_pending: bool,
     taskbar_pending: bool,
+    session_unlock_pending: bool,
     quit_requested: bool,
     overflow: Vec<TrayEvent>,
     window_alive: bool,
@@ -141,6 +147,7 @@ impl SystemEventSink {
                 power_status_pending: false,
                 display_pending: false,
                 taskbar_pending: false,
+                session_unlock_pending: false,
                 quit_requested: false,
                 overflow: Vec::new(),
                 window_alive: false,
@@ -267,6 +274,20 @@ impl SystemEventSink {
         }
     }
 
+    /// Handles `WM_WTSSESSION_CHANGE`. Delivers `SessionUnlocked` once per unlock
+    /// transition so lighting idle state and EC keyboard effects recover after sign-in.
+    pub(crate) fn on_session_change(&self, event: usize) {
+        if event != WTS_SESSION_UNLOCK {
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.holds_resume() || state.session_unlock_pending {
+            return;
+        }
+        state.session_unlock_pending = true;
+        self.enqueue(&mut state, TrayEvent::SessionUnlocked);
+    }
+
     fn on_display_change(&self) {
         let mut state = self.state.borrow_mut();
         if state.display_pending {
@@ -344,6 +365,7 @@ impl SystemEventSink {
         state.power_status_pending = false;
         state.display_pending = false;
         state.taskbar_pending = false;
+        state.session_unlock_pending = false;
     }
 }
 
@@ -467,10 +489,84 @@ impl Drop for DeviceInterfaceNotification {
 }
 
 #[derive(Debug)]
+struct WtsSessionNotification {
+    hwnd: HWND,
+    module: HMODULE,
+    unregister: unsafe extern "system" fn(HWND) -> i32,
+}
+
+impl WtsSessionNotification {
+    fn register(hwnd: HWND) -> Option<Self> {
+        type RegisterFn = unsafe extern "system" fn(HWND, u32) -> i32;
+        type UnregisterFn = unsafe extern "system" fn(HWND) -> i32;
+
+        let dll = HSTRING::from("wtsapi32.dll");
+        // SAFETY: Loads `wtsapi32.dll` strictly from System32.
+        let module = match unsafe { LoadLibraryExW(&dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32) } {
+            Ok(m) if !m.is_invalid() => m,
+            Ok(_) => return None,
+            Err(err) => {
+                log_warn(&format!(
+                    "LoadLibraryExW(wtsapi32.dll) failed; session unlock events unavailable: {err}"
+                ));
+                return None;
+            }
+        };
+        // SAFETY: Resolves documented `wtsapi32.dll` exports with matching system ABI signatures.
+        let (register_fn, unregister_fn) = unsafe {
+            let p_reg = GetProcAddress(
+                module,
+                preysense_platform::windows_core::PCSTR(c"WTSRegisterSessionNotification".as_ptr().cast()),
+            );
+            let p_unreg = GetProcAddress(
+                module,
+                preysense_platform::windows_core::PCSTR(c"WTSUnRegisterSessionNotification".as_ptr().cast()),
+            );
+            match (p_reg, p_unreg) {
+                (Some(r), Some(u)) => (
+                    core::mem::transmute::<unsafe extern "system" fn() -> isize, RegisterFn>(r),
+                    core::mem::transmute::<unsafe extern "system" fn() -> isize, UnregisterFn>(u),
+                ),
+                _ => {
+                    let _ = FreeLibrary(module);
+                    return None;
+                }
+            }
+        };
+        // SAFETY: `hwnd` is a live window owned by the caller.
+        let ok = unsafe { register_fn(hwnd, NOTIFY_FOR_THIS_SESSION) != 0 };
+        if !ok {
+            log_warn("WTSRegisterSessionNotification failed; session unlock events unavailable.");
+            // SAFETY: Balances the successful `LoadLibraryExW` above.
+            unsafe {
+                let _ = FreeLibrary(module);
+            }
+            return None;
+        }
+        Some(Self {
+            hwnd,
+            module,
+            unregister: unregister_fn,
+        })
+    }
+}
+
+impl Drop for WtsSessionNotification {
+    fn drop(&mut self) {
+        // SAFETY: Balances the successful registration and library load created in `register`.
+        unsafe {
+            let _ = (self.unregister)(self.hwnd);
+            let _ = FreeLibrary(self.module);
+        }
+    }
+}
+
+#[derive(Debug)]
 struct Registrations {
     _suspend_resume: Option<SuspendResumeNotification>,
     _power_source: Option<OwnedPowerSettingNotification>,
     _display_session: Option<OwnedPowerSettingNotification>,
+    _session: Option<WtsSessionNotification>,
     _monitor: Option<DeviceInterfaceNotification>,
     _display_adapter: Option<DeviceInterfaceNotification>,
 }
@@ -501,6 +597,7 @@ impl Registrations {
                 &GUID_SESSION_DISPLAY_STATUS,
                 "GUID_SESSION_DISPLAY_STATUS",
             ),
+            _session: WtsSessionNotification::register(hwnd),
             _monitor: device(GUID_DEVINTERFACE_MONITOR),
             _display_adapter: device(GUID_DEVINTERFACE_DISPLAY_ADAPTER),
         }
@@ -633,6 +730,10 @@ unsafe fn dispatch_system_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DISPLAYCHANGE => {
             sink.on_display_change();
+            LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE => {
+            sink.on_session_change(wparam.0);
             LRESULT(0)
         }
         WM_ENDSESSION => {
@@ -1205,5 +1306,24 @@ mod tests {
         // SAFETY: Querying window liveness has no preconditions.
         assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
         assert!(sink.upgrade().is_none());
+    }
+
+    #[test]
+    fn session_unlock_emits_once_per_drain_and_ignores_other_codes_or_suspend() {
+        let fixture = Fixture::new(8);
+        fixture.sink.on_session_change(0x7); // WTS_SESSION_LOCK
+        fixture.sink.on_session_change(0x5); // WTS_SESSION_LOGON
+        assert!(fixture.drain().is_empty());
+
+        fixture.sink.on_session_change(WTS_SESSION_UNLOCK);
+        fixture.sink.on_session_change(WTS_SESSION_UNLOCK);
+        assert_eq!(fixture.drain(), vec![TrayEvent::SessionUnlocked]);
+
+        fixture.power(PBT_APMSUSPEND);
+        fixture.sink.on_session_change(WTS_SESSION_UNLOCK);
+        assert_eq!(
+            fixture.drain(),
+            vec![TrayEvent::PowerEvent(SessionPowerEvent::Suspend)]
+        );
     }
 }

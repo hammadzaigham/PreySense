@@ -179,6 +179,35 @@ impl AppRuntimeCore {
         }
     }
 
+    /// Clears software idle dimming and resets keyboard activity so lighting wakes
+    /// cleanly after session unlock or display power-on.
+    pub(super) fn clear_software_idle_dim_and_reset_activity(&mut self) {
+        self.keyboard_activity.reset_on_wake();
+        self.built_in_wake_pending.store(false, Ordering::Release);
+        self.software_idle_dimmed = false;
+        self.built_in_dimmed_flag.store(false, Ordering::Release);
+        if let Some(host) = &self.lighting_host {
+            let _ = host.submit(LightingHostCommand::SetSoftwareIdleDimmed(false));
+        }
+    }
+
+    /// Re-applies saved lighting after `WTS_SESSION_UNLOCK` when no startup/resume
+    /// restore is already in flight.
+    pub(super) fn begin_unlock_lighting_restore(&mut self, _now: Instant) {
+        if self.shut_down
+            || self.suspended
+            || !self.lighting_restore.restored_once
+            || !matches!(self.lighting_restore.phase, Phase::Idle)
+        {
+            return;
+        }
+        let devices = self.discovered_lighting();
+        if devices.is_empty() {
+            return;
+        }
+        let _ = self.restore_lighting_devices(&devices, RestoreScope::All);
+    }
+
     /// Restores every saved lighting device after resume and schedules verified retries.
     pub(super) fn begin_resume_lighting_restore(&mut self, now: Instant) {
         if self.shut_down || self.suspended {
@@ -503,11 +532,18 @@ impl AppRuntimeCore {
 
     fn begin_lighting_restore(&mut self, resume: bool, now: Instant) {
         let edits = self.lighting_restore.user_edits;
+        if !resume {
+            // Reset idle tracking at startup so time spent on the lock screen before
+            // sign-in does not immediately trigger software idle dimming.
+            self.keyboard_activity.reset_on_wake();
+        }
         let Some(host) = self.restore_host() else {
             return;
         };
         if resume {
             let _ = host.submit(LightingHostCommand::ReassertResume);
+            let _ = host.submit(LightingHostCommand::SetSoftwareIdleDimmed(false));
+        } else {
             let _ = host.submit(LightingHostCommand::SetSoftwareIdleDimmed(false));
         }
         let revision = host.discovered_revision();
@@ -3513,5 +3549,54 @@ mod tests {
         g.core.poll_lighting_restore(g0 + DISCOVERY_LIMIT);
         assert!(matches!(g.core.lighting_restore.phase, Phase::Idle));
         assert!(!g.core.lighting_restore.restored_once);
+    }
+
+    #[test]
+    fn session_unlock_clears_idle_dim_and_reapplies_saved_four_zone_lighting() {
+        let mut f = Fixture::new("unlock_ec_restore");
+        f.rec.ec_keyboard_only.store(true, Ordering::Release);
+        f.edit(|l| {
+            l.devices.insert(
+                "keyboard".into(),
+                DeviceLightingConfig {
+                    mode: 1,
+                    brightness: 80,
+                    ..Default::default()
+                },
+            );
+        });
+        let now = Instant::now();
+        f.core.begin_startup_lighting_restore(now);
+        f.wait_for(now, |c| c.lighting_restore.restored_once);
+        f.core.lighting_restore.phase = Phase::Idle;
+        assert!(f.settle().iter().any(|w| w == "acer-ec-keyboard:80"));
+
+        f.core.software_idle_dimmed = true;
+        f.core.built_in_dimmed_flag.store(true, Ordering::Release);
+        let _ = f.core.handle_tray_event(crate::tray_host::TrayEvent::SessionUnlocked);
+        let writes = f.settle();
+        assert!(!f.core.software_idle_dimmed);
+        assert!(!f.core.built_in_dimmed_flag.load(Ordering::Acquire));
+        assert!(
+            writes.iter().any(|w| w == "acer-ec-keyboard:80"),
+            "expected unlock restore to reapply four-zone lighting, got {writes:?}"
+        );
+    }
+
+    #[test]
+    fn display_power_on_clears_software_idle_dim() {
+        let mut f = Fixture::new("display_on_undim");
+        let _ = f
+            .core
+            .handle_tray_event(crate::tray_host::TrayEvent::DisplaySessionStatus(0));
+        assert!(f.core.display_off);
+        f.core.software_idle_dimmed = true;
+        f.core.built_in_dimmed_flag.store(true, Ordering::Release);
+        let _ = f
+            .core
+            .handle_tray_event(crate::tray_host::TrayEvent::DisplaySessionStatus(1));
+        assert!(!f.core.display_off);
+        assert!(!f.core.software_idle_dimmed);
+        assert!(!f.core.built_in_dimmed_flag.load(Ordering::Acquire));
     }
 }
