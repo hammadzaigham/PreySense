@@ -28,7 +28,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -228,29 +228,121 @@ const WMI_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const CIMV2_NAMESPACE: &str = r"root\cimv2";
 const NATIVE_WMI_GATE_WAIT: Duration = Duration::from_secs(2);
 
-struct NativeWmiGate {
-    busy: Mutex<bool>,
-    ready: std::sync::Condvar,
-    stalled: OnceLock<()>,
+struct WorkerDoneInner {
+    exited: bool,
+    callbacks: Vec<Box<dyn FnOnce() + Send>>,
 }
 
-struct NativeWmiGateGuard<'a>(&'a NativeWmiGate);
+struct WorkerDone {
+    inner: Mutex<WorkerDoneInner>,
+}
+
+impl WorkerDone {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(WorkerDoneInner {
+                exited: false,
+                callbacks: Vec::new(),
+            }),
+        }
+    }
+
+    fn has_exited(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .exited
+    }
+
+    fn on_exit(&self, callback: impl FnOnce() + Send + 'static) {
+        let mut cb = Some(callback);
+        let immediate = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.exited {
+                true
+            } else {
+                if let Some(c) = cb.take() {
+                    inner.callbacks.push(Box::new(c));
+                }
+                false
+            }
+        };
+        if immediate && let Some(c) = cb {
+            c();
+        }
+    }
+
+    fn mark_exited(&self) {
+        let callbacks = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.exited = true;
+            std::mem::take(&mut inner.callbacks)
+        };
+        for cb in callbacks {
+            cb();
+        }
+    }
+}
+
+struct WorkerDoneGuard(Arc<WorkerDone>);
+
+impl Drop for WorkerDoneGuard {
+    fn drop(&mut self) {
+        self.0.mark_exited();
+    }
+}
+
+struct NativeGateState {
+    busy: bool,
+    stalled: bool,
+    recovery_callbacks: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+struct NativeWmiGate {
+    state: Mutex<NativeGateState>,
+    ready: std::sync::Condvar,
+    stalled_flag: std::sync::atomic::AtomicBool,
+}
+
+struct NativeWmiGateGuard<'a> {
+    gate: &'a NativeWmiGate,
+    detached: bool,
+}
+
+impl<'a> NativeWmiGateGuard<'a> {
+    fn detach_into_stall(mut self) -> &'a NativeWmiGate {
+        self.detached = true;
+        self.gate.mark_stalled();
+        self.gate
+    }
+}
 
 impl Drop for NativeWmiGateGuard<'_> {
     fn drop(&mut self) {
-        let mut busy = self.0.busy.lock().unwrap_or_else(|e| e.into_inner());
-        *busy = false;
-        self.0.ready.notify_all();
+        if self.detached {
+            return;
+        }
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.busy = false;
+        self.gate.ready.notify_all();
     }
 }
 
 impl NativeWmiGate {
     const fn new() -> Self {
         Self {
-            busy: Mutex::new(false),
+            state: Mutex::new(NativeGateState {
+                busy: false,
+                stalled: false,
+                recovery_callbacks: Vec::new(),
+            }),
             ready: std::sync::Condvar::new(),
-            stalled: OnceLock::new(),
+            stalled_flag: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    fn is_stalled(&self) -> bool {
+        self.stalled_flag.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn acquire(
@@ -259,13 +351,13 @@ impl NativeWmiGate {
         busy_message: &'static str,
         max_wait: Duration,
     ) -> Result<NativeWmiGateGuard<'_>, WmiError> {
-        if self.stalled.get().is_some() {
+        if self.is_stalled() {
             return Err(WmiError::Stalled { operation });
         }
         let deadline = std::time::Instant::now() + max_wait;
-        let mut busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
-        while *busy {
-            if self.stalled.get().is_some() {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while state.busy {
+            if state.stalled {
                 return Err(WmiError::Stalled { operation });
             }
             let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
@@ -277,29 +369,72 @@ impl NativeWmiGate {
             };
             let (next, timeout) = self
                 .ready
-                .wait_timeout(busy, remaining)
+                .wait_timeout(state, remaining)
                 .unwrap_or_else(|e| e.into_inner());
-            busy = next;
-            if self.stalled.get().is_some() {
+            state = next;
+            if state.stalled {
                 return Err(WmiError::Stalled { operation });
             }
-            if *busy && timeout.timed_out() {
+            if state.busy && timeout.timed_out() {
                 return Err(WmiError::Operation {
                     operation,
                     message: busy_message.into(),
                 });
             }
         }
-        if self.stalled.get().is_some() {
+        if state.stalled {
             return Err(WmiError::Stalled { operation });
         }
-        *busy = true;
-        Ok(NativeWmiGateGuard(self))
+        state.busy = true;
+        Ok(NativeWmiGateGuard {
+            gate: self,
+            detached: false,
+        })
     }
 
     fn mark_stalled(&self) {
-        let _ = self.stalled.set(());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.stalled = true;
+        state.busy = true;
+        self.stalled_flag
+            .store(true, std::sync::atomic::Ordering::Release);
         self.ready.notify_all();
+    }
+
+    /// Registers `callback` to run when the current stall clears after the blocked
+    /// worker thread unwinds. Runs immediately if the gate is no longer stalled.
+    fn on_recover(&self, callback: impl FnOnce() + Send + 'static) {
+        let mut cb = Some(callback);
+        let immediate = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.stalled {
+                if let Some(c) = cb.take() {
+                    state.recovery_callbacks.push(Box::new(c));
+                }
+                false
+            } else {
+                true
+            }
+        };
+        if immediate && let Some(c) = cb {
+            c();
+        }
+    }
+
+    fn clear_stalled(&self) {
+        let callbacks = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.stalled = false;
+            state.busy = false;
+            self.stalled_flag
+                .store(false, std::sync::atomic::Ordering::Release);
+            let cbs = std::mem::take(&mut state.recovery_callbacks);
+            self.ready.notify_all();
+            cbs
+        };
+        for cb in callbacks {
+            cb();
+        }
     }
 }
 
@@ -369,6 +504,7 @@ enum WmiWorkerRequest {
 struct WmiWorkerHandle {
     tx: SyncSender<WmiWorkerRequest>,
     stopped: Receiver<()>,
+    done: Arc<WorkerDone>,
 }
 
 /// Lazy single-threaded MTA COM WMI session proxy implementing [`SendWmiSession`].
@@ -381,7 +517,7 @@ pub struct ThreadedMtaWmiSession {
     worker: Option<WmiWorkerHandle>,
     queue_capacity: usize,
     init_failed_permanently: bool,
-    stalled: bool,
+    stalled_worker: Option<Arc<WorkerDone>>,
     timeout: Duration,
     gaming_path: Option<String>,
     apge_path: Option<String>,
@@ -413,7 +549,7 @@ impl ThreadedMtaWmiSession {
             worker: None,
             queue_capacity: DEFAULT_WMI_WORKER_QUEUE_CAPACITY,
             init_failed_permanently: false,
-            stalled: false,
+            stalled_worker: None,
             timeout: WMI_TIMEOUT,
             gaming_path: None,
             apge_path: None,
@@ -438,9 +574,9 @@ impl ThreadedMtaWmiSession {
         self.worker.is_some()
     }
 
-    fn ensure_worker(&mut self) -> Result<(), WmiError> {
+    fn ensure_worker(&mut self) -> Result<Option<Arc<WorkerDone>>, WmiError> {
         if self.worker.is_some() {
-            return Ok(());
+            return Ok(None);
         }
         if self.init_failed_permanently {
             return Err(WmiError::Connect {
@@ -463,9 +599,12 @@ impl ThreadedMtaWmiSession {
         let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), WmiError>>(1);
         let ns = self.namespace.to_string();
         let (stopped_tx, stopped) = mpsc::sync_channel(1);
+        let done = Arc::new(WorkerDone::new());
+        let worker_done = Arc::clone(&done);
         thread::Builder::new()
             .name("preysense-wmi-mta".into())
             .spawn(move || {
+                let _done_guard = WorkerDoneGuard(worker_done);
                 run_wmi_mta_worker(ns, source, rx, init_tx);
                 let _ = stopped_tx.try_send(());
             })
@@ -478,8 +617,8 @@ impl ThreadedMtaWmiSession {
 
         match init_rx.recv_timeout(self.timeout) {
             Ok(Ok(())) => {
-                self.worker = Some(WmiWorkerHandle { tx, stopped });
-                Ok(())
+                self.worker = Some(WmiWorkerHandle { tx, stopped, done });
+                Ok(None)
             }
             Ok(Err(err)) => {
                 if is_custom {
@@ -487,9 +626,10 @@ impl ThreadedMtaWmiSession {
                 }
                 Err(err)
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(WmiError::Stalled {
-                operation: "Connect",
-            }),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                self.stalled_worker = Some(Arc::clone(&done));
+                Ok(Some(done))
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 if is_custom {
                     self.init_failed_permanently = true;
@@ -506,22 +646,32 @@ impl ThreadedMtaWmiSession {
         operation: &'static str,
         build_req: impl FnOnce(SyncSender<Result<T, WmiError>>) -> WmiWorkerRequest,
     ) -> Result<T, WmiError> {
-        if self.stalled {
-            return Err(WmiError::Stalled { operation });
+        if let Some(worker) = self.stalled_worker.as_ref() {
+            if !worker.has_exited() {
+                return Err(WmiError::Stalled { operation });
+            }
+            self.stalled_worker = None;
         }
         let native_gate = matches!(self.factory, Some(WmiWorkerFactorySource::Native))
             .then(|| NativeWmiGateKind::from_namespace(self.namespace.as_ref()));
-        let _gate = if let Some(kind) = native_gate {
+        let gate_guard = if let Some(kind) = native_gate {
             let wait = self.timeout.min(NATIVE_WMI_GATE_WAIT);
             Some(kind.gate().acquire(operation, kind.busy_message(), wait)?)
         } else {
             None
         };
-        let result = self.dispatch(operation, build_req);
+        let (result, stalled_done) = self.dispatch(operation, build_req);
         if matches!(result, Err(WmiError::Stalled { .. })) {
-            self.stalled = true;
-            if let Some(kind) = native_gate {
-                kind.gate().mark_stalled();
+            match (gate_guard, stalled_done) {
+                (Some(guard), Some(done)) => {
+                    let gate = guard.detach_into_stall();
+                    self.stalled_worker = Some(Arc::clone(&done));
+                    done.on_exit(move || gate.clear_stalled());
+                }
+                (_, Some(done)) => {
+                    self.stalled_worker = Some(done);
+                }
+                _ => {}
             }
             // Disconnect immediately. The worker owns its COM objects until it unwinds.
             self.worker = None;
@@ -533,30 +683,42 @@ impl ThreadedMtaWmiSession {
         &mut self,
         operation: &'static str,
         build_req: impl FnOnce(SyncSender<Result<T, WmiError>>) -> WmiWorkerRequest,
-    ) -> Result<T, WmiError> {
-        self.ensure_worker()?;
+    ) -> (Result<T, WmiError>, Option<Arc<WorkerDone>>) {
+        match self.ensure_worker() {
+            Ok(Some(done)) => return (Err(WmiError::Stalled { operation: "Connect" }), Some(done)),
+            Ok(None) => {}
+            Err(err) => return (Err(err), None),
+        }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let req = build_req(reply_tx);
-        let send_failed = match self.worker.as_ref() {
-            Some(worker) => worker.tx.try_send(req).is_err(),
-            None => true,
+        let (send_failed, worker_done) = match self.worker.as_ref() {
+            Some(worker) => (worker.tx.try_send(req).is_err(), Some(Arc::clone(&worker.done))),
+            None => (true, None),
         };
         if send_failed {
             self.shutdown_worker();
-            return Err(WmiError::Operation {
-                operation,
-                message: "WMI worker channel closed unexpectedly.".to_string(),
-            });
-        }
-        match reply_rx.recv_timeout(self.timeout) {
-            Ok(res) => res,
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(WmiError::Stalled { operation }),
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                self.shutdown_worker();
+            return (
                 Err(WmiError::Operation {
                     operation,
-                    message: "WMI worker exited before replying.".to_string(),
-                })
+                    message: "WMI worker channel closed unexpectedly.".to_string(),
+                }),
+                None,
+            );
+        }
+        match reply_rx.recv_timeout(self.timeout) {
+            Ok(res) => (res, None),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                (Err(WmiError::Stalled { operation }), worker_done)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.shutdown_worker();
+                (
+                    Err(WmiError::Operation {
+                        operation,
+                        message: "WMI worker exited before replying.".to_string(),
+                    }),
+                    None,
+                )
             }
         }
     }
@@ -1580,16 +1742,26 @@ impl WmiSession for SharedWmiHandle {
     }
 }
 
-/// A timeout only ends the caller's wait. Keep the original permit until teardown
-/// so even a later availability reset cannot admit a competing native call.
+/// A timeout only ends the caller's wait. Keep the original permit while the
+/// blocked worker is still running so no competing native call is admitted.
+/// When a stalled native worker finishes unwinding, the gate clears the stall
+/// and releases this lane's permit so WMI recovers without restarting PreySense.
 struct WmiLane {
     tracker: TransportHealthTracker,
-    stalled: OnceLock<TransportPermit>,
+    stalled: Arc<Mutex<Option<TransportPermit>>>,
 }
 
 impl WmiLane {
+    fn is_stalled(&self) -> bool {
+        self.stalled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || ACER_WMI_GATE.is_stalled()
+    }
+
     fn acquire(&self, clock: &dyn Clock) -> Result<WmiPermit<'_>, HardwareBackendError> {
-        if self.stalled.get().is_some() || ACER_WMI_GATE.stalled.get().is_some() {
+        if self.is_stalled() {
             self.tracker.mark_unavailable(TransportDomain::Wmi);
             return Err(HardwareBackendError::TemporarilyUnavailable(
                 "WMI is stalled.".into(),
@@ -1610,12 +1782,30 @@ struct WmiPermit<'a> {
 impl WmiPermit<'_> {
     fn stall(self) {
         self.lane.tracker.mark_unavailable(TransportDomain::Wmi);
-        let _ = self.lane.stalled.set(self.permit);
+        let held_arc = Arc::clone(&self.lane.stalled);
+        {
+            let mut held = held_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if held.is_none() {
+                *held = Some(self.permit);
+            } else {
+                drop(self.permit);
+            }
+        }
+        if ACER_WMI_GATE.is_stalled() {
+            let tracker = self.lane.tracker.clone();
+            // Clear the lane permit and unavailability flag only when the native
+            // worker actually finishes unwinding (never prematurely while blocked).
+            ACER_WMI_GATE.on_recover(move || {
+                let permit = held_arc.lock().unwrap_or_else(|e| e.into_inner()).take();
+                drop(permit);
+                tracker.clear_unavailable(TransportDomain::Wmi);
+            });
+        }
     }
 
     fn complete_ok(self, now_ms: u64) {
         // Battery adapters can translate a native error into a capability result.
-        if ACER_WMI_GATE.stalled.get().is_some() {
+        if ACER_WMI_GATE.is_stalled() {
             self.stall();
         } else {
             self.permit.complete_ok(now_ms);
@@ -1623,7 +1813,7 @@ impl WmiPermit<'_> {
     }
 
     fn complete_err(self, now_ms: u64) {
-        if ACER_WMI_GATE.stalled.get().is_some() {
+        if ACER_WMI_GATE.is_stalled() {
             self.stall();
         } else {
             self.permit.complete_err(now_ms);
@@ -1801,7 +1991,7 @@ impl ProductionHardwareBackend {
             demand_tracker: TelemetryDemandTracker::new(),
             wmi_lane: Arc::new(WmiLane {
                 tracker: transport_health.clone(),
-                stalled: OnceLock::new(),
+                stalled: Arc::new(Mutex::new(None)),
             }),
             transport_health,
             fan_profile,
@@ -5520,10 +5710,7 @@ impl ProductionHardwareBackend {
             self.config.cool_boost_supported = false;
             return (Some(false), None);
         }
-        if self.config.wmi_apge_object_path.is_none()
-            || self.wmi_lane.stalled.get().is_some()
-            || ACER_WMI_GATE.stalled.get().is_some()
-        {
+        if self.config.wmi_apge_object_path.is_none() || self.wmi_lane.is_stalled() {
             return (self.config.cool_boost_supported.then_some(true), None);
         }
         match self.probe_cool_boost_state() {
@@ -5763,7 +5950,7 @@ impl ProductionHardwareBackend {
                 wmi_defs::CLASS_GAMING_FUNCTION,
                 &mut probe_failures,
             );
-            let b = if self.wmi_lane.stalled.get().is_some() || ACER_WMI_GATE.stalled.get().is_some() {
+            let b = if self.wmi_lane.is_stalled() {
                 None
             } else {
                 probe_wmi_class_exists(
@@ -5779,9 +5966,7 @@ impl ProductionHardwareBackend {
             (None, None)
         };
 
-        let wmi_alive = can_probe_wmi
-            && self.wmi_lane.stalled.get().is_none()
-            && ACER_WMI_GATE.stalled.get().is_none();
+        let wmi_alive = can_probe_wmi && !self.wmi_lane.is_stalled();
 
         let supported_modes_vec: Vec<PowerMode> = if wmi_alive && has_gaming_wmi == Some(true) {
             self.query_supported_modes()
@@ -7667,10 +7852,7 @@ impl HardwareBackend for ProductionHardwareBackend {
 
 impl ProductionHardwareBackend {
     fn read_wmi_sysinfo_sensor(&mut self, sensor_id: u32) -> Option<i32> {
-        if !self.has_wmi_configured()
-            || self.wmi_lane.stalled.get().is_some()
-            || ACER_WMI_GATE.stalled.get().is_some()
-        {
+        if !self.has_wmi_configured() || self.wmi_lane.is_stalled() {
             return None;
         }
         let raw = self
@@ -9785,7 +9967,7 @@ fn query_wmi_positive_i32(
     wql: &str,
     property: &str,
 ) -> Option<i32> {
-    if wmi_lane.stalled.get().is_some() || ACER_WMI_GATE.stalled.get().is_some() {
+    if wmi_lane.is_stalled() {
         return None;
     }
     let permit = wmi_lane.acquire(clock).ok()?;
@@ -10222,11 +10404,93 @@ mod wmi_worker_tests {
                 .err()
         });
         std::thread::sleep(Duration::from_millis(25));
-        stalled_gate.mark_stalled();
-        drop(g2);
+        let detached = g2.detach_into_stall();
         assert!(matches!(
             stalled_waiter.join().unwrap(),
             Some(WmiError::Stalled { .. })
+        ));
+        assert!(detached.is_stalled());
+        let recovered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r_flag = Arc::clone(&recovered);
+        detached.on_recover(move || r_flag.store(true, Ordering::Release));
+        assert!(!recovered.load(Ordering::Acquire));
+        assert!(matches!(
+            detached.acquire("ExecQuery", "busy", Duration::from_millis(50)),
+            Err(WmiError::Stalled { .. })
+        ));
+        // Clearing after the blocked worker unwinds unlocks the gate and runs callbacks.
+        detached.clear_stalled();
+        assert!(!detached.is_stalled());
+        assert!(recovered.load(Ordering::Acquire));
+        assert!(
+            detached
+                .acquire("ExecQuery", "busy", Duration::from_millis(50))
+                .is_ok()
+        );
+
+        // Verify ThreadedMtaWmiSession itself recovers after a stalled worker finishes unwinding.
+        let (release, blocked) = mpsc::channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&calls);
+        struct SlowThenUnwind {
+            calls: Arc<AtomicUsize>,
+            blocked: Receiver<()>,
+        }
+        impl WmiSession for SlowThenUnwind {
+            fn namespace(&self) -> &str {
+                wmi_defs::NAMESPACE
+            }
+            fn get_object(&mut self, _: &str) -> Result<WmiObject, WmiError> {
+                Ok(WmiObject::default())
+            }
+            fn exec_query(&mut self, _: &str) -> Result<Vec<WmiObject>, WmiError> {
+                Ok(Vec::new())
+            }
+            fn exec_method(
+                &mut self,
+                _: &str,
+                _: &str,
+                _: &[(&str, WmiValue)],
+            ) -> Result<WmiObject, WmiError> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let _ = self.blocked.recv_timeout(Duration::from_secs(2));
+                Ok(WmiObject::default())
+            }
+        }
+        let mut session = ThreadedMtaWmiSession::with_factory(wmi_defs::NAMESPACE, move || {
+            Ok(SlowThenUnwind {
+                calls: calls_ref,
+                blocked,
+            })
+        });
+        session.get_object("warmup").unwrap();
+        session.timeout = Duration::from_millis(60);
+        assert!(matches!(
+            session.exec_method("path", "method", &[]),
+            Err(WmiError::Stalled { .. })
+        ));
+        // Still stalled while worker is blocked.
+        assert!(matches!(
+            session.get_object("retry"),
+            Err(WmiError::Stalled { .. })
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        drop(release);
+        // Wait for the worker thread to finish unwinding.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while session
+            .stalled_worker
+            .as_ref()
+            .is_some_and(|w| !w.has_exited())
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Custom factories are one-shot, so recovery clears the stall and reports factory consumed
+        // rather than permanently returning WmiError::Stalled.
+        assert!(matches!(
+            session.get_object("after_unwind"),
+            Err(WmiError::Connect { .. })
         ));
 
         struct CountingBatteryWmi(Arc<AtomicUsize>);

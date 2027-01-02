@@ -1099,10 +1099,46 @@ pub fn collect_diagnostics<P: HardwareDiagnosticsProbe>(
     ctx: &DiagnosticHardwareContext,
 ) -> HardwareDiagnosticsReport {
     let manufacturer = sanitize_or_fallback(probe.manufacturer(), "Unknown");
-    let model = sanitize_or_fallback(probe.model(), "Unknown");
-    let bios_version = sanitize_or_fallback(probe.bios_version(), "Unknown");
-    let motherboard = sanitize_or_fallback(probe.motherboard(), "Unknown");
-    let ec_firmware_version = sanitize_or_fallback(probe.ec_firmware_version(), "Unknown");
+    let raw_model_owned = probe.model();
+    let raw_model = {
+        let trimmed = raw_model_owned.trim();
+        if trimmed.is_empty() {
+            "Unknown"
+        } else {
+            trimmed
+        }
+    };
+    let model = sanitize_or_fallback(raw_model.to_string(), "Unknown");
+    let raw_bios_owned = probe.bios_version();
+    let raw_bios_version = {
+        let trimmed = raw_bios_owned.trim();
+        if trimmed.is_empty() {
+            "Unknown"
+        } else {
+            trimmed
+        }
+    };
+    let bios_version = sanitize_or_fallback(raw_bios_version.to_string(), "Unknown");
+    let raw_board_owned = probe.motherboard();
+    let raw_motherboard = {
+        let trimmed = raw_board_owned.trim();
+        if trimmed.is_empty() {
+            "Unknown"
+        } else {
+            trimmed
+        }
+    };
+    let motherboard = sanitize_or_fallback(raw_motherboard.to_string(), "Unknown");
+    let raw_ec_owned = probe.ec_firmware_version();
+    let raw_ec_firmware_version = {
+        let trimmed = raw_ec_owned.trim();
+        if trimmed.is_empty() {
+            "Unknown"
+        } else {
+            trimmed
+        }
+    };
+    let ec_firmware_version = sanitize_or_fallback(raw_ec_firmware_version.to_string(), "Unknown");
     let windows_version = sanitize_or_fallback(probe.windows_version(), "Unknown");
     let preysense_version = sanitize_or_fallback(probe.app_version(), "Unknown");
     let commit_revision = sanitize_or_fallback(probe.commit_revision(), "unknown");
@@ -1129,7 +1165,7 @@ pub fn collect_diagnostics<P: HardwareDiagnosticsProbe>(
     let has_battery = probe.has_battery_wmi();
     let cpu_boost_policy = probe.cpu_boost_policy_name();
     let cpu_boost_available = cpu_boost_policy != "Unavailable";
-    let adapter_profile = try_get_profile(&model);
+    let adapter_profile = try_get_profile(raw_model);
     let has_nv = probe.has_nvidia_adapter();
     let nv_d = if has_nv { probe.nvidia_d_state() } else { None };
     let battery_limit_percent = probe.configured_battery_limit_percent();
@@ -1141,13 +1177,13 @@ pub fn collect_diagnostics<P: HardwareDiagnosticsProbe>(
         _ => None,
     };
 
-    let identity = FanReferenceIdentity::new(&model, &bios_version, &ec_firmware_version)
-        .with_board(&motherboard);
+    let identity = FanReferenceIdentity::new(raw_model, raw_bios_version, raw_ec_firmware_version)
+        .with_board(raw_motherboard);
     let is_macan = !ctx.is_mock_hardware && matches_macan(&identity);
     let ec_snap = if ctx.is_mock_hardware {
         EcDiagnosticsSnapshot::default()
     } else {
-        probe.ec_diagnostics(&model)
+        probe.ec_diagnostics(raw_model)
     };
     let msr_limits = if driver.is_initialized {
         probe.msr_cpu_power_details()
@@ -1180,7 +1216,7 @@ pub fn collect_diagnostics<P: HardwareDiagnosticsProbe>(
         evaluate_embedded_controller(has_gaming, ctx),
         evaluate_cpu_boost_and_power_limits(&driver, cpu_boost_available, ctx),
         evaluate_gpu_power_limit(has_nv, nv_d, ctx),
-        evaluate_ac_adapter_power_limit(&model, adapter_profile, &driver, Some(ctx)),
+        evaluate_ac_adapter_power_limit(raw_model, adapter_profile, &driver, Some(ctx)),
         evaluate_fan_control(has_gaming, ctx),
         evaluate_keyboard_lighting(ctx),
         evaluate_battery_charge_limit(has_battery, battery_limit_percent, ctx),
@@ -1213,7 +1249,7 @@ pub fn collect_diagnostics<P: HardwareDiagnosticsProbe>(
         fans_thermal.macan_live_table = probe.read_macan_fan_table().map(|s| sanitize_default(&s));
     }
     let mut battery_ac = build_battery_ac_section(
-        &model,
+        raw_model,
         adapter_profile,
         battery_limit_percent,
         (design_mwh, full_mwh, cycles, health_pct),
@@ -1229,7 +1265,7 @@ pub fn collect_diagnostics<P: HardwareDiagnosticsProbe>(
             .and_then(decode_macan_readonly_actp_watts);
     }
     let lighting_ec =
-        build_lighting_ec_section(&ec_firmware_version, &ec_profile, &ec_snap, ec_hid_kbd, ctx);
+        build_lighting_ec_section(raw_ec_firmware_version, &ec_profile, &ec_snap, ec_hid_kbd, ctx);
 
     let supported_modes = if !ctx.supported_performance_modes.is_empty() {
         ctx.supported_performance_modes.clone()
@@ -4035,5 +4071,96 @@ Serial Number: NX9876543210 GUID={12345678-1234-1234-1234-123456789abc}";
         assert_eq!(parsed["cpuPower"]["prochotTccOffsetCelsius"], 10);
         assert_eq!(parsed["batteryAc"]["calibrationFunctionMask"], "0x03");
         assert_eq!(parsed["gpuDisplay"]["dgpuPowerState"], "D3 (Asleep)");
+    }
+
+    #[test]
+    fn ec_compatibility_profile_matches_raw_model_even_when_username_redacts_brand() {
+        struct CompassProbe;
+        impl HardwareDiagnosticsProbe for CompassProbe {
+            fn manufacturer(&self) -> String {
+                "Acer".into()
+            }
+            fn model(&self) -> String {
+                "Predator PHN16-71".into()
+            }
+            fn bios_version(&self) -> String {
+                "V1.20".into()
+            }
+            fn motherboard(&self) -> String {
+                "Compass_RTX".into()
+            }
+            fn ec_firmware_version(&self) -> String {
+                "1.05".into()
+            }
+            fn windows_version(&self) -> String {
+                "Windows 11 Pro".into()
+            }
+            fn app_version(&self) -> String {
+                "4.0.6.10".into()
+            }
+            fn cpu_model(&self) -> String {
+                "i7-13700HX".into()
+            }
+            fn gpu_models(&self) -> Vec<String> {
+                vec!["RTX 4070 Laptop GPU".into()]
+            }
+            fn driver_status(&self) -> (bool, String, Option<String>) {
+                (true, "Initialized".into(), None)
+            }
+            fn has_gaming_wmi(&self) -> Option<bool> {
+                None
+            }
+            fn has_battery_wmi(&self) -> Option<bool> {
+                None
+            }
+            fn has_nvidia_adapter(&self) -> bool {
+                true
+            }
+            fn nvidia_d_state(&self) -> Option<u32> {
+                Some(1)
+            }
+            fn cpu_boost_policy_name(&self) -> String {
+                "Aggressive".into()
+            }
+            fn configured_battery_limit_percent(&self) -> i32 {
+                80
+            }
+            fn battery_health_mwh(&self) -> (Option<i32>, Option<i32>, Option<i32>) {
+                (None, None, None)
+            }
+            fn recent_errors(&self) -> Vec<String> {
+                Vec::new()
+            }
+        }
+        // Temporarily set USERNAME=Predator (serialized) to mirror issue #210.
+        static USERNAME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = USERNAME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("USERNAME");
+        // SAFETY: serialized via USERNAME_LOCK for this unit test.
+        unsafe { std::env::set_var("USERNAME", "Predator") };
+        let report = collect_diagnostics(&CompassProbe, &DiagnosticHardwareContext::default());
+        match prev {
+            // SAFETY: serialized via USERNAME_LOCK for this unit test.
+            Some(v) => unsafe { std::env::set_var("USERNAME", v) },
+            // SAFETY: serialized via USERNAME_LOCK for this unit test.
+            None => unsafe { std::env::remove_var("USERNAME") },
+        }
+        assert!(
+            report.model.contains("<redacted>"),
+            "expected exported model to still redact username, got {:?}",
+            report.model
+        );
+        assert_eq!(
+            report.ec_compatibility_profile.as_deref(),
+            Some("PHN16-71 (Compass_RTX / ZGRJ) (recognized platform)")
+        );
+        assert!(
+            report
+                .capabilities
+                .iter()
+                .find(|c| c.key == "ac_adapter_power_limit")
+                .and_then(|c| c.details.as_deref())
+                .is_some_and(|d| d.contains("ZGRJ"))
+        );
     }
 }

@@ -5,9 +5,9 @@
 include!(concat!(env!("OUT_DIR"), "/generated_hardware_defs.rs"));
 
 /// Current native Rust application version.
-pub const APP_VERSION: &str = "4.0.6.10";
+pub const APP_VERSION: &str = "4.0.6.11";
 /// 4-part numeric Win32 `FileVersion` / manifest `assemblyIdentity` matching [`APP_VERSION`].
-pub const APP_FILE_VERSION: &str = "4.0.6.10";
+pub const APP_FILE_VERSION: &str = "4.0.6.11";
 pub const PRODUCT_NAME: &str = "PreySense";
 
 /// Canonical sparse config schema version introduced with the Rust rewrite.

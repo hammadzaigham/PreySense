@@ -59,6 +59,8 @@ pub(super) struct LightingRestoreState {
     adopted_legacy: bool,
     deferred: Vec<LightingTargetDevice>,
     deferred_since: Option<Instant>,
+    /// Deferred `WTS_SESSION_UNLOCK` replay captured while startup restore was in flight.
+    unlock_restore_pending: bool,
 }
 
 impl LightingRestoreState {
@@ -84,6 +86,7 @@ enum Phase {
     CheckingStartup {
         due: Instant,
         until: Instant,
+        edits: u64,
     },
     Recovering {
         attempt: usize,
@@ -191,21 +194,38 @@ impl AppRuntimeCore {
         }
     }
 
-    /// Re-applies saved lighting after `WTS_SESSION_UNLOCK` when no startup/resume
-    /// restore is already in flight.
-    pub(super) fn begin_unlock_lighting_restore(&mut self, _now: Instant) {
-        if self.shut_down
-            || self.suspended
-            || !self.lighting_restore.restored_once
-            || !matches!(self.lighting_restore.phase, Phase::Idle)
+    /// Re-applies saved lighting after `WTS_SESSION_UNLOCK`. If startup discovery or
+    /// settlement is still in flight, defers the replay instead of dropping it.
+    pub(super) fn begin_unlock_lighting_restore(&mut self, now: Instant) {
+        if self.shut_down || self.suspended {
+            return;
+        }
+        if !self.lighting_restore.restored_once
+            || matches!(
+                self.lighting_restore.phase,
+                Phase::Discovering { .. } | Phase::CheckingStartup { .. }
+            )
         {
+            self.lighting_restore.unlock_restore_pending = true;
+            return;
+        }
+        if !matches!(self.lighting_restore.phase, Phase::Idle) {
             return;
         }
         let devices = self.discovered_lighting();
         if devices.is_empty() {
+            self.lighting_restore.unlock_restore_pending = true;
             return;
         }
-        let _ = self.restore_lighting_devices(&devices, RestoreScope::All);
+        self.lighting_restore.unlock_restore_pending = false;
+        let continuous = self.restore_lighting_devices(&devices, RestoreScope::All);
+        if !continuous && matches!(devices.as_slice(), [kb] if four_zone_ec_keyboard(kb)) {
+            self.lighting_restore.phase = Phase::CheckingStartup {
+                due: now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY,
+                until: now + DISCOVERY_LIMIT,
+                edits: self.lighting_restore.user_edits,
+            };
+        }
     }
 
     /// Restores every saved lighting device after resume and schedules verified retries.
@@ -236,6 +256,7 @@ impl AppRuntimeCore {
         state.deferred.clear();
         state.deferred_since = None;
         state.startup_repaint = None;
+        state.unlock_restore_pending = false;
         self.mode_lighting_restore_at = None;
         if !self.shut_down && !self.suspended {
             let saved = self.store.read(|cfg| Box::new(cfg.lighting.clone()));
@@ -278,6 +299,7 @@ impl AppRuntimeCore {
     /// Marks a user lighting change so a pending resume retry cannot overwrite it.
     pub(super) fn note_user_lighting_edit(&mut self) {
         self.lighting_restore.user_edits = self.lighting_restore.user_edits.wrapping_add(1);
+        self.lighting_restore.unlock_restore_pending = false;
     }
 
     pub(super) fn lighting_restore_deadline(&self, now: Instant) -> Option<Instant> {
@@ -387,15 +409,16 @@ impl AppRuntimeCore {
                 }
                 self.run_lighting_restore(resume, &devices, now);
             }
-            Phase::CheckingStartup { due, until } => {
+            Phase::CheckingStartup { due, until, edits } => {
                 // Any delayed mode repaint already includes this keyboard.
                 if self.mode_lighting_restore_at.is_some()
-                    || self.lighting_restore.startup_edits != Some(self.lighting_restore.user_edits)
+                    || edits != self.lighting_restore.user_edits
                 {
+                    self.lighting_restore.unlock_restore_pending = false;
                     return;
                 }
                 if now < due {
-                    self.lighting_restore.phase = Phase::CheckingStartup { due, until };
+                    self.lighting_restore.phase = Phase::CheckingStartup { due, until, edits };
                     return;
                 }
                 let Some(host) = self.lighting_host.as_ref() else {
@@ -406,15 +429,22 @@ impl AppRuntimeCore {
                         self.lighting_restore.phase = Phase::CheckingStartup {
                             due: now + BUSY_RECHECK,
                             until,
+                            edits,
                         };
                     }
                     return;
                 }
-                if self.lighting_restore.take_restore_error(host).is_some()
+                let force_unlock_replay =
+                    std::mem::take(&mut self.lighting_restore.unlock_restore_pending);
+                if (force_unlock_replay || self.lighting_restore.take_restore_error(host).is_some())
                     && let Some(devices) = host.discovered_devices()
-                    && matches!(devices.as_slice(), [kb] if four_zone_ec_keyboard(kb))
+                    && !devices.is_empty()
                 {
-                    self.restore_lighting_devices(&devices, RestoreScope::ModeSettled);
+                    if force_unlock_replay {
+                        self.restore_lighting_devices(&devices, RestoreScope::All);
+                    } else if matches!(devices.as_slice(), [kb] if four_zone_ec_keyboard(kb)) {
+                        self.restore_lighting_devices(&devices, RestoreScope::ModeSettled);
+                    }
                 }
             }
             Phase::Recovering {
@@ -593,6 +623,7 @@ impl AppRuntimeCore {
             self.lighting_restore.startup_repaint = None;
         }
         let continuous = self.restore_lighting_devices(devices, RestoreScope::All);
+        let unlock_pending = std::mem::take(&mut self.lighting_restore.unlock_restore_pending);
         let mode = self.state.active_mode;
         self.mode_lighting_seen = Some(mode);
         if resume {
@@ -609,10 +640,18 @@ impl AppRuntimeCore {
         } else {
             // With only the WMI keyboard present a write error is attributable to
             // that keyboard. Check once, without replaying a successful profile.
-            if !continuous && matches!(devices, [kb] if four_zone_ec_keyboard(kb)) {
+            // If an unlock arrived while startup discovery was in flight, schedule
+            // one settled replay even for software effects or error-free EC writes.
+            if unlock_pending
+                || (!continuous && matches!(devices, [kb] if four_zone_ec_keyboard(kb)))
+            {
+                if unlock_pending {
+                    self.lighting_restore.unlock_restore_pending = true;
+                }
                 self.lighting_restore.phase = Phase::CheckingStartup {
                     due: now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY,
                     until: now + DISCOVERY_LIMIT,
+                    edits: self.lighting_restore.user_edits,
                 };
             }
             if self.log.logger().is_debug_enabled() {
@@ -3598,5 +3637,64 @@ mod tests {
         assert!(!f.core.display_off);
         assert!(!f.core.software_idle_dimmed);
         assert!(!f.core.built_in_dimmed_flag.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn session_unlock_during_startup_discovery_defers_and_replays_lighting() {
+        let mut f = Fixture::new("unlock_during_discovery");
+        f.rec.ec_keyboard_only.store(true, Ordering::Release);
+        f.edit(|l| {
+            l.devices.insert(
+                "keyboard".into(),
+                DeviceLightingConfig {
+                    mode: 1,
+                    brightness: 75,
+                    ..Default::default()
+                },
+            );
+        });
+        let now = Instant::now();
+        f.core.begin_startup_lighting_restore(now);
+        assert!(matches!(
+            f.core.lighting_restore.phase,
+            Phase::Discovering { .. }
+        ));
+        let _ = f
+            .core
+            .handle_tray_event(crate::tray_host::TrayEvent::SessionUnlocked);
+        assert!(f.core.lighting_restore.unlock_restore_pending);
+
+        // Complete startup discovery; initial write succeeds with zero errors.
+        f.wait_for(now, |c| c.lighting_restore.restored_once);
+        let first_writes = f.settle();
+        assert!(first_writes.iter().any(|w| w == "acer-ec-keyboard:75"));
+        assert!(matches!(
+            f.core.lighting_restore.phase,
+            Phase::CheckingStartup { .. }
+        ));
+
+        // After the EC transition delay, the deferred unlock forces a replay even with no error.
+        f.core
+            .poll_lighting_restore(now + ModeKeyLighting::EC_MODE_TRANSITION_DELAY + Duration::from_millis(50));
+        let replay_writes = f.settle();
+        assert!(
+            replay_writes.iter().any(|w| w == "acer-ec-keyboard:75"),
+            "expected deferred unlock replay after startup discovery, got {replay_writes:?}"
+        );
+        assert!(!f.core.lighting_restore.unlock_restore_pending);
+    }
+
+    #[test]
+    fn user_lighting_edit_cancels_deferred_unlock_replay() {
+        let mut f = Fixture::new("unlock_edit_cancels");
+        f.rec.ec_keyboard_only.store(true, Ordering::Release);
+        let now = Instant::now();
+        f.core.begin_startup_lighting_restore(now);
+        let _ = f
+            .core
+            .handle_tray_event(crate::tray_host::TrayEvent::SessionUnlocked);
+        assert!(f.core.lighting_restore.unlock_restore_pending);
+        f.core.note_user_lighting_edit();
+        assert!(!f.core.lighting_restore.unlock_restore_pending);
     }
 }
