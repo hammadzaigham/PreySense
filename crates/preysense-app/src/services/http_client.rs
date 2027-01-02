@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 
 use preysense_core::updater::UpdateTransport;
 use preysense_platform::windows::Win32::Networking::WinHttp::{
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_REDIRECT_POLICY,
-    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_ACCESS_TYPE, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
+    WINHTTP_FLAG_SECURE, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+    WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
     WINHTTP_QUERY_FLAG_NUMBER64, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
@@ -40,6 +42,78 @@ const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BINARY_BYTES: usize = 128 * 1024 * 1024;
 const CONNECT_TIMEOUT_MS: i32 = 10_000;
 const SEND_RECV_TIMEOUT_MS: i32 = 20_000;
+
+/// Enables TLS 1.2 + TLS 1.3 on a WinHTTP session, falling back to TLS 1.2 on older builds.
+fn configure_winhttp_tls(session: *mut c_void) {
+    let tls12_13 = (WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3)
+        .to_ne_bytes();
+    // SAFETY: `session` is an open WinHTTP session handle and `tls12_13` holds a `u32`.
+    let res = unsafe {
+        WinHttpSetOption(
+            Some(session),
+            WINHTTP_OPTION_SECURE_PROTOCOLS,
+            Some(&tls12_13),
+        )
+    };
+    if res.is_err() {
+        let tls12 = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2.to_ne_bytes();
+        // SAFETY: `session` is an open WinHTTP session handle and `tls12` holds a `u32`.
+        let _ = unsafe {
+            WinHttpSetOption(Some(session), WINHTTP_OPTION_SECURE_PROTOCOLS, Some(&tls12))
+        };
+    }
+}
+
+/// Returns `true` for WinHTTP timeout, connect, DNS, or auto-proxy/WPAD failures that may
+/// succeed over a direct (`WINHTTP_ACCESS_TYPE_NO_PROXY`) connection. Never matches TLS errors.
+fn should_retry_direct(detail: &str) -> bool {
+    const RETRYABLE_HRESULTS: &[&str] = &[
+        "0x80072EE2", // ERROR_WINHTTP_TIMEOUT
+        "0x80072EFD", // ERROR_WINHTTP_CANNOT_CONNECT
+        "0x80072EE7", // ERROR_WINHTTP_NAME_NOT_RESOLVED
+        "0x80072F86", // ERROR_WINHTTP_AUTO_PROXY_SERVICE_ERROR
+        "0x80072F88", // ERROR_WINHTTP_AUTODETECTION_FAILED
+        "0x80072F8A", // ERROR_WINHTTP_UNABLE_TO_DOWNLOAD_SCRIPT
+    ];
+    let upper = detail.to_ascii_uppercase();
+    RETRYABLE_HRESULTS
+        .iter()
+        .any(|code| upper.contains(&code.to_ascii_uppercase()))
+}
+
+fn open_winhttp_session(
+    access_type: WINHTTP_ACCESS_TYPE,
+    resolve_connect_ms: i32,
+    send_recv_ms: i32,
+) -> Option<WinHttpHandle> {
+    let ua = HSTRING::from(user_agent());
+    // SAFETY: `ua` is valid null-terminated UTF-16; no proxy strings are supplied.
+    let session_raw = unsafe {
+        WinHttpOpen(
+            &ua,
+            access_type,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            0,
+        )
+    };
+    if session_raw.is_null() {
+        return None;
+    }
+    let session = WinHttpHandle(session_raw);
+    configure_winhttp_tls(session.0);
+    // SAFETY: `session.0` is an open WinHTTP session handle.
+    let _ = unsafe {
+        WinHttpSetTimeouts(
+            session.0,
+            resolve_connect_ms,
+            resolve_connect_ms,
+            send_recv_ms,
+            send_recv_ms,
+        )
+    };
+    Some(session)
+}
 
 /// Parsed HTTPS URL components without adding a `url` crate dependency.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,35 +292,46 @@ pub fn https_get_bytes_with_options(
     if !allow_url(initial_url) {
         return Err("URL rejected by HTTPS host allowlist.".to_owned());
     }
-    let ua = HSTRING::from(user_agent());
-    // SAFETY: `ua` is valid null-terminated UTF-16; default proxy needs no extra pointers.
-    let session_raw = unsafe {
-        WinHttpOpen(
-            &ua,
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        )
-    };
-    if session_raw.is_null() {
-        return Err("WinHttpOpen failed.".to_owned());
-    }
-    let session = WinHttpHandle(session_raw);
-    // SAFETY: `session.0` is an open WinHTTP session handle.
-    let _ = unsafe {
-        WinHttpSetTimeouts(
-            session.0,
-            CONNECT_TIMEOUT_MS,
-            CONNECT_TIMEOUT_MS,
-            SEND_RECV_TIMEOUT_MS,
-            SEND_RECV_TIMEOUT_MS,
-        )
-    };
-
+    let mut last_err = None;
     let mut current_url = initial_url.to_owned();
+    for access_type in [WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY] {
+        let Some(session) = open_winhttp_session(access_type, CONNECT_TIMEOUT_MS, SEND_RECV_TIMEOUT_MS) else {
+            last_err = Some("WinHttpOpen failed.".to_owned());
+            continue;
+        };
+        match https_get_bytes_on_session(
+            &session,
+            &mut current_url,
+            max_bytes,
+            max_redirects,
+            accept_header,
+            authorization_bearer,
+            &allow_url,
+        ) {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) => {
+                if access_type == WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY && should_retry_direct(&err) {
+                    last_err = Some(err);
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "WinHttpOpen failed.".to_owned()))
+}
+
+fn https_get_bytes_on_session(
+    session: &WinHttpHandle,
+    current_url: &mut String,
+    max_bytes: usize,
+    max_redirects: u32,
+    accept_header: &str,
+    authorization_bearer: Option<&str>,
+    allow_url: &impl Fn(&str) -> bool,
+) -> Result<Vec<u8>, String> {
     for hop in 0..=max_redirects {
-        let parsed = ParsedHttpsUrl::parse(&current_url)?;
+        let parsed = ParsedHttpsUrl::parse(current_url)?;
         let host_w = HSTRING::from(parsed.host.as_str());
         // SAFETY: `session.0` is valid and `host_w` is null-terminated UTF-16.
         let conn_raw = unsafe { WinHttpConnect(session.0, &host_w, parsed.port, 0) };
@@ -311,11 +396,11 @@ pub fn https_get_bytes_with_options(
             }
             let raw_next = query_location_header(req.0)
                 .ok_or_else(|| "Redirect response missing Location header.".to_owned())?;
-            let next = resolve_redirect_url(&current_url, &raw_next);
+            let next = resolve_redirect_url(current_url, &raw_next);
             if !allow_url(&next) {
                 return Err("Redirect URL rejected by HTTPS host allowlist.".to_owned());
             }
-            current_url = next;
+            *current_url = next;
             continue;
         }
         if !(200..300).contains(&status) {
@@ -413,6 +498,7 @@ const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const UPDATE_DOWNLOAD_IDLE_TIMEOUT_MS: i32 = 30_000;
 const DOWNLOAD_CHUNK_BYTES: usize = 64 * 1024;
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
+const BINARY_ACCEPT: &str = "application/octet-stream, */*";
 
 /// Cooperative cancellation for one update operation.
 #[derive(Debug, Default)]
@@ -497,9 +583,76 @@ fn query_content_length(request: *mut c_void) -> Option<u64> {
 }
 
 /// Streams a trusted GitHub HTTPS response into `sink`.
+/// Retries once over `WINHTTP_ACCESS_TYPE_NO_PROXY` if `AUTOMATIC_PROXY` fails before
+/// any bytes are delivered with a timeout, connect, DNS, or auto-proxy/WPAD error.
+#[allow(clippy::too_many_arguments)]
 fn stream_update_get(
     initial_url: &str,
     max_bytes: u64,
+    accept_header: &str,
+    timeout_ms: i32,
+    per_attempt_deadline: Option<Duration>,
+    cancel: &UpdateCancellation,
+    on_headers: &mut dyn FnMut(Option<u64>) -> Result<(), UpdateHttpError>,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), UpdateHttpError>,
+) -> Result<u64, UpdateHttpError> {
+    if !is_trusted_github_url(initial_url) {
+        return Err(UpdateHttpError::UntrustedUrl);
+    }
+    if cancel.is_cancelled() {
+        return Err(UpdateHttpError::Cancelled);
+    }
+    let mut current_url = initial_url.to_owned();
+    let mut last_err = None;
+    for access_type in [WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY] {
+        if cancel.is_cancelled() {
+            return Err(UpdateHttpError::Cancelled);
+        }
+        let connect_ms = CONNECT_TIMEOUT_MS.min(timeout_ms);
+        let Some(session) = open_winhttp_session(access_type, connect_ms, timeout_ms) else {
+            last_err = Some(UpdateHttpError::Network("WinHttpOpen failed.".to_owned()));
+            continue;
+        };
+        let deadline = per_attempt_deadline.map(|d| Instant::now() + d);
+        let mut wrote_any = false;
+        let res = stream_update_get_on_session(
+            &session,
+            &mut current_url,
+            max_bytes,
+            accept_header,
+            timeout_ms,
+            deadline,
+            cancel,
+            on_headers,
+            &mut |chunk| {
+                wrote_any = true;
+                sink(chunk)
+            },
+        );
+        match res {
+            Ok(total) => return Ok(total),
+            Err(err) => {
+                let retry_direct = access_type == WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+                    && !wrote_any
+                    && !cancel.is_cancelled()
+                    && matches!(&err, UpdateHttpError::Network(msg) if should_retry_direct(msg));
+                if retry_direct {
+                    last_err = Some(err);
+                    continue;
+                }
+                return Err(err);
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| UpdateHttpError::Network("WinHttpOpen failed.".to_owned())))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_update_get_on_session(
+    session: &WinHttpHandle,
+    current_url: &mut String,
+    max_bytes: u64,
+    accept_header: &str,
     timeout_ms: i32,
     deadline: Option<Instant>,
     cancel: &UpdateCancellation,
@@ -519,39 +672,6 @@ fn stream_update_get(
         )),
         _ => Ok(()),
     };
-    if !is_trusted_github_url(initial_url) {
-        return Err(UpdateHttpError::UntrustedUrl);
-    }
-    if cancel.is_cancelled() {
-        return Err(UpdateHttpError::Cancelled);
-    }
-    let ua = HSTRING::from(user_agent());
-    // SAFETY: `ua` is valid null-terminated UTF-16; default proxy needs no extra pointers.
-    let session_raw = unsafe {
-        WinHttpOpen(
-            &ua,
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        )
-    };
-    if session_raw.is_null() {
-        return Err(UpdateHttpError::Network("WinHttpOpen failed.".to_owned()));
-    }
-    let session = WinHttpHandle(session_raw);
-    // SAFETY: `session.0` is an open WinHTTP session handle.
-    let _ = unsafe {
-        WinHttpSetTimeouts(
-            session.0,
-            CONNECT_TIMEOUT_MS.min(timeout_ms),
-            CONNECT_TIMEOUT_MS.min(timeout_ms),
-            timeout_ms,
-            timeout_ms,
-        )
-    };
-
-    let mut current_url = initial_url.to_owned();
     for hop in 0..=MAX_REDIRECT_HOPS {
         check_deadline()?;
         if let Some(d) = deadline {
@@ -572,7 +692,7 @@ fn stream_update_get(
             };
         }
         let parsed =
-            ParsedHttpsUrl::parse(&current_url).map_err(|_| UpdateHttpError::UntrustedUrl)?;
+            ParsedHttpsUrl::parse(current_url).map_err(|_| UpdateHttpError::UntrustedUrl)?;
         let host_w = HSTRING::from(parsed.host.as_str());
         // SAFETY: `session.0` is valid and `host_w` is null-terminated UTF-16.
         let conn_raw = unsafe { WinHttpConnect(session.0, &host_w, parsed.port, 0) };
@@ -609,7 +729,7 @@ fn stream_update_get(
         unsafe { WinHttpSetOption(Some(h), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy_bytes)) }
             .map_err(|e| net("WinHttpSetOption(REDIRECT_POLICY_NEVER)", &e))?;
 
-        let headers = HSTRING::from(format!("Accept: {GITHUB_ACCEPT}\r\n"));
+        let headers = HSTRING::from(format!("Accept: {accept_header}\r\n"));
         let h = req.handle()?;
         // SAFETY: `h` is an open request handle and `headers` is valid UTF-16.
         unsafe { WinHttpSendRequest(h, Some(&headers), None, 0, 0, 0) }
@@ -627,11 +747,11 @@ fn stream_update_get(
             }
             let raw_next = query_location_header(req.handle()?)
                 .ok_or_else(|| net("Redirect", &"missing Location header"))?;
-            let next = resolve_redirect_url(&current_url, &raw_next);
+            let next = resolve_redirect_url(current_url, &raw_next);
             if !is_trusted_github_url(&next) {
                 return Err(UpdateHttpError::UntrustedUrl);
             }
-            current_url = next;
+            *current_url = next;
             continue;
         }
         if !(200..300).contains(&status) {
@@ -742,8 +862,9 @@ impl StreamingUpdateTransport {
         stream_update_get(
             LATEST_RELEASE_API,
             MAX_JSON_BYTES as u64,
+            GITHUB_ACCEPT,
             UPDATE_CHECK_TIMEOUT.as_millis() as i32,
-            Some(Instant::now() + UPDATE_CHECK_TIMEOUT),
+            Some(UPDATE_CHECK_TIMEOUT),
             &self.cancel,
             &mut |_| Ok(()),
             &mut |chunk| {
@@ -771,6 +892,7 @@ impl StreamingUpdateTransport {
         let total = stream_update_get(
             url,
             limit,
+            BINARY_ACCEPT,
             UPDATE_DOWNLOAD_IDLE_TIMEOUT_MS,
             None,
             &self.cancel,
@@ -913,5 +1035,27 @@ mod tests {
             resolve_redirect_url(base, "HTTPS://api.github.com/repos/a/b"),
             "HTTPS://api.github.com/repos/a/b"
         );
+    }
+
+    #[test]
+    fn direct_fallback_matches_only_retryable_winhttp_transport_errors() {
+        for err in [
+            "WinHttpSendRequest failed: 0x80072EE2",
+            "WinHttpSendRequest failed: 0x80072efd",
+            "WinHttpSendRequest failed: 0x80072EE7",
+            "WinHttpSendRequest failed: 0x80072F86",
+            "WinHttpSendRequest failed: 0x80072F88",
+            "WinHttpSendRequest failed: 0x80072F8A",
+        ] {
+            assert!(should_retry_direct(err), "expected retry for {err}");
+        }
+        for err in [
+            "WinHttpSendRequest failed: 0x80072F8F", // TLS certificate error
+            "WinHttpSendRequest failed: 0x80072F0D", // invalid CA
+            "HTTPS request returned status 404.",
+            "Update request was cancelled.",
+        ] {
+            assert!(!should_retry_direct(err), "must not retry {err}");
+        }
     }
 }
